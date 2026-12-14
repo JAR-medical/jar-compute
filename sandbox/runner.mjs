@@ -180,7 +180,14 @@ export async function runSandboxedWasiJob({
     fs.writeFileSync(stagedPkgPath, '{"type":"module"}\n', { mode: 0o400 });
 
     const realNodeBin = fs.realpathSync(nodeExecutable);
-    const workerArgs = ['--no-warnings', stagedWorkerPath, wasmPath, jobDir];
+    const workerArgs = [
+      '--no-warnings',
+      '--preserve-symlinks-main',
+      '--preserve-symlinks',
+      process.platform === 'win32' ? 'worker.mjs' : stagedWorkerPath,
+      process.platform === 'win32' ? 'module.wasm' : wasmPath,
+      process.platform === 'win32' ? '.' : jobDir,
+    ];
     const cleanEnv = {
       ELECTRON_RUN_AS_NODE: '1',
       NODE_OPTIONS: `--max-old-space-size=${Math.max(128, Math.min(memLimitMb, 1024))}`,
