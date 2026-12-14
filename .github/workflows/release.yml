@@ -58,8 +58,10 @@ jobs:
         if: matrix.platform == 'win'
         shell: cmd
         run: |
-          mkdir sandbox\bin
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if not exist sandbox\bin mkdir sandbox\bin
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSDIR=%%i
+          echo Found Visual Studio at %VSDIR%
+          call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat"
           cl /O2 /W3 /Fe:sandbox\bin\jar-sandbox-win-x64.exe sandbox\windows\jar-sandbox-win.c userenv.lib advapi32.lib
 
       - name: Run unit, OS sandbox isolation, and coordinator E2E tests
