@@ -84,9 +84,9 @@ int wmain(int argc, wchar_t **argv) {
   }
 
   // Grant read-only on single worker script & jobDir, write ONLY on jobOutDir
-  grant_sid_access(workerScript, appContainerSid, GENERIC_READ, FALSE);
-  grant_sid_access(jobDir, appContainerSid, GENERIC_READ | FILE_TRAVERSE, TRUE);
-  grant_sid_access(jobOutDir, appContainerSid, GENERIC_READ | GENERIC_WRITE | DELETE, TRUE);
+  grant_sid_access(workerScript, appContainerSid, GENERIC_READ | GENERIC_EXECUTE, FALSE);
+  grant_sid_access(jobDir, appContainerSid, GENERIC_READ | FILE_TRAVERSE | FILE_LIST_DIRECTORY, TRUE);
+  grant_sid_access(jobOutDir, appContainerSid, GENERIC_READ | GENERIC_WRITE | DELETE | FILE_TRAVERSE | FILE_LIST_DIRECTORY, TRUE);
 
   // Grant read/exec on node/Electron binary's parent directory
   wchar_t nodeDir[MAX_PATH * 2];
@@ -97,6 +97,28 @@ int wmain(int argc, wchar_t **argv) {
     *sep = L'\0';
     grant_sid_access(nodeDir, appContainerSid, GENERIC_READ | GENERIC_EXECUTE, TRUE);
   }
+
+  // Build scrubbed Unicode environment block for the AppContainer child
+  wchar_t sysRoot[MAX_PATH] = L"C:\\Windows";
+  GetEnvironmentVariableW(L"SystemRoot", sysRoot, _countof(sysRoot));
+  wchar_t nodeOpts[256] = L"--max-old-space-size=512";
+  GetEnvironmentVariableW(L"NODE_OPTIONS", nodeOpts, _countof(nodeOpts));
+
+  wchar_t envBlock[8192];
+  ZeroMemory(envBlock, sizeof(envBlock));
+  wchar_t *ep = envBlock;
+  size_t rem = _countof(envBlock) - 2;
+  int n;
+  // Sorted alphabetically as required by CreateProcessW(CREATE_UNICODE_ENVIRONMENT)
+  n = _snwprintf_s(ep, rem, _TRUNCATE, L"ELECTRON_RUN_AS_NODE=1"); ep += n + 1; rem -= n + 1;
+  n = _snwprintf_s(ep, rem, _TRUNCATE, L"HOME=%s", jobDir); ep += n + 1; rem -= n + 1;
+  n = _snwprintf_s(ep, rem, _TRUNCATE, L"NODE_OPTIONS=%s", nodeOpts); ep += n + 1; rem -= n + 1;
+  n = _snwprintf_s(ep, rem, _TRUNCATE, L"PATH=%s\\System32", sysRoot); ep += n + 1; rem -= n + 1;
+  n = _snwprintf_s(ep, rem, _TRUNCATE, L"SystemRoot=%s", sysRoot); ep += n + 1; rem -= n + 1;
+  n = _snwprintf_s(ep, rem, _TRUNCATE, L"TEMP=%s", jobOutDir); ep += n + 1; rem -= n + 1;
+  n = _snwprintf_s(ep, rem, _TRUNCATE, L"TMP=%s", jobOutDir); ep += n + 1; rem -= n + 1;
+  n = _snwprintf_s(ep, rem, _TRUNCATE, L"WINDIR=%s", sysRoot); ep += n + 1; rem -= n + 1;
+  *ep = L'\0';
 
   // Build quoted command line for CreateProcessW
   wchar_t cmdLine[8192];
@@ -144,8 +166,8 @@ int wmain(int argc, wchar_t **argv) {
       cmdLine,
       NULL, NULL,
       TRUE,
-      EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | IDLE_PRIORITY_CLASS | CREATE_NO_WINDOW,
-      NULL,
+      EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | IDLE_PRIORITY_CLASS | CREATE_NO_WINDOW,
+      envBlock,
       jobDir,
       &si.StartupInfo,
       &pi);

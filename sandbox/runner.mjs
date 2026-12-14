@@ -178,9 +178,23 @@ export async function runSandboxedWasiJob({
       ELECTRON_RUN_AS_NODE: '1',
       NODE_OPTIONS: `--max-old-space-size=${Math.max(128, Math.min(memLimitMb, 1024))}`,
       ...(process.platform === 'linux' ? { OPENSSL_CONF: '/dev/null' } : {}),
-      PATH: process.platform === 'win32' ? process.env.SystemRoot + '\\System32' : '/usr/bin:/bin',
-      HOME: jobDir,
-      TMPDIR: jobOutDir,
+      ...(process.platform === 'win32'
+        ? {
+            SystemRoot: process.env.SystemRoot || 'C:\\Windows',
+            WINDIR: process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows',
+            SystemDrive: process.env.SystemDrive || 'C:',
+            ProgramData: process.env.ProgramData || 'C:\\ProgramData',
+            USERPROFILE: process.env.USERPROFILE || jobDir,
+            LOCALAPPDATA: process.env.LOCALAPPDATA || jobOutDir,
+            TEMP: jobOutDir,
+            TMP: jobOutDir,
+            PATH: `${process.env.SystemRoot || 'C:\\Windows'}\\System32`,
+          }
+        : {
+            PATH: '/usr/bin:/bin',
+            HOME: jobDir,
+            TMPDIR: jobOutDir,
+          }),
     };
 
     let cmd = realNodeBin;
