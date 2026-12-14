@@ -86,13 +86,20 @@ int wmain(int argc, wchar_t **argv) {
   if (cpuPercent > 100) cpuPercent = 100;
 
   PSID appContainerSid = NULL;
-  HRESULT hr = CreateAppContainerProfile(
-      CONTAINER_NAME,
-      L"J.A.R. Compute Isolated Worker",
-      L"Zero-network compute-only sandbox for J.A.R. Medical scientific research",
-      NULL, 0, &appContainerSid);
-  if (hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
-    hr = DeriveAppContainerSidFromAppContainerName(CONTAINER_NAME, &appContainerSid);
+  HRESULT hr = E_FAIL;
+  // Retry briefly if multiple workers initialize the shared AppContainer profile concurrently
+  for (int attempt = 0; attempt < 8; attempt++) {
+    hr = CreateAppContainerProfile(
+        CONTAINER_NAME,
+        L"J.A.R. Compute Isolated Worker",
+        L"Zero-network compute-only sandbox for J.A.R. Medical scientific research",
+        NULL, 0, &appContainerSid);
+    if (SUCCEEDED(hr) && appContainerSid) break;
+    if (hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
+      hr = DeriveAppContainerSidFromAppContainerName(CONTAINER_NAME, &appContainerSid);
+      if (SUCCEEDED(hr) && appContainerSid) break;
+    }
+    Sleep(80);
   }
   if (FAILED(hr) || !appContainerSid) {
     fwprintf(stderr, L"CreateAppContainerProfile failed: 0x%08lx\n", (unsigned long)hr);

@@ -170,14 +170,15 @@ export async function runSandboxedWasiJob({
   const stagedPkgPath = path.join(jobDir, 'package.json');
   let profilePath = null;
 
+  const fileMode = process.platform === 'win32' ? 0o600 : 0o400;
   try {
-    fs.writeFileSync(wasmPath, wasmBytes, { mode: 0o400 });
-    fs.writeFileSync(inputPath, inputBytes, { mode: 0o400 });
+    fs.writeFileSync(wasmPath, wasmBytes, { mode: fileMode });
+    fs.writeFileSync(inputPath, inputBytes, { mode: fileMode });
     // Stage the worker script + minimal ESM package.json inside jobDir so the
     // OS-sandboxed runtime never needs read/stat access to parent directories.
     fs.copyFileSync(workerScript, stagedWorkerPath);
-    fs.chmodSync(stagedWorkerPath, 0o400);
-    fs.writeFileSync(stagedPkgPath, '{"type":"module"}\n', { mode: 0o400 });
+    fs.chmodSync(stagedWorkerPath, fileMode);
+    fs.writeFileSync(stagedPkgPath, '{"type":"module"}\n', { mode: fileMode });
 
     const realNodeBin = fs.realpathSync(nodeExecutable);
     const workerArgs = [
@@ -363,7 +364,7 @@ export async function runSandboxedWasiJob({
       } catch {}
     }
     try {
-      fs.rmSync(jobDir, { recursive: true, force: true });
+      fs.rmSync(jobDir, { recursive: true, force: true, maxRetries: 15, retryDelay: 60 });
     } catch {}
   }
 }
