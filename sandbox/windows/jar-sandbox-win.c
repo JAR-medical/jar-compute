@@ -98,29 +98,9 @@ int wmain(int argc, wchar_t **argv) {
     grant_sid_access(nodeDir, appContainerSid, GENERIC_READ | GENERIC_EXECUTE, TRUE);
   }
 
-  // Build scrubbed Unicode environment block for the AppContainer child
-  wchar_t sysRoot[MAX_PATH] = L"C:\\Windows";
-  GetEnvironmentVariableW(L"SystemRoot", sysRoot, _countof(sysRoot));
-  wchar_t nodeOpts[256] = L"--max-old-space-size=512";
-  GetEnvironmentVariableW(L"NODE_OPTIONS", nodeOpts, _countof(nodeOpts));
-
-  wchar_t envBlock[8192];
-  ZeroMemory(envBlock, sizeof(envBlock));
-  wchar_t *ep = envBlock;
-  size_t rem = _countof(envBlock) - 2;
-  int n;
-  // Sorted alphabetically as required by CreateProcessW(CREATE_UNICODE_ENVIRONMENT)
-  n = _snwprintf_s(ep, rem, _TRUNCATE, L"ELECTRON_RUN_AS_NODE=1"); ep += n + 1; rem -= n + 1;
-  n = _snwprintf_s(ep, rem, _TRUNCATE, L"HOME=%s", jobDir); ep += n + 1; rem -= n + 1;
-  n = _snwprintf_s(ep, rem, _TRUNCATE, L"NODE_OPTIONS=%s", nodeOpts); ep += n + 1; rem -= n + 1;
-  n = _snwprintf_s(ep, rem, _TRUNCATE, L"PATH=%s\\System32", sysRoot); ep += n + 1; rem -= n + 1;
-  n = _snwprintf_s(ep, rem, _TRUNCATE, L"SystemRoot=%s", sysRoot); ep += n + 1; rem -= n + 1;
-  n = _snwprintf_s(ep, rem, _TRUNCATE, L"TEMP=%s", jobOutDir); ep += n + 1; rem -= n + 1;
-  n = _snwprintf_s(ep, rem, _TRUNCATE, L"TMP=%s", jobOutDir); ep += n + 1; rem -= n + 1;
-  n = _snwprintf_s(ep, rem, _TRUNCATE, L"WINDIR=%s", sysRoot); ep += n + 1; rem -= n + 1;
-  *ep = L'\0';
-
   // Build quoted command line for CreateProcessW
+  // (Inherits the parent's minimal scrubbed environment from runner.mjs so Windows
+  // BasepCreateLowBox can resolve LOCALAPPDATA/USERPROFILE/SystemRoot into the AppContainer.)
   wchar_t cmdLine[8192];
   cmdLine[0] = L'\0';
   for (int i = 5; i < argc; i++) {
@@ -166,17 +146,18 @@ int wmain(int argc, wchar_t **argv) {
       cmdLine,
       NULL, NULL,
       TRUE,
-      EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | IDLE_PRIORITY_CLASS | CREATE_NO_WINDOW,
-      envBlock,
+      EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | IDLE_PRIORITY_CLASS | CREATE_NO_WINDOW,
+      NULL,
       jobDir,
       &si.StartupInfo,
       &pi);
+  DWORD createErr = ok ? 0 : GetLastError();
 
   DeleteProcThreadAttributeList(attrList);
   HeapFree(GetProcessHeap(), 0, attrList);
 
   if (!ok) {
-    fwprintf(stderr, L"CreateProcessW(AppContainer) failed: %lu\n", GetLastError());
+    fwprintf(stderr, L"CreateProcessW(AppContainer) failed: %lu\n", createErr);
     FreeSid(appContainerSid);
     return 73;
   }
