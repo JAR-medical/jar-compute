@@ -166,14 +166,21 @@ export async function runSandboxedWasiJob({
   const wasmPath = path.join(jobDir, 'module.wasm');
   const inputPath = path.join(jobInDir, 'task.bin');
   const outputPath = path.join(jobOutDir, 'result.bin');
+  const stagedWorkerPath = path.join(jobDir, 'worker.mjs');
+  const stagedPkgPath = path.join(jobDir, 'package.json');
   let profilePath = null;
 
   try {
     fs.writeFileSync(wasmPath, wasmBytes, { mode: 0o400 });
     fs.writeFileSync(inputPath, inputBytes, { mode: 0o400 });
+    // Stage the worker script + minimal ESM package.json inside jobDir so the
+    // OS-sandboxed runtime never needs read/stat access to parent directories.
+    fs.copyFileSync(workerScript, stagedWorkerPath);
+    fs.chmodSync(stagedWorkerPath, 0o400);
+    fs.writeFileSync(stagedPkgPath, '{"type":"module"}\n', { mode: 0o400 });
 
     const realNodeBin = fs.realpathSync(nodeExecutable);
-    const workerArgs = ['--no-warnings', workerScript, wasmPath, jobDir];
+    const workerArgs = ['--no-warnings', stagedWorkerPath, wasmPath, jobDir];
     const cleanEnv = {
       ELECTRON_RUN_AS_NODE: '1',
       NODE_OPTIONS: `--max-old-space-size=${Math.max(128, Math.min(memLimitMb, 1024))}`,
@@ -210,7 +217,7 @@ export async function runSandboxedWasiJob({
       const profileText = buildSeatbeltProfile({
         templatePath: tmplPath,
         nodeBin: realNodeBin,
-        workerScript,
+        workerScript: stagedWorkerPath,
         jobDir,
         jobOutDir,
       });
@@ -223,7 +230,7 @@ export async function runSandboxedWasiJob({
       const helper = resolveNativeSandboxHelper(sandboxRoot);
       if (helper) {
         cmd = helper;
-        args = [jobDir, jobOutDir, workerScript, realNodeBin, ...workerArgs];
+        args = [jobDir, jobOutDir, stagedWorkerPath, realNodeBin, ...workerArgs];
         activeMode = 'linux-landlock+seccomp+wasi';
       } else {
         cmd = '/usr/bin/nice';
@@ -234,7 +241,7 @@ export async function runSandboxedWasiJob({
       const helper = resolveNativeSandboxHelper(sandboxRoot);
       if (helper) {
         cmd = helper;
-        args = [jobDir, jobOutDir, workerScript, String(cpuPercent), realNodeBin, ...workerArgs];
+        args = [jobDir, jobOutDir, stagedWorkerPath, String(cpuPercent), realNodeBin, ...workerArgs];
         activeMode = 'windows-appcontainer+job+wasi';
       } else {
         activeMode = 'windows-wasi';

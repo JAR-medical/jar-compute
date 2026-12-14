@@ -4,15 +4,16 @@
  * Runs the compute worker inside a Windows AppContainer with ZERO capabilities
  * (no internetClient -> zero network; no user profile / Documents / Desktop access;
  * isolated registry hive) and explicit ACLs granted ONLY on the single ephemeral
- * job directory + single worker script + read-only Node/Electron runtime directory.
+ * job directory + read-only Node/Electron runtime directory.
+ *
+ * Redirects child stdout/stderr to temporary files inside job_out_dir (which has
+ * explicit AppContainer write ACL) so AppContainer never fails inheriting parent
+ * anonymous pipes, then relays them cleanly to parent stdout/stderr and deletes them.
  *
  * Works without Administrator privileges on Windows 10/11.
  *
  * Usage:
  *   jar-sandbox-win-x64.exe <job_dir> <job_out_dir> <worker_script> <cpu_percent> <node_bin> [args...]
- *
- * Build (MSVC):
- *   cl /O2 /W3 /Fe:sandbox\bin\jar-sandbox-win-x64.exe sandbox\windows\jar-sandbox-win.c userenv.lib advapi32.lib
  */
 #define UNICODE
 #define _UNICODE
@@ -54,6 +55,21 @@ static BOOL grant_sid_access(const wchar_t *path, PSID sid, DWORD accessMask, BO
   return rc == ERROR_SUCCESS;
 }
 
+static void relay_and_delete(const wchar_t *filePath, FILE *dest) {
+  HANDLE h = CreateFileW(filePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (h != INVALID_HANDLE_VALUE) {
+    char buf[4096];
+    DWORD n = 0;
+    while (ReadFile(h, buf, sizeof(buf), &n, NULL) && n > 0) {
+      fwrite(buf, 1, n, dest);
+    }
+    fflush(dest);
+    CloseHandle(h);
+  }
+  DeleteFileW(filePath);
+}
+
 int wmain(int argc, wchar_t **argv) {
   if (argc < 6) {
     fwprintf(stderr, L"Usage: %s <job_dir> <job_out_dir> <worker_script> <cpu_percent> <node_bin> [args...]\n", argv[0]);
@@ -83,9 +99,9 @@ int wmain(int argc, wchar_t **argv) {
     return 70;
   }
 
-  // Grant read-only on single worker script & jobDir, write ONLY on jobOutDir
-  grant_sid_access(workerScript, appContainerSid, GENERIC_READ | GENERIC_EXECUTE, FALSE);
+  // Grant read-only on jobDir + workerScript, read/write ONLY on jobOutDir
   grant_sid_access(jobDir, appContainerSid, GENERIC_READ | FILE_TRAVERSE | FILE_LIST_DIRECTORY, TRUE);
+  grant_sid_access(workerScript, appContainerSid, GENERIC_READ | GENERIC_EXECUTE, FALSE);
   grant_sid_access(jobOutDir, appContainerSid, GENERIC_READ | GENERIC_WRITE | DELETE | FILE_TRAVERSE | FILE_LIST_DIRECTORY, TRUE);
 
   // Grant read/exec on node/Electron binary's parent directory
@@ -98,9 +114,31 @@ int wmain(int argc, wchar_t **argv) {
     grant_sid_access(nodeDir, appContainerSid, GENERIC_READ | GENERIC_EXECUTE, TRUE);
   }
 
+  // Create AppContainer-accessible inheritable stdout/stderr log files inside jobOutDir
+  wchar_t outLogPath[MAX_PATH * 2];
+  wchar_t errLogPath[MAX_PATH * 2];
+  _snwprintf_s(outLogPath, _countof(outLogPath), _TRUNCATE, L"%s\\.worker.out", jobOutDir);
+  _snwprintf_s(errLogPath, _countof(errLogPath), _TRUNCATE, L"%s\\.worker.err", jobOutDir);
+
+  SECURITY_ATTRIBUTES sa;
+  ZeroMemory(&sa, sizeof(sa));
+  sa.nLength = sizeof(sa);
+  sa.bInheritHandle = TRUE;
+
+  HANDLE hNull = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+  HANDLE hOut = CreateFileW(outLogPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+  HANDLE hErr = CreateFileW(errLogPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
+  if (hOut == INVALID_HANDLE_VALUE || hErr == INVALID_HANDLE_VALUE) {
+    fwprintf(stderr, L"Failed to create worker stdio files: %lu\n", GetLastError());
+    if (hNull != INVALID_HANDLE_VALUE) CloseHandle(hNull);
+    if (hOut != INVALID_HANDLE_VALUE) CloseHandle(hOut);
+    if (hErr != INVALID_HANDLE_VALUE) CloseHandle(hErr);
+    FreeSid(appContainerSid);
+    return 74;
+  }
+
   // Build quoted command line for CreateProcessW
-  // (Inherits the parent's minimal scrubbed environment from runner.mjs so Windows
-  // BasepCreateLowBox can resolve LOCALAPPDATA/USERPROFILE/SystemRoot into the AppContainer.)
   wchar_t cmdLine[8192];
   cmdLine[0] = L'\0';
   for (int i = 5; i < argc; i++) {
@@ -116,19 +154,30 @@ int wmain(int argc, wchar_t **argv) {
   caps.Capabilities = NULL;
   caps.CapabilityCount = 0; // ZERO network, ZERO profile/Documents access!
 
+  HANDLE inheritHandles[3] = { hNull, hOut, hErr };
+  DWORD handleCount = (hNull != INVALID_HANDLE_VALUE) ? 3 : 2;
+  HANDLE *handlePtr = (hNull != INVALID_HANDLE_VALUE) ? inheritHandles : &inheritHandles[1];
+
   SIZE_T attrSize = 0;
-  InitializeProcThreadAttributeList(NULL, 1, 0, &attrSize);
+  InitializeProcThreadAttributeList(NULL, 2, 0, &attrSize);
   LPPROC_THREAD_ATTRIBUTE_LIST attrList = (LPPROC_THREAD_ATTRIBUTE_LIST)HeapAlloc(GetProcessHeap(), 0, attrSize);
-  if (!attrList || !InitializeProcThreadAttributeList(attrList, 1, 0, &attrSize)) {
+  if (!attrList || !InitializeProcThreadAttributeList(attrList, 2, 0, &attrSize)) {
+    CloseHandle(hOut); CloseHandle(hErr);
+    if (hNull != INVALID_HANDLE_VALUE) CloseHandle(hNull);
     FreeSid(appContainerSid);
     return 71;
   }
 
   if (!UpdateProcThreadAttribute(
           attrList, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-          &caps, sizeof(caps), NULL, NULL)) {
+          &caps, sizeof(caps), NULL, NULL) ||
+      !UpdateProcThreadAttribute(
+          attrList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+          handlePtr, handleCount * sizeof(HANDLE), NULL, NULL)) {
     DeleteProcThreadAttributeList(attrList);
     HeapFree(GetProcessHeap(), 0, attrList);
+    CloseHandle(hOut); CloseHandle(hErr);
+    if (hNull != INVALID_HANDLE_VALUE) CloseHandle(hNull);
     FreeSid(appContainerSid);
     return 72;
   }
@@ -136,6 +185,10 @@ int wmain(int argc, wchar_t **argv) {
   STARTUPINFOEXW si;
   ZeroMemory(&si, sizeof(si));
   si.StartupInfo.cb = sizeof(STARTUPINFOEXW);
+  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  si.StartupInfo.hStdInput = (hNull != INVALID_HANDLE_VALUE) ? hNull : NULL;
+  si.StartupInfo.hStdOutput = hOut;
+  si.StartupInfo.hStdError = hErr;
   si.lpAttributeList = attrList;
 
   PROCESS_INFORMATION pi;
@@ -155,9 +208,14 @@ int wmain(int argc, wchar_t **argv) {
 
   DeleteProcThreadAttributeList(attrList);
   HeapFree(GetProcessHeap(), 0, attrList);
+  CloseHandle(hOut);
+  CloseHandle(hErr);
+  if (hNull != INVALID_HANDLE_VALUE) CloseHandle(hNull);
 
   if (!ok) {
     fwprintf(stderr, L"CreateProcessW(AppContainer) failed: %lu\n", createErr);
+    DeleteFileW(outLogPath);
+    DeleteFileW(errLogPath);
     FreeSid(appContainerSid);
     return 73;
   }
@@ -189,5 +247,8 @@ int wmain(int argc, wchar_t **argv) {
   CloseHandle(pi.hProcess);
   if (job) CloseHandle(job);
   FreeSid(appContainerSid);
+
+  relay_and_delete(outLogPath, stdout);
+  relay_and_delete(errLogPath, stderr);
   return (int)exitCode;
 }
