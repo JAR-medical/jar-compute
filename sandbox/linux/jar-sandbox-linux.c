@@ -115,8 +115,8 @@ static int apply_landlock(const char *job_dir, const char *job_out_dir,
   // Minimal read-only OS runtime paths + single worker script + read-only job_dir
   const char *ro_paths[] = {
       "/usr", "/lib", "/lib64", "/etc/ld.so.cache", "/etc/ld.so.conf",
-      "/etc/ld.so.conf.d", "/proc/self", "/sys/devices/system/cpu",
-      "/dev/null", "/dev/urandom", "/dev/random",
+      "/etc/ld.so.conf.d", "/etc/ssl/openssl.cnf", "/proc/self",
+      "/sys/devices/system/cpu", "/dev/null", "/dev/urandom", "/dev/random",
       node_dir, worker_script, job_dir, NULL
   };
   for (int i = 0; ro_paths[i] != NULL; i++) {

@@ -177,6 +177,7 @@ export async function runSandboxedWasiJob({
     const cleanEnv = {
       ELECTRON_RUN_AS_NODE: '1',
       NODE_OPTIONS: `--max-old-space-size=${Math.max(128, Math.min(memLimitMb, 1024))}`,
+      ...(process.platform === 'linux' ? { OPENSSL_CONF: '/dev/null' } : {}),
       PATH: process.platform === 'win32' ? process.env.SystemRoot + '\\System32' : '/usr/bin:/bin',
       HOME: jobDir,
       TMPDIR: jobOutDir,

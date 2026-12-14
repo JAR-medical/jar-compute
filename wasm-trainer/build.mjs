@@ -13,22 +13,18 @@ const outFile = path.join(distDir, 'jar-trainer.wasm');
 
 fs.mkdirSync(distDir, { recursive: true });
 
-const ascBin = path.join(
-  rootDir,
-  'node_modules',
-  '.bin',
-  process.platform === 'win32' ? 'asc.cmd' : 'asc'
-);
+const ascEntry = path.join(rootDir, 'node_modules', 'assemblyscript', 'bin', 'asc.js');
 
-if (!fs.existsSync(ascBin)) {
+if (!fs.existsSync(ascEntry)) {
   console.error('AssemblyScript compiler not found. Run `npm install` first.');
   process.exit(1);
 }
 
 console.log('Compiling WASI neural-network trainer ->', path.relative(rootDir, outFile));
 execFileSync(
-  ascBin,
+  process.execPath,
   [
+    ascEntry,
     srcFile,
     '--outFile',
     outFile,
