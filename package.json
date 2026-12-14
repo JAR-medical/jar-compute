@@ -1,0 +1,140 @@
+{
+  "name": "jar-compute",
+  "productName": "J.A.R. Compute",
+  "version": "1.0.0",
+  "description": "Sandboxed cross-platform volunteer scientific compute app for J.A.R. Medical research",
+  "author": "J.A.R. Medical <kontakt@jar-medical.tech>",
+  "license": "MIT",
+  "main": "app/main.mjs",
+  "scripts": {
+    "build:wasm": "node wasm-trainer/build.mjs",
+    "build:sandbox:mac": "node sandbox/build-helpers.mjs",
+    "build:sandbox:linux": "mkdir -p sandbox/bin && gcc -O2 -Wall -Wextra -o sandbox/bin/jar-sandbox-linux-x64 sandbox/linux/jar-sandbox-linux.c",
+    "build:sandbox:win": "cl /O2 /W3 /Fe:sandbox/bin/jar-sandbox-win-x64.exe sandbox/windows/jar-sandbox-win.c userenv.lib advapi32.lib",
+    "keygen": "node coordinator/cli.mjs keygen",
+    "coordinator": "node coordinator/server.mjs",
+    "start": "electron .",
+    "test": "node --test tests/*.test.mjs",
+    "dist:mac": "electron-builder --mac dmg zip",
+    "dist:win": "electron-builder --win nsis",
+    "dist:linux": "electron-builder --linux AppImage deb"
+  },
+  "devDependencies": {
+    "assemblyscript": "^0.28.9",
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "tech.jar-medical.compute",
+    "productName": "J.A.R. Compute",
+    "copyright": "Copyright © 2026 J.A.R. Medical",
+    "directories": {
+      "output": "build/release",
+      "buildResources": "app/assets"
+    },
+    "files": [
+      "app/**/*",
+      "shared/**/*",
+      "sandbox/**/*",
+      "wasm-trainer/dist/**/*",
+      "package.json",
+      "!sandbox/linux/*.c",
+      "!sandbox/windows/*.c"
+    ],
+    "extraResources": [
+      {
+        "from": "sandbox",
+        "to": "sandbox",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "wasm-trainer/dist",
+        "to": "wasm-trainer/dist",
+        "filter": [
+          "**/*.wasm"
+        ]
+      }
+    ],
+    "dmg": {
+      "title": "J.A.R. Compute ${version}",
+      "artifactName": "JAR-Compute-macOS-${arch}.${ext}"
+    },
+    "mac": {
+      "category": "public.app-category.utilities",
+      "icon": "app/assets/icon.png",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "app/assets/entitlements.mac.plist",
+      "entitlementsInherit": "app/assets/entitlements.mac.inherit.plist",
+      "artifactName": "JAR-Compute-macOS-${arch}.${ext}",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ]
+    },
+    "win": {
+      "icon": "app/assets/icon.png",
+      "artifactName": "JAR-Compute-Windows-${arch}.${ext}",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "J.A.R. Compute",
+      "artifactName": "JAR-Compute-Windows-${arch}.${ext}"
+    },
+    "linux": {
+      "icon": "app/assets/icon.png",
+      "category": "Science",
+      "maintainer": "J.A.R. Medical <kontakt@jar-medical.tech>",
+      "artifactName": "JAR-Compute-Linux-${arch}.${ext}",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "JAR-medical",
+        "repo": "jar-compute"
+      }
+    ]
+  }
+}

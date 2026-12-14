@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:;">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>J.A.R. Compute</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand__mark" aria-hidden="true">JAR</div>
+        <div>
+          <div class="brand__title">J.A.R. Compute</div>
+          <div class="brand__sub">Scientific Research Volunteer Node</div>
+        </div>
+      </div>
+      <div class="topbar__right">
+        <span class="status-pill" id="statusPill">Checking…</span>
+      </div>
+    </header>
+
+    <!-- ===================== VIEW 1: INFORMED CONSENT GATE ===================== -->
+    <main id="consentView" class="view" hidden>
+      <section class="hero-card">
+        <div class="eyebrow">Informed Consent Required</div>
+        <h1>Donate spare compute to J.A.R. Medical research</h1>
+        <p class="lead">
+          Before J.A.R. Compute starts any training or registers autostart, please review
+          and agree to how this application uses your computer.
+        </p>
+
+        <div class="guarantees">
+          <div class="guarantee">
+            <div class="guarantee__tag">01 · ISOLATED FOLDER ONLY</div>
+            <p>
+              Training runs inside an OS kernel sandbox (<span id="consentSandboxName">OS Sandbox</span>)
+              plus a WebAssembly WASI runtime. The worker has <strong>zero network access</strong>
+              and <strong>cannot read or write outside its single temporary sandbox folder</strong>.
+              Your Documents, Desktop, browser data, and system files remain completely unreachable.
+            </p>
+          </div>
+
+          <div class="guarantee">
+            <div class="guarantee__tag">02 · SCIENTIFIC RESEARCH ONLY</div>
+            <p>
+              Every compute shard is cryptographically signed by J.A.R. Medical (Ed25519)
+              to train noise-robust medical speech recognition and emergency triage models.
+              No personal files or identifying data are ever read or uploaded.
+            </p>
+          </div>
+
+          <div class="guarantee">
+            <div class="guarantee__tag">03 · ALWAYS IN YOUR CONTROL</div>
+            <p>
+              After you agree, J.A.R. Compute runs quietly in your menu bar / system tray,
+              starts automatically at login at lowest CPU priority, pauses automatically on
+              laptop battery, and lets you <strong>Stop</strong> or <strong>Postpone</strong> in one click.
+            </p>
+          </div>
+        </div>
+
+        <label class="consent-check">
+          <input type="checkbox" id="consentCheckbox">
+          <span>
+            I agree that J.A.R. Compute may run isolated scientific model training on this PC's
+            spare compute capacity and start automatically when I log in.
+          </span>
+        </label>
+
+        <label class="consent-check consent-check--subtle">
+          <input type="checkbox" id="consentAutostartCheckbox" checked>
+          <span>Enable automatic startup at login (can be turned off anytime)</span>
+        </label>
+
+        <div class="actions-row">
+          <button type="button" class="btn btn--ghost" id="btnDecline">Decline &amp; Quit</button>
+          <button type="button" class="btn btn--primary" id="btnAgree" disabled>
+            Agree &amp; Start Contributing
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <!-- ===================== VIEW 2: ACTIVE CONTROL PANEL ===================== -->
+    <main id="dashboardView" class="view" hidden>
+      <!-- Primary Control Banner -->
+      <section class="panel panel--controls">
+        <div class="controls-head">
+          <div>
+            <div class="eyebrow" id="jobEyebrow">Worker Status</div>
+            <h2 id="stateHeadline">Active · Waiting for research shard</h2>
+            <p class="muted" id="stateDetail">Runs at lowest OS priority in an isolated sandbox.</p>
+          </div>
+          <div class="stats-inline">
+            <div class="stat-box">
+              <span class="stat-box__label">Shards Done</span>
+              <span class="stat-box__val" id="statJobs">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-box__label">Compute Time</span>
+              <span class="stat-box__val" id="statTime">0s</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="countdown-banner" id="postponeBanner" hidden>
+          <div>
+            <strong>Compute postponed</strong> · Resumes automatically at <span id="postponeTimeText">—</span>
+            (<span id="postponeCountdown">—</span> remaining)
+          </div>
+          <button type="button" class="btn btn--small btn--primary" id="btnResumeInline">Resume Now</button>
+        </div>
+
+        <div class="primary-buttons">
+          <button type="button" class="btn btn--danger" id="btnStop">
+            Stop Current Process
+          </button>
+          <button type="button" class="btn btn--warn" id="btnPostpone2h">
+            Postpone (2 Hours)
+          </button>
+          <button type="button" class="btn btn--primary" id="btnResume" hidden>
+            Resume Computing
+          </button>
+        </div>
+
+        <div class="preset-bar">
+          <span class="preset-bar__label">Postpone for:</span>
+          <button type="button" class="chip" data-postpone="30m">30 min</button>
+          <button type="button" class="chip" data-postpone="1h">1 hour</button>
+          <button type="button" class="chip" data-postpone="2h">2 hours</button>
+          <button type="button" class="chip" data-postpone="4h">4 hours</button>
+          <button type="button" class="chip" data-postpone="tomorrow">Until tomorrow (08:00)</button>
+        </div>
+      </section>
+
+      <!-- Sandbox Isolation Proof -->
+      <section class="panel">
+        <div class="panel__head">
+          <h3>Sandbox &amp; Isolation Boundary</h3>
+          <button type="button" class="btn btn--small btn--ghost" id="btnSelfTest">
+            Verify Sandbox Now
+          </button>
+        </div>
+        <dl class="kv-grid">
+          <div><dt>OS Kernel Sandbox</dt><dd id="sbOs" class="mono">—</dd></div>
+          <div><dt>Runtime Sandbox</dt><dd id="sbWasm" class="mono">—</dd></div>
+          <div><dt>Worker Network</dt><dd id="sbNet" class="mono accent">Blocked (Supervisor-only TLS)</dd></div>
+          <div><dt>Signed Key (Ed25519)</dt><dd id="sbKey" class="mono">—</dd></div>
+          <div class="kv-full">
+            <dt>Dedicated Sandbox Folder (only folder worker can touch)</dt>
+            <dd class="mono path-row">
+              <span id="sbPath">—</span>
+              <button type="button" class="link-btn" id="btnOpenFolder">Reveal</button>
+            </dd>
+          </div>
+        </dl>
+        <div class="selftest-result mono" id="selfTestResult" hidden></div>
+      </section>
+
+      <!-- Preferences -->
+      <section class="panel">
+        <div class="panel__head">
+          <h3>Preferences &amp; Guardrails</h3>
+        </div>
+        <div class="pref-list">
+          <label class="toggle-row">
+            <span>
+              <strong>Start automatically at login</strong>
+              <small>Launches quietly in your menu bar / system tray</small>
+            </span>
+            <input type="checkbox" id="prefAutostart">
+          </label>
+          <label class="toggle-row">
+            <span>
+              <strong>Pause automatically on battery</strong>
+              <small>Protects laptop battery life; resumes when plugged in</small>
+            </span>
+            <input type="checkbox" id="prefBattery">
+          </label>
+          <div class="slider-row">
+            <div>
+              <strong>CPU Ceiling</strong>
+              <small>Always runs at lowest OS scheduling priority</small>
+            </div>
+            <div class="slider-ctrl">
+              <input type="range" id="prefCpu" min="20" max="100" step="10" value="50">
+              <span class="mono" id="prefCpuVal">50%</span>
+            </div>
+          </div>
+        </div>
+
+        <details class="advanced">
+          <summary>Advanced · Coordinator Endpoint &amp; Consent</summary>
+          <div class="advanced__body">
+            <label class="field-label" for="coordUrlInput">Coordinator URL (outbound HTTPS only)</label>
+            <div class="url-row">
+              <input type="url" id="coordUrlInput" placeholder="https://compute.jar-medical.tech">
+              <button type="button" class="btn btn--small btn--ghost" id="btnSaveUrl">Save</button>
+            </div>
+            <div class="danger-zone">
+              <button type="button" class="btn btn--small btn--ghost-danger" id="btnRevoke">
+                Revoke Consent &amp; Disable Autostart
+              </button>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- Activity Log -->
+      <section class="panel">
+        <div class="panel__head">
+          <h3>Activity Log</h3>
+        </div>
+        <ul class="log-list mono" id="logList"></ul>
+      </section>
+    </main>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

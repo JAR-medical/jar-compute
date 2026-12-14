@@ -1,0 +1,115 @@
+name: Build & Release J.A.R. Compute
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-build:
+    name: Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: mac
+            dist_cmd: npx electron-builder --mac dmg zip --arm64 --x64
+          - os: windows-latest
+            platform: win
+            dist_cmd: npx electron-builder --win nsis --x64
+          - os: ubuntu-24.04
+            platform: linux
+            dist_cmd: npx electron-builder --linux AppImage deb --x64 --arm64
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Ensure Electron binary is present
+        run: node node_modules/electron/install.js
+
+      - name: Compile WASI neural-network trainer
+        run: npm run build:wasm
+
+      - name: Compile Linux Landlock + seccomp sandbox helpers (x64 & arm64)
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc gcc-aarch64-linux-gnu
+          mkdir -p sandbox/bin
+          gcc -O2 -Wall -Wextra -o sandbox/bin/jar-sandbox-linux-x64 sandbox/linux/jar-sandbox-linux.c
+          aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o sandbox/bin/jar-sandbox-linux-arm64 sandbox/linux/jar-sandbox-linux.c
+          chmod +x sandbox/bin/jar-sandbox-linux-x64 sandbox/bin/jar-sandbox-linux-arm64
+
+      - name: Compile Windows AppContainer + Job Object sandbox helper (x64)
+        if: matrix.platform == 'win'
+        shell: cmd
+        run: |
+          mkdir sandbox\bin
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl /O2 /W3 /Fe:sandbox\bin\jar-sandbox-win-x64.exe sandbox\windows\jar-sandbox-win.c userenv.lib advapi32.lib
+
+      - name: Run unit, OS sandbox isolation, and coordinator E2E tests
+        run: npm test
+
+      - name: Package cross-platform installers
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.CSC_LINK != '' }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ${{ matrix.dist_cmd }}
+
+      - name: List built artifacts
+        shell: bash
+        run: ls -lh build/release/
+
+      - name: Upload built installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.platform }}
+          path: |
+            build/release/*.dmg
+            build/release/*.zip
+            build/release/*.exe
+            build/release/*.AppImage
+            build/release/*.deb
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release + SHA-256 Checksums
+    needs: test-and-build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: artifacts
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: J.A.R. Compute ${{ github.ref_name }}
+          files: artifacts/*
+          generate_release_notes: true

@@ -1,0 +1,50 @@
+;; J.A.R. Compute — macOS Seatbelt Kernel Sandbox Profile
+;; Enforces strict compute-only isolation:
+;;   - Default deny everything
+;;   - ZERO network access (TCP/UDP/Unix sockets blocked)
+;;   - ZERO write access outside the single ephemeral job output folder
+;;   - ZERO read access to user home, Desktop, Documents, Downloads, Keychain, SSH, etc.
+;;   - ZERO child process spawning (process-fork denied)
+
+(version 1)
+(deny default)
+
+;; Explicitly block all networking and subprocess spawning
+(deny network*)
+(deny process-fork)
+
+;; Allow reading minimal OS libraries and dynamic linker caches needed by Node/V8
+(allow file-read-metadata)
+(allow file-read*
+  (literal "/")
+  (subpath "/usr/lib")
+  (subpath "/usr/share/icu")
+  (subpath "/System/Library")
+  (subpath "/Library/Apple")
+  (subpath "/private/var/db/dyld")
+  (subpath "/private/var/db/timezone")
+  (literal "/dev/null")
+  (literal "/dev/random")
+  (literal "/dev/urandom")
+  (literal "/dev/dtracehelper")
+  (subpath "{{RUNTIME_DIR}}")
+  (literal "{{WORKER_SCRIPT}}")
+  (subpath "{{JOB_DIR}}"))
+
+;; Allow writing ONLY inside the single job output directory and /dev/null
+(allow file-write*
+  (literal "/dev/null")
+  (subpath "{{JOB_OUT_DIR}}"))
+
+;; Minimal process execution & V8 JIT / memory primitives
+(allow file-map-executable
+  (subpath "/usr/lib")
+  (subpath "/System/Library")
+  (subpath "/Library/Apple")
+  (subpath "{{RUNTIME_DIR}}"))
+(allow process-exec (literal "{{NODE_BIN}}"))
+(allow sysctl-read)
+(allow mach-lookup
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center"))
+(allow signal (target self))

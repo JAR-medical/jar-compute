@@ -1,0 +1,10 @@
+node_modules/
+build/
+dist/
+data/
+coordinator/keys/private.pem
+*.pem
+!coordinator/keys/public.pem
+sandbox/bin/
+.DS_Store
+*.log
