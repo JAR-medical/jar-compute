@@ -391,7 +391,13 @@ app.whenReady().then(() => {
     onAutostartChange: (enabled) => setAutostart(app, enabled),
   });
 
-  const startedAtLogin = process.argv.includes('--autostart');
+  const loginSettings =
+    process.platform === 'darwin' || process.platform === 'win32'
+      ? app.getLoginItemSettings()
+      : {};
+  const startedAtLogin =
+    process.argv.includes('--autostart') ||
+    Boolean(loginSettings.wasOpenedAtLogin || loginSettings.wasOpenedAsHidden);
   const initialSnap = supervisor.getSnapshot();
   const shouldShow = !initialSnap.consentAccepted || !startedAtLogin;
 

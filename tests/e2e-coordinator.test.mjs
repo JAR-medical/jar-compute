@@ -137,3 +137,95 @@ test('Full E2E: Consent Gate -> Autostart -> Signed WASI FedAvg Training -> Stop
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Reboot & Server Migration: Coordinator state persists across restarts and worker auto-reconnects after reboot', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-reboot-'));
+  const keysDir = path.join(tmpDir, 'keys');
+  const stateFile = path.join(tmpDir, 'data', 'state.json');
+  const userDataDir = path.join(tmpDir, 'userData');
+  const sandboxDir = path.join(userDataDir, 'sandbox');
+
+  let coord1 = null;
+  let coord2 = null;
+  let sup1 = null;
+  let sup2 = null;
+
+  try {
+    // 1. Start coordinator #1 with persistent stateFile and NO auto-seeded campaign (standby mode)
+    coord1 = await startCoordinator({
+      workerPort: 0,
+      adminPort: 0,
+      keysDir,
+      stateFile,
+      autoSeedCampaign: false,
+    });
+
+    const store1 = new ConfigStore(userDataDir);
+    store1.update({
+      coordinatorUrl: coord1.workerUrl,
+      trustedPublicKeyPem: coord1.publicKeyPem,
+      trustedKeyFingerprint: coord1.keyFingerprint,
+      allowCustomKey: true,
+    });
+    sup1 = new ComputeSupervisor({ store: store1, sandboxBaseDir: sandboxDir, pollIntervalMs: 100 });
+    sup1.acceptConsent({ autostart: true });
+    await waitFor(() => sup1.standbyReason === 'no_active_project', 5000);
+    assert.equal(store1.get().completedJobs, 0, 'Must stay in 0-compute standby when no project exists');
+
+    // 2. Launch a 2-round campaign, complete >= 1 shard, then shut down BOTH coordinator & worker
+    await fetch(`${coord1.adminUrl}/admin/api/campaigns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Reboot Persistence Study',
+        totalRounds: 2,
+        chunksPerRound: 2,
+        samplesPerChunk: 64,
+        epochsPerChunk: 12,
+      }),
+    });
+    await waitFor(() => store1.get().completedJobs >= 1, 10000);
+
+    // Simulate full PC reboot + Ubuntu server restart/migration
+    await sup1.destroy();
+    await coord1.close();
+    coord1 = null;
+    sup1 = null;
+    assert.ok(fs.existsSync(stateFile), 'Coordinator must write persistent state.json');
+
+    // 3. Boot a brand-new Coordinator instance (e.g. after reboot or on a new Ubuntu server)
+    //    with the same keysDir & stateFile
+    coord2 = await startCoordinator({
+      workerPort: 0,
+      adminPort: 0,
+      keysDir,
+      stateFile,
+      autoSeedCampaign: false,
+    });
+    const ovRestored = await (await fetch(`${coord2.adminUrl}/admin/api/overview`)).json();
+    assert.equal(ovRestored.activeCampaign?.name, 'Reboot Persistence Study');
+    assert.ok(ovRestored.completedJobsTotal >= 1, 'Restored coordinator must retain completed jobs');
+
+    // 4. Boot fresh worker after PC reboot (reads saved config.json, skips consent, auto-re-registers on 401!)
+    const store2 = new ConfigStore(userDataDir);
+    store2.update({ coordinatorUrl: coord2.workerUrl });
+    sup2 = new ComputeSupervisor({ store: store2, sandboxBaseDir: sandboxDir, pollIntervalMs: 100 });
+    assert.equal(sup2.state, WORKER_STATES.IDLE, 'Post-reboot worker must restore consented IDLE state');
+    sup2.start();
+
+    await waitFor(async () => {
+      const ov = await (await fetch(`${coord2.adminUrl}/admin/api/overview`)).json();
+      return ov.activeCampaign?.status === 'completed';
+    }, 15000);
+
+    const ovFinal = await (await fetch(`${coord2.adminUrl}/admin/api/overview`)).json();
+    assert.equal(ovFinal.completedJobsTotal, 4, 'All 4 shards should finish seamlessly across reboot');
+    assert.equal(store2.get().completedJobs, 4);
+  } finally {
+    if (sup1) await sup1.destroy();
+    if (sup2) await sup2.destroy();
+    if (coord1) await coord1.close();
+    if (coord2) await coord2.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

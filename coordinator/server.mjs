@@ -14,6 +14,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const defaultWasmPath = path.join(rootDir, 'wasm-trainer', 'dist', 'jar-trainer.wasm');
 const defaultKeysDir = path.join(__dirname, 'keys');
+const defaultStateFile = path.join(__dirname, 'data', 'state.json');
 const adminUiPath = path.join(__dirname, 'admin-ui', 'index.html');
 
 export function loadOrCreateKeys(keysDir = defaultKeysDir) {
@@ -86,6 +87,7 @@ export async function startCoordinator({
   adminPort = Number(process.env.ADMIN_PORT ?? 8444),
   keysDir = process.env.KEYS_DIR || defaultKeysDir,
   wasmPath = process.env.WASM_PATH || defaultWasmPath,
+  stateFile = process.env.STATE_FILE || null,
   autoSeedCampaign = true,
   allowedOrigins = ['https://jar-medical.tech', 'https://www.jar-medical.tech', 'http://127.0.0.1:8765', 'http://localhost:8765'],
 } = {}) {
@@ -98,8 +100,8 @@ export async function startCoordinator({
   const wasmBase64 = wasmBytes.toString('base64');
   const keyFingerprint = sha256Hex(keys.publicKey).slice(0, 16);
 
-  const campaigns = new CampaignManager();
-  if (autoSeedCampaign) {
+  const campaigns = new CampaignManager({ stateFile });
+  if (autoSeedCampaign && campaigns.campaigns.size === 0) {
     campaigns.createCampaign();
   }
 
@@ -371,7 +373,10 @@ export async function startCoordinator({
 
 // Run directly when executed from CLI
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  startCoordinator()
+  startCoordinator({
+    stateFile: process.env.STATE_FILE || defaultStateFile,
+    autoSeedCampaign: process.env.AUTO_SEED_CAMPAIGN === 'true',
+  })
     .then((coord) => {
       console.log('J.A.R. Compute Coordinator online');
       console.log(`  Public Worker API (Cloudflare Tunnel target): ${coord.workerUrl}`);

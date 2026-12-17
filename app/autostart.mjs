@@ -2,6 +2,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+function escapeXml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 /**
  * Cross-platform user-level login autostart manager (zero admin privileges).
  * Only enabled AFTER explicit user consent.
@@ -11,12 +20,44 @@ export function setAutostart(electronApp, enabled) {
 
   if (platform === 'darwin') {
     try {
-      electronApp.setLoginItemSettings({
-        openAtLogin: Boolean(enabled),
-        openAsHidden: true,
-        args: ['--autostart'],
-      });
-      return { ok: true, method: 'macOS Login Item' };
+      const agentsDir = path.join(os.homedir(), 'Library', 'LaunchAgents');
+      const plistPath = path.join(agentsDir, 'tech.jar-medical.compute.plist');
+
+      // Clear any legacy SMAppService Login Item to prevent duplicate launches
+      try {
+        electronApp?.setLoginItemSettings?.({ openAtLogin: false });
+      } catch {}
+
+      if (!enabled) {
+        if (fs.existsSync(plistPath)) fs.unlinkSync(plistPath);
+        return { ok: true, method: 'macOS LaunchAgent (removed)' };
+      }
+
+      fs.mkdirSync(agentsDir, { recursive: true });
+      const plist = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+        '<plist version="1.0">',
+        '<dict>',
+        '  <key>Label</key>',
+        '  <string>tech.jar-medical.compute</string>',
+        '  <key>ProgramArguments</key>',
+        '  <array>',
+        `    <string>${escapeXml(process.execPath)}</string>`,
+        '    <string>--autostart</string>',
+        '  </array>',
+        '  <key>RunAtLoad</key>',
+        '  <true/>',
+        '  <key>KeepAlive</key>',
+        '  <false/>',
+        '  <key>LimitLoadToSessionType</key>',
+        '  <string>Aqua</string>',
+        '</dict>',
+        '</plist>',
+        '',
+      ].join('\n');
+      fs.writeFileSync(plistPath, plist, { mode: 0o644 });
+      return { ok: true, method: 'macOS LaunchAgent' };
     } catch (err) {
       return { ok: false, error: err.message };
     }

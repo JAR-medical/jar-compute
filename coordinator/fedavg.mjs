@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import {
   DEFAULT_MODEL_SHAPE,
@@ -108,12 +110,103 @@ export function evaluateGlobalModel(weights, shape, valShard) {
  * handles timeouts/cancellations cleanly, and aggregates updated weights.
  */
 export class CampaignManager {
-  constructor() {
+  constructor({ stateFile = null } = {}) {
+    this.stateFile = stateFile ? path.resolve(stateFile) : null;
     this.campaigns = new Map();
     this.activeCampaignId = null;
     this.jobs = new Map(); // jobId -> job record
     this.completedJobsTotal = 0;
     this.leaseTtlMs = 5 * 60 * 1000;
+    if (this.stateFile) {
+      this._loadState();
+    }
+  }
+
+  _saveState() {
+    if (!this.stateFile) return;
+    try {
+      fs.mkdirSync(path.dirname(this.stateFile), { recursive: true, mode: 0o700 });
+      const payload = {
+        version: 1,
+        savedAt: new Date().toISOString(),
+        activeCampaignId: this.activeCampaignId,
+        completedJobsTotal: this.completedJobsTotal,
+        campaigns: Array.from(this.campaigns.values()).map((c) => ({
+          id: c.id,
+          name: c.name,
+          description: c.description,
+          shape: c.shape,
+          totalRounds: c.totalRounds,
+          chunksPerRound: c.chunksPerRound,
+          samplesPerChunk: c.samplesPerChunk,
+          epochsPerChunk: c.epochsPerChunk,
+          learningRate: c.learningRate,
+          l2Reg: c.l2Reg,
+          currentRound: c.currentRound,
+          status: c.status,
+          createdAt: c.createdAt,
+          weights: Array.from(c.weights),
+          history: c.history,
+          roundResults: c.roundResults.map((w) => Array.from(w)),
+          pendingChunks: c.pendingChunks.map((ch) => ({
+            chunkIndex: ch.chunkIndex,
+            seed: ch.seed,
+            status: ch.status === 'completed' ? 'completed' : 'queued',
+            jobId: null,
+          })),
+        })),
+      };
+      const tmp = `${this.stateFile}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(payload), { mode: 0o600 });
+      fs.renameSync(tmp, this.stateFile);
+    } catch {}
+  }
+
+  _loadState() {
+    if (!this.stateFile || !fs.existsSync(this.stateFile)) return;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
+      if (!parsed || !Array.isArray(parsed.campaigns)) return;
+      this.activeCampaignId = parsed.activeCampaignId || null;
+      this.completedJobsTotal = Number(parsed.completedJobsTotal) || 0;
+      for (const c of parsed.campaigns) {
+        const shape = { ...DEFAULT_MODEL_SHAPE, ...(c.shape || {}) };
+        const campaign = {
+          id: c.id,
+          name: c.name,
+          description: c.description || 'Federated local-SGD training',
+          shape,
+          totalRounds: Number(c.totalRounds) || 10,
+          chunksPerRound: Number(c.chunksPerRound) || 3,
+          samplesPerChunk: Number(c.samplesPerChunk) || 160,
+          epochsPerChunk: Number(c.epochsPerChunk) || 25,
+          learningRate: Number(c.learningRate) || 0.18,
+          l2Reg: Number(c.l2Reg) || 1e-4,
+          currentRound: Number(c.currentRound) || 1,
+          status: c.status || 'running',
+          createdAt: c.createdAt || new Date().toISOString(),
+          weights: new Float32Array(c.weights || initModelWeights(shape)),
+          valShard: generateFeatureShard(240, shape, 99991),
+          history: Array.isArray(c.history) && c.history.length ? c.history : [],
+          roundResults: Array.isArray(c.roundResults)
+            ? c.roundResults.map((w) => new Float32Array(w))
+            : [],
+          pendingChunks: Array.isArray(c.pendingChunks)
+            ? c.pendingChunks.map((ch) => ({
+                chunkIndex: ch.chunkIndex,
+                seed: ch.seed,
+                status: ch.status === 'completed' ? 'completed' : 'queued',
+                jobId: null,
+              }))
+            : [],
+        };
+        if (campaign.history.length === 0) {
+          const baseline = evaluateGlobalModel(campaign.weights, shape, campaign.valShard);
+          campaign.history.push({ round: 0, ...baseline, completedChunks: 0, ts: campaign.createdAt });
+        }
+        this.campaigns.set(campaign.id, campaign);
+      }
+    } catch {}
   }
 
   createCampaign({
@@ -156,6 +249,7 @@ export class CampaignManager {
     this._populateRoundChunks(campaign);
     this.campaigns.set(id, campaign);
     this.activeCampaignId = id;
+    this._saveState();
     return this.summarizeCampaign(campaign);
   }
 
@@ -319,6 +413,7 @@ export class CampaignManager {
       }
     }
 
+    this._saveState();
     return {
       accepted: true,
       jobMetrics: job.metrics,
@@ -331,6 +426,7 @@ export class CampaignManager {
     if (!camp) return null;
     if (status === 'paused' || status === 'running') {
       camp.status = status;
+      this._saveState();
     }
     return this.summarizeCampaign(camp);
   }
