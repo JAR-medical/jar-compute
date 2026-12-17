@@ -11,11 +11,9 @@
   <div class="shell">
     <header class="topbar">
       <div class="brand">
-        <div class="brand__mark" aria-hidden="true">JAR</div>
-        <div>
-          <div class="brand__title">J.A.R. Compute</div>
-          <div class="brand__sub">Scientific Research Volunteer Node</div>
-        </div>
+        <img class="brand__logo" src="../assets/logo-horizontal.svg" alt="J.A.R. Medical">
+        <span class="brand__divider" aria-hidden="true"></span>
+        <span class="brand__sub">Compute</span>
       </div>
       <div class="topbar__right">
         <span class="status-pill" id="statusPill">Checking…</span>
@@ -37,27 +35,27 @@
             <div class="guarantee__tag">01 · ISOLATED FOLDER ONLY</div>
             <p>
               Training runs inside an OS kernel sandbox (<span id="consentSandboxName">OS Sandbox</span>)
-              plus a WebAssembly WASI runtime. The worker has <strong>zero network access</strong>
+              plus a WebAssembly WASI runtime. The compute worker has <strong>zero network access</strong>
               and <strong>cannot read or write outside its single temporary sandbox folder</strong>.
               Your Documents, Desktop, browser data, and system files remain completely unreachable.
             </p>
           </div>
 
           <div class="guarantee">
-            <div class="guarantee__tag">02 · SCIENTIFIC RESEARCH ONLY</div>
+            <div class="guarantee__tag">02 · LOW-POWER STANDBY &amp; FULL VISIBILITY</div>
             <p>
-              Every compute shard is cryptographically signed by J.A.R. Medical (Ed25519)
-              to train noise-robust medical speech recognition and emergency triage models.
-              No personal files or identifying data are ever read or uploaded.
+              When no research project is active, J.A.R. Compute stays in quiet standby using
+              near-zero CPU. Whenever a signed J.A.R. Medical project runs, the Dashboard shows
+              exactly what project is active and how much CPU and RAM it uses.
             </p>
           </div>
 
           <div class="guarantee">
             <div class="guarantee__tag">03 · ALWAYS IN YOUR CONTROL</div>
             <p>
-              After you agree, J.A.R. Compute runs quietly in your menu bar / system tray,
-              starts automatically at login at lowest CPU priority, pauses automatically on
-              laptop battery, and lets you <strong>Stop</strong> or <strong>Postpone</strong> in one click.
+              Starts automatically at login in your menu bar / system tray, runs at lowest CPU
+              priority, pauses automatically on laptop battery, and lets you <strong>Stop</strong>,
+              <strong>Pause for 4h / 12h / custom hours</strong>, or <strong>Uninstall</strong> in one click.
             </p>
           </div>
         </div>
@@ -72,7 +70,7 @@
 
         <label class="consent-check consent-check--subtle">
           <input type="checkbox" id="consentAutostartCheckbox" checked>
-          <span>Enable automatic startup at login (can be turned off anytime)</span>
+          <span>Enable automatic startup at login (recommended · toggleable anytime)</span>
         </label>
 
         <div class="actions-row">
@@ -84,15 +82,15 @@
       </section>
     </main>
 
-    <!-- ===================== VIEW 2: ACTIVE CONTROL PANEL ===================== -->
+    <!-- ===================== VIEW 2: DASHBOARD ===================== -->
     <main id="dashboardView" class="view" hidden>
-      <!-- Primary Control Banner -->
-      <section class="panel panel--controls">
+      <!-- Active Research Project & Live Resource Usage Panel -->
+      <section class="panel panel--hero">
         <div class="controls-head">
           <div>
-            <div class="eyebrow" id="jobEyebrow">Worker Status</div>
-            <h2 id="stateHeadline">Active · Waiting for research shard</h2>
-            <p class="muted" id="stateDetail">Runs at lowest OS priority in an isolated sandbox.</p>
+            <div class="eyebrow" id="jobEyebrow">Standby · Low Power</div>
+            <h2 id="stateHeadline">No active research project right now</h2>
+            <p class="muted" id="stateDetail">Standing by quietly in the background using near-zero CPU.</p>
           </div>
           <div class="stats-inline">
             <div class="stat-box">
@@ -106,33 +104,96 @@
           </div>
         </div>
 
+        <!-- Active Project Banner (shown clearly when a research project is running) -->
+        <div class="project-bar" id="projectBar" hidden>
+          <div class="project-bar__top">
+            <div>
+              <span class="project-bar__badge">ACTIVE RESEARCH PROJECT</span>
+              <strong id="projectName">—</strong>
+            </div>
+            <span class="mono" id="projectProgressText">Round 1 / 1</span>
+          </div>
+          <p class="muted" id="projectDesc">—</p>
+          <div class="meter-track">
+            <div class="meter-fill meter-fill--accent" id="projectProgressFill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- Live Device Resource Usage Panel -->
+        <div class="usage-panel" aria-label="Live resource usage on this device">
+          <div class="usage-panel__head">
+            <span class="usage-panel__title">Current Device Usage</span>
+            <span class="mono usage-panel__meta" id="usagePriorityText">Lowest OS Priority · AC Power</span>
+          </div>
+          <div class="usage-grid">
+            <div class="usage-card">
+              <div class="usage-card__row">
+                <span>CPU Usage</span>
+                <strong class="mono" id="usageCpuVal">0.0%</strong>
+              </div>
+              <div class="meter-track">
+                <div class="meter-fill" id="usageCpuFill" style="width: 1%"></div>
+              </div>
+              <small class="mono" id="usageCpuSub">Worker: 0.0% · Ceiling: 50%</small>
+            </div>
+
+            <div class="usage-card">
+              <div class="usage-card__row">
+                <span>Memory (RAM)</span>
+                <strong class="mono" id="usageRamVal">0 MB</strong>
+              </div>
+              <div class="meter-track">
+                <div class="meter-fill" id="usageRamFill" style="width: 2%"></div>
+              </div>
+              <small class="mono" id="usageRamSub">Worker: 0 MB · Cap: 512 MB</small>
+            </div>
+          </div>
+        </div>
+
+        <!-- Postpone Countdown Banner -->
         <div class="countdown-banner" id="postponeBanner" hidden>
           <div>
-            <strong>Compute postponed</strong> · Resumes automatically at <span id="postponeTimeText">—</span>
+            <strong>Compute paused</strong> · Resumes automatically at <span id="postponeTimeText">—</span>
             (<span id="postponeCountdown">—</span> remaining)
           </div>
           <button type="button" class="btn btn--small btn--primary" id="btnResumeInline">Resume Now</button>
         </div>
 
-        <div class="primary-buttons">
-          <button type="button" class="btn btn--danger" id="btnStop">
-            Stop Current Process
-          </button>
-          <button type="button" class="btn btn--warn" id="btnPostpone2h">
-            Postpone (2 Hours)
-          </button>
-          <button type="button" class="btn btn--primary" id="btnResume" hidden>
-            Resume Computing
-          </button>
-        </div>
+        <!-- Direct Stop / 4h / 12h / Custom Hours Controls -->
+        <div class="controls-section">
+          <div class="primary-buttons">
+            <button type="button" class="btn btn--danger" id="btnStop">
+              Stop Current Process
+            </button>
+            <button type="button" class="btn btn--primary" id="btnResume" hidden>
+              Resume Computing
+            </button>
+            <button type="button" class="btn btn--warn" id="btnPause4h">
+              Pause 4 Hours
+            </button>
+            <button type="button" class="btn btn--warn" id="btnPause12h">
+              Pause 12 Hours
+            </button>
+          </div>
 
-        <div class="preset-bar">
-          <span class="preset-bar__label">Postpone for:</span>
-          <button type="button" class="chip" data-postpone="30m">30 min</button>
-          <button type="button" class="chip" data-postpone="1h">1 hour</button>
-          <button type="button" class="chip" data-postpone="2h">2 hours</button>
-          <button type="button" class="chip" data-postpone="4h">4 hours</button>
-          <button type="button" class="chip" data-postpone="tomorrow">Until tomorrow (08:00)</button>
+          <form class="custom-pause" id="customPauseForm">
+            <label for="customHoursInput" class="custom-pause__label">Custom pause duration:</label>
+            <div class="custom-pause__controls">
+              <input
+                type="number"
+                id="customHoursInput"
+                min="0.5"
+                max="168"
+                step="0.5"
+                value="6"
+                aria-label="Custom pause hours"
+              >
+              <span class="custom-pause__unit">hours</span>
+              <button type="submit" class="btn btn--small btn--ghost">Pause Custom</button>
+              <button type="button" class="chip" data-postpone="24h">24h</button>
+              <button type="button" class="chip" data-postpone="tomorrow">Until tomorrow</button>
+            </div>
+          </form>
         </div>
       </section>
 
@@ -147,7 +208,7 @@
         <dl class="kv-grid">
           <div><dt>OS Kernel Sandbox</dt><dd id="sbOs" class="mono">—</dd></div>
           <div><dt>Runtime Sandbox</dt><dd id="sbWasm" class="mono">—</dd></div>
-          <div><dt>Worker Network</dt><dd id="sbNet" class="mono accent">Blocked (Supervisor-only TLS)</dd></div>
+          <div><dt>Worker Network</dt><dd id="sbNet" class="mono emerald">Blocked (Supervisor-only TLS)</dd></div>
           <div><dt>Signed Key (Ed25519)</dt><dd id="sbKey" class="mono">—</dd></div>
           <div class="kv-full">
             <dt>Dedicated Sandbox Folder (only folder worker can touch)</dt>
@@ -160,30 +221,30 @@
         <div class="selftest-result mono" id="selfTestResult" hidden></div>
       </section>
 
-      <!-- Preferences -->
+      <!-- Preferences & Uninstall -->
       <section class="panel">
         <div class="panel__head">
-          <h3>Preferences &amp; Guardrails</h3>
+          <h3>Preferences &amp; Uninstall</h3>
         </div>
         <div class="pref-list">
           <label class="toggle-row">
             <span>
               <strong>Start automatically at login</strong>
-              <small>Launches quietly in your menu bar / system tray</small>
+              <small>Launches quietly in your menu bar / system tray in low-power standby</small>
             </span>
             <input type="checkbox" id="prefAutostart">
           </label>
           <label class="toggle-row">
             <span>
               <strong>Pause automatically on battery</strong>
-              <small>Protects laptop battery life; resumes when plugged in</small>
+              <small>Protects laptop battery life; resumes automatically when plugged in</small>
             </span>
             <input type="checkbox" id="prefBattery">
           </label>
           <div class="slider-row">
             <div>
-              <strong>CPU Ceiling</strong>
-              <small>Always runs at lowest OS scheduling priority</small>
+              <strong>CPU Ceiling (when a project runs)</strong>
+              <small>Always runs at lowest OS scheduling priority so your PC stays responsive</small>
             </div>
             <div class="slider-ctrl">
               <input type="range" id="prefCpu" min="20" max="100" step="10" value="50">
@@ -195,24 +256,35 @@
         <details class="advanced">
           <summary>Advanced · Coordinator Endpoint &amp; Consent</summary>
           <div class="advanced__body">
-            <label class="field-label" for="coordUrlInput">Coordinator URL (outbound HTTPS only)</label>
+            <label class="field-label" for="coordUrlInput">Coordinator URL (outbound HTTPS via Cloudflare Tunnel)</label>
             <div class="url-row">
               <input type="url" id="coordUrlInput" placeholder="https://compute.jar-medical.tech">
               <button type="button" class="btn btn--small btn--ghost" id="btnSaveUrl">Save</button>
             </div>
             <div class="danger-zone">
-              <button type="button" class="btn btn--small btn--ghost-danger" id="btnRevoke">
-                Revoke Consent &amp; Disable Autostart
+              <button type="button" class="btn btn--small btn--ghost" id="btnRevoke">
+                Revoke Consent
               </button>
             </div>
           </div>
         </details>
+
+        <div class="uninstall-bar">
+          <div>
+            <strong>Uninstall J.A.R. Compute</strong>
+            <small>Immediately stops all work, disables autostart, deletes the sandbox &amp; removes the app.</small>
+          </div>
+          <button type="button" class="btn btn--small btn--ghost-danger" id="btnUninstall">
+            Uninstall App
+          </button>
+        </div>
       </section>
 
       <!-- Activity Log -->
       <section class="panel">
         <div class="panel__head">
           <h3>Activity Log</h3>
+          <span class="mono muted" id="lastShardBadge"></span>
         </div>
         <ul class="log-list mono" id="logList"></ul>
       </section>

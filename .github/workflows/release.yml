@@ -94,6 +94,10 @@ jobs:
             ${{ matrix.dist_cmd }} -c.mac.identity=null
           fi
 
+      - name: Smoke-test packaged binary & OS sandbox
+        shell: bash
+        run: node scripts/smoke-test-packaged.mjs
+
       - name: List built artifacts
         shell: bash
         run: ls -lh build/release/

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { verifyJobBundle } from '../shared/crypto.mjs';
 import { WORKER_STATES, decodeTrainingResult } from '../shared/protocol.mjs';
-import { detectSandboxCapabilities, runSandboxedWasiJob } from '../sandbox/runner.mjs';
+import { detectSandboxCapabilities, runSandboxedWasiJob } from '../shared/sandbox-runner.mjs';
 
 export function computeUntilTomorrowMs(now = new Date()) {
   const tomorrow = new Date(now);
@@ -16,10 +16,11 @@ export function computeUntilTomorrowMs(now = new Date()) {
 /**
  * ComputeSupervisor orchestrates:
  *   - Consent enforcement (zero network / zero compute prior to consent)
- *   - Outbound-only HTTPS polling to J.A.R. Coordinator
+ *   - Outbound-only HTTPS polling to J.A.R. Coordinator with ultra-low-power
+ *     adaptive standby backoff when no research project is currently running
  *   - Ed25519 signature verification before touching disk
- *   - Ephemeral single-folder OS-sandboxed WASI execution
- *   - Instant Stop Current Process & Postpone (with auto-resume timer)
+ *   - Ephemeral single-folder OS-sandboxed WASI execution with live PID tracking
+ *   - Instant Stop Current Process & Pause (4h / 12h / custom hours / auto-resume)
  *   - Battery pause guardrails
  */
 export class ComputeSupervisor extends EventEmitter {
@@ -28,6 +29,7 @@ export class ComputeSupervisor extends EventEmitter {
     sandboxBaseDir,
     nodeExecutable = process.execPath,
     pollIntervalMs = 5000,
+    maxStandbyPollMs = 60000,
     onAutostartChange = null,
     fetchImpl = globalThis.fetch,
   }) {
@@ -36,6 +38,7 @@ export class ComputeSupervisor extends EventEmitter {
     this.sandboxBaseDir = path.resolve(sandboxBaseDir);
     this.nodeExecutable = nodeExecutable;
     this.pollIntervalMs = pollIntervalMs;
+    this.maxStandbyPollMs = Math.max(pollIntervalMs, maxStandbyPollMs);
     this.onAutostartChange = onAutostartChange;
     this.fetch = fetchImpl;
     this.sandboxInfo = detectSandboxCapabilities();
@@ -43,11 +46,15 @@ export class ComputeSupervisor extends EventEmitter {
     fs.mkdirSync(this.sandboxBaseDir, { recursive: true, mode: 0o700 });
 
     this.state = WORKER_STATES.AWAITING_CONSENT;
+    this.standbyReason = 'no_active_project'; // 'no_active_project' | 'coordinator_offline' | null
     this.currentJob = null;
+    this.lastJobSummary = null;
+    this.activeWorkerPid = null;
     this.activeAbort = null;
     this.lastError = null;
     this.onBattery = false;
     this.activityLog = [];
+    this._idleBackoffSteps = 0;
     this._loopTimer = null;
     this._postponeTimer = null;
     this._destroyed = false;
@@ -101,6 +108,7 @@ export class ComputeSupervisor extends EventEmitter {
     const cfg = this.store.get();
     return {
       state: this.state,
+      standbyReason: this.standbyReason,
       consentAccepted: cfg.consentAccepted,
       consentAcceptedAt: cfg.consentAcceptedAt,
       autostartEnabled: cfg.autostartEnabled,
@@ -117,6 +125,8 @@ export class ComputeSupervisor extends EventEmitter {
       sandboxBaseDir: this.sandboxBaseDir,
       sandboxInfo: this.sandboxInfo,
       currentJob: this.currentJob,
+      lastJobSummary: this.lastJobSummary,
+      activeWorkerPid: this.activeWorkerPid,
       lastError: this.lastError,
       activityLog: this.activityLog.slice(0, 25),
     };
@@ -134,11 +144,13 @@ export class ComputeSupervisor extends EventEmitter {
     if (this.onAutostartChange) {
       this.onAutostartChange(Boolean(autostart));
     }
-    this.state = this.onBattery && this.store.get().pauseOnBattery
-      ? WORKER_STATES.PAUSED_BATTERY
-      : WORKER_STATES.IDLE;
+    this._idleBackoffSteps = 0;
+    this.state =
+      this.onBattery && this.store.get().pauseOnBattery
+        ? WORKER_STATES.PAUSED_BATTERY
+        : WORKER_STATES.IDLE;
     this.lastError = null;
-    this._log('info', 'Consent accepted. Isolated compute worker enabled.');
+    this._log('info', 'Consent accepted. Isolated compute worker enabled (low-power standby until a project starts).');
     if (this.state === WORKER_STATES.IDLE) {
       this._scheduleNextPoll(150);
     }
@@ -184,47 +196,57 @@ export class ComputeSupervisor extends EventEmitter {
       'warn',
       hadJob
         ? 'Stopped active compute process immediately and wiped sandbox.'
-        : 'Compute paused by user.'
+        : 'Compute stopped by user.'
     );
     return this.getSnapshot();
   }
 
   /**
-   * Immediately stops any active compute process and snoozes new jobs until
+   * Immediately stops any active compute process and pauses new jobs until
    * `durationMs` elapses, then automatically resumes.
    */
   async postpone(durationMs, label = null) {
-    const ms = Math.max(60 * 1000, Number(durationMs) || 2 * 60 * 60 * 1000);
+    const ms = Math.max(60 * 1000, Math.min(7 * 24 * 60 * 60 * 1000, Number(durationMs) || 4 * 60 * 60 * 1000));
     const until = Date.now() + ms;
     this._clearTimers();
     await this._abortActiveJob('user_postponed');
+    const hoursRounded = Math.round((ms / (60 * 60 * 1000)) * 10) / 10;
+    const prettyLabel = label || (ms >= 60 * 60 * 1000 ? `${hoursRounded}h` : `${Math.round(ms / 60000)}m`);
     this.store.update({
       stoppedByUser: false,
       postponeUntil: until,
-      postponeLabel: label || `${Math.round(ms / 60000)}m`,
+      postponeLabel: prettyLabel,
     });
     this.state = WORKER_STATES.POSTPONED;
     this._schedulePostponeWakeup(until);
     this._log(
       'info',
-      `Postponed compute until ${new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`
+      `Paused compute for ${prettyLabel} (resumes automatically at ${new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}).`
     );
     return this.getSnapshot();
+  }
+
+  async postponeHours(hours) {
+    const clamped = Math.max(0.25, Math.min(168, Number(hours) || 4));
+    const label = Number.isInteger(clamped) ? `${clamped}h` : `${clamped.toFixed(1)}h`;
+    return this.postpone(clamped * 60 * 60 * 1000, label);
   }
 
   resume() {
     const cfg = this.store.get();
     if (!cfg.consentAccepted) return this.getSnapshot();
     this._clearTimers();
+    this._idleBackoffSteps = 0;
     this.store.update({
       stoppedByUser: false,
       postponeUntil: null,
       postponeLabel: null,
     });
     this.lastError = null;
-    this.state = this.onBattery && cfg.pauseOnBattery
-      ? WORKER_STATES.PAUSED_BATTERY
-      : WORKER_STATES.IDLE;
+    this.state =
+      this.onBattery && cfg.pauseOnBattery
+        ? WORKER_STATES.PAUSED_BATTERY
+        : WORKER_STATES.IDLE;
     this._log('info', 'Resumed scientific compute.');
     if (this.state === WORKER_STATES.IDLE) {
       this._scheduleNextPoll(100);
@@ -242,9 +264,10 @@ export class ComputeSupervisor extends EventEmitter {
         this._clearLoopTimer();
         await this._abortActiveJob('battery_power');
         this.state = WORKER_STATES.PAUSED_BATTERY;
-        this._log('info', 'Paused automatically because laptop switched to battery power.');
+        this._log('info', 'Paused automatically because device switched to battery power.');
       }
     } else if (!this.onBattery && this.state === WORKER_STATES.PAUSED_BATTERY) {
+      this._idleBackoffSteps = 0;
       this.state = WORKER_STATES.IDLE;
       this._log('info', 'AC power restored. Resuming compute.');
       this._scheduleNextPoll(250);
@@ -253,6 +276,7 @@ export class ComputeSupervisor extends EventEmitter {
 
   updateSettings(patch) {
     const allowed = {};
+    let endpointChanged = false;
     if (typeof patch.autostartEnabled === 'boolean') {
       allowed.autostartEnabled = patch.autostartEnabled;
       if (this.store.get().consentAccepted && this.onAutostartChange) {
@@ -271,9 +295,14 @@ export class ComputeSupervisor extends EventEmitter {
         allowed.coordinatorUrl = cleaned;
         allowed.workerId = null;
         allowed.workerToken = null;
+        endpointChanged = true;
       }
     }
     this.store.update(allowed);
+    if (endpointChanged && this.state === WORKER_STATES.IDLE) {
+      this._idleBackoffSteps = 0;
+      this._scheduleNextPoll(150);
+    }
     if (this.onBattery && allowed.pauseOnBattery === false && this.state === WORKER_STATES.PAUSED_BATTERY) {
       this.resume();
     } else if (this.onBattery && allowed.pauseOnBattery === true) {
@@ -290,6 +319,7 @@ export class ComputeSupervisor extends EventEmitter {
       this.activeAbort.abort();
       this.activeAbort = null;
     }
+    this.activeWorkerPid = null;
     this.currentJob = null;
 
     if (jobToCancel) {
@@ -305,9 +335,7 @@ export class ComputeSupervisor extends EventEmitter {
             body: JSON.stringify({ reason }),
             signal: AbortSignal.timeout(4000),
           });
-        } catch {
-          // Best effort; coordinator lease TTL will also reclaim it automatically.
-        }
+        } catch {}
       }
     }
   }
@@ -327,6 +355,14 @@ export class ComputeSupervisor extends EventEmitter {
     }
   }
 
+  _nextStandbyDelayMs() {
+    // Smooth low-power backoff when no research project is active:
+    // pollInterval -> 2x -> 4x -> capped at maxStandbyPollMs (default 60s)
+    const factor = Math.min(12, Math.pow(2, this._idleBackoffSteps));
+    this._idleBackoffSteps = Math.min(4, this._idleBackoffSteps + 1);
+    return Math.min(this.maxStandbyPollMs, this.pollIntervalMs * factor);
+  }
+
   _schedulePostponeWakeup(untilMs) {
     if (this._postponeTimer) clearTimeout(this._postponeTimer);
     const delay = Math.max(250, untilMs - Date.now());
@@ -334,7 +370,7 @@ export class ComputeSupervisor extends EventEmitter {
       if (this._destroyed) return;
       this.store.update({ postponeUntil: null, postponeLabel: null });
       if (this.state === WORKER_STATES.POSTPONED) {
-        this._log('info', 'Postpone timer expired. Resuming compute.');
+        this._log('info', 'Pause timer finished. Resuming compute.');
         this.resume();
       }
     }, delay);
@@ -367,7 +403,6 @@ export class ComputeSupervisor extends EventEmitter {
       throw new Error(`Registration failed (HTTP ${res.status})`);
     }
     const data = await res.json();
-    // Enforce key pinning: warn/reject if coordinator key does not match pinned key unless local dev
     const isLocalDev = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(cfg.coordinatorUrl);
     const patch = {
       workerId: data.workerId,
@@ -400,17 +435,23 @@ export class ComputeSupervisor extends EventEmitter {
       });
 
       if (leaseRes.status === 401) {
-        // Coordinator restarted; re-register cleanly next tick
         this.store.update({ workerId: null, workerToken: null });
         this._scheduleNextPoll(500);
         return;
       }
 
       if (leaseRes.status === 204) {
+        // No research project currently running -> enter quiet low-power standby
+        const wasComputing = this.standbyReason !== 'no_active_project';
         this.lastError = null;
+        this.standbyReason = 'no_active_project';
         this.state = WORKER_STATES.IDLE;
-        this.emit('state', this.getSnapshot());
-        this._scheduleNextPoll(this.pollIntervalMs);
+        if (wasComputing) {
+          this._log('info', 'No active research project right now. Entering low-power standby.');
+        } else {
+          this.emit('state', this.getSnapshot());
+        }
+        this._scheduleNextPoll(this._nextStandbyDelayMs());
         return;
       }
 
@@ -422,17 +463,24 @@ export class ComputeSupervisor extends EventEmitter {
       const verified = verifyJobBundle(bundle, cfg.trustedPublicKeyPem);
       if (!verified.ok) {
         this._log('error', `Rejected unverified compute payload: ${verified.reason}`);
-        this._scheduleNextPoll(this.pollIntervalMs * 2);
+        this._scheduleNextPoll(this._nextStandbyDelayMs());
         return;
       }
+
+      this._idleBackoffSteps = 0;
+      this.standbyReason = null;
 
       const { manifest, wasmBytes, inputBytes } = verified;
       this.currentJob = {
         jobId: manifest.jobId,
+        campaignId: manifest.campaignId,
         campaignName: manifest.campaignName,
+        campaignDescription: manifest.campaignDescription || 'Medical AI research training shard',
         round: manifest.round,
+        totalRounds: manifest.totalRounds || 1,
         chunkIndex: manifest.chunkIndex,
         totalChunksInRound: manifest.totalChunksInRound,
+        maxMemMb: manifest.maxMemMb || 512,
         startedAt: Date.now(),
       };
       this.state = WORKER_STATES.COMPUTING;
@@ -440,10 +488,9 @@ export class ComputeSupervisor extends EventEmitter {
       this.activeAbort = new AbortController();
       this._log(
         'info',
-        `Verified Ed25519 job ${manifest.jobId.slice(0, 12)} (Round ${manifest.round}, shard ${manifest.chunkIndex + 1}/${manifest.totalChunksInRound}).`
+        `Verified Ed25519 job ${manifest.jobId.slice(0, 12)} (${manifest.campaignName} · Round ${manifest.round}/${this.currentJob.totalRounds}, shard ${manifest.chunkIndex + 1}/${manifest.totalChunksInRound}).`
       );
 
-      // Periodic heartbeat while job is running
       const hbInterval = setInterval(() => {
         this.fetch(`${cfg.coordinatorUrl}/v1/jobs/${encodeURIComponent(manifest.jobId)}/heartbeat`, {
           method: 'POST',
@@ -463,10 +510,15 @@ export class ComputeSupervisor extends EventEmitter {
           timeoutMs: manifest.timeoutMs || 180000,
           signal: this.activeAbort.signal,
           nodeExecutable: this.nodeExecutable,
+          onSpawn: (pid) => {
+            this.activeWorkerPid = pid;
+            this.emit('state', this.getSnapshot());
+          },
         });
       } finally {
         clearInterval(hbInterval);
         this.activeAbort = null;
+        this.activeWorkerPid = null;
       }
 
       const metrics = decodeTrainingResult(run.resultBytes);
@@ -492,6 +544,16 @@ export class ComputeSupervisor extends EventEmitter {
         throw new Error(`Result upload rejected (HTTP ${submitRes.status})`);
       }
 
+      this.lastJobSummary = {
+        campaignName: manifest.campaignName,
+        round: manifest.round,
+        durationMs: run.durationMs,
+        sandboxMode: run.sandboxMode,
+        initialLoss: Number(metrics.initialLoss.toFixed(4)),
+        finalLoss: Number(metrics.finalLoss.toFixed(4)),
+        finalAccuracy: Number((metrics.finalAccuracy * 100).toFixed(1)),
+        completedAt: Date.now(),
+      };
       this.currentJob = null;
       this.store.update({
         completedJobs: cfg.completedJobs + 1,
@@ -505,15 +567,21 @@ export class ComputeSupervisor extends EventEmitter {
       this._scheduleNextPoll(800);
     } catch (err) {
       this.currentJob = null;
+      this.activeWorkerPid = null;
       if (err?.code === 'ABORTED') {
-        // User stopped / postponed / battery paused — state already transitioned
         return;
       }
+      const prevReason = this.standbyReason;
       this.lastError = err.message || String(err);
-      if (this.state === WORKER_STATES.COMPUTING || this.state === WORKER_STATES.IDLE) {
-        this.state = WORKER_STATES.ERROR;
-        this._log('warn', `Coordinator unreachable or job error: ${this.lastError}`);
-        this._scheduleNextPoll(Math.min(30000, this.pollIntervalMs * 2));
+      this.standbyReason = 'coordinator_offline';
+      if (this.state === WORKER_STATES.COMPUTING || this.state === WORKER_STATES.IDLE || this.state === WORKER_STATES.ERROR) {
+        this.state = WORKER_STATES.IDLE;
+        if (prevReason !== 'coordinator_offline') {
+          this._log('info', `Standby — J.A.R. coordinator offline (${this.lastError}). Checking quietly in background.`);
+        } else {
+          this.emit('state', this.getSnapshot());
+        }
+        this._scheduleNextPoll(this._nextStandbyDelayMs());
       }
     } finally {
       this._inTick = false;

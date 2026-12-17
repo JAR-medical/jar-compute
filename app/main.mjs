@@ -6,6 +6,7 @@ import {
   BrowserWindow,
   Menu,
   Tray,
+  dialog,
   ipcMain,
   nativeImage,
   powerMonitor,
@@ -14,6 +15,8 @@ import {
 import { ConfigStore } from './store.mjs';
 import { setAutostart } from './autostart.mjs';
 import { ComputeSupervisor, computeUntilTomorrowMs } from './supervisor.mjs';
+import { collectResourceTelemetry } from './telemetry.mjs';
+import { performCleanUninstall } from './uninstall.mjs';
 import {
   DEFAULT_MODEL_SHAPE,
   POSTPONE_PRESETS_MS,
@@ -22,16 +25,35 @@ import {
   encodeTrainingTask,
   parameterCount,
 } from '../shared/protocol.mjs';
-import { runSandboxedWasiJob } from '../sandbox/runner.mjs';
+import { runSandboxedWasiJob } from '../shared/sandbox-runner.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
+const rawAssetsDir = path.join(__dirname, 'assets');
+const unpackedAssetsDir = rawAssetsDir.replace('app.asar', 'app.asar.unpacked');
+const assetsDir = fs.existsSync(unpackedAssetsDir) ? unpackedAssetsDir : rawAssetsDir;
 
 let mainWindow = null;
 let tray = null;
 let supervisor = null;
 let store = null;
+let userDataDir = null;
 let isQuitting = false;
+let telemetryTimer = null;
+
+function appendAppLog(line) {
+  if (!userDataDir) return;
+  try {
+    fs.appendFileSync(
+      path.join(userDataDir, 'app.log'),
+      `[${new Date().toISOString()}] ${line}\n`
+    );
+  } catch {}
+}
+
+process.on('uncaughtException', (err) => {
+  appendAppLog(`UNCAUGHT: ${err?.stack || err}`);
+});
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -46,22 +68,26 @@ function resolveBundledWasmPath() {
   return path.join(rootDir, 'wasm-trainer', 'dist', 'jar-trainer.wasm');
 }
 
-function buildTrayIcon(state) {
-  // Crisp programmatic 22x22 SVG icon for macOS menu bar / Windows & Linux tray
-  const dotColor =
-    state === WORKER_STATES.COMPUTING
-      ? '#52c4a8'
-      : state === WORKER_STATES.STOPPED || state === WORKER_STATES.POSTPONED
-        ? '#e5a93b'
-        : '#9aa3b2';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">
-    <rect x="2" y="2" width="18" height="18" rx="5" fill="#141821" stroke="${dotColor}" stroke-width="1.8"/>
-    <path d="M7.5 14.5V7.5h2.2v7H7.5zm4.8 0l2.4-7h2.1l-2.4 7h-2.1z" fill="#f3f5f8"/>
-    <circle cx="16.8" cy="5.5" r="2.6" fill="${dotColor}"/>
-  </svg>`;
-  return nativeImage
-    .createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`)
-    .resize({ width: 18, height: 18 });
+function loadTrayIcon(state) {
+  let variant = 'standby';
+  if (state === WORKER_STATES.COMPUTING) {
+    variant = 'active';
+  } else if (state === WORKER_STATES.STOPPED) {
+    variant = 'stopped';
+  } else if (state === WORKER_STATES.POSTPONED || state === WORKER_STATES.PAUSED_BATTERY) {
+    variant = 'paused';
+  }
+
+  // Real pre-rendered official J.A.R. Medical PNGs (Electron auto-loads @2x on Retina!)
+  const pngPath = path.join(assetsDir, `tray-${variant}.png`);
+  if (fs.existsSync(pngPath)) {
+    const img = nativeImage.createFromPath(pngPath);
+    if (!img.isEmpty()) {
+      return process.platform === 'darwin' ? img.resize({ width: 18, height: 18 }) : img;
+    }
+  }
+  const fallback = nativeImage.createFromPath(path.join(assetsDir, 'icon.png'));
+  return fallback.resize({ width: 18, height: 18 });
 }
 
 function formatRemaining(untilMs) {
@@ -76,29 +102,64 @@ function formatRemaining(untilMs) {
 function statusLabelForTray(snap) {
   switch (snap.state) {
     case WORKER_STATES.AWAITING_CONSENT:
-      return 'Awaiting consent';
+      return 'Consent required';
     case WORKER_STATES.COMPUTING:
       return snap.currentJob
-        ? `Computing · Round ${snap.currentJob.round}`
-        : 'Computing';
+        ? `Research running · Round ${snap.currentJob.round}/${snap.currentJob.totalRounds}`
+        : 'Research running';
     case WORKER_STATES.IDLE:
-      return 'Active · Waiting for next shard';
+      return 'Standby (low CPU · no active project)';
     case WORKER_STATES.STOPPED:
       return 'Stopped by user';
     case WORKER_STATES.POSTPONED:
-      return `Postponed (${formatRemaining(snap.postponeUntil)})`;
+      return `Paused (${formatRemaining(snap.postponeUntil)})`;
     case WORKER_STATES.PAUSED_BATTERY:
       return 'Paused (on battery)';
-    case WORKER_STATES.ERROR:
-      return 'Reconnecting to coordinator…';
     default:
       return snap.state;
   }
 }
 
+async function promptAndUninstall() {
+  const res = await dialog.showMessageBox(mainWindow || undefined, {
+    type: 'warning',
+    title: 'Uninstall J.A.R. Compute',
+    message: 'Remove J.A.R. Compute from this computer?',
+    detail:
+      'This will immediately stop any compute task, disable login autostart, delete the isolated sandbox folder and local settings, and remove the app.',
+    buttons: ['Cancel', 'Uninstall J.A.R. Compute'],
+    defaultId: 0,
+    cancelId: 0,
+  });
+
+  if (res.response !== 1) return { ok: false, cancelled: true };
+
+  isQuitting = true;
+  stopTelemetryLoop();
+  const outcome = await performCleanUninstall({
+    electronApp: app,
+    shell,
+    supervisor,
+    userDataDir,
+  });
+
+  if (outcome.actions?.length) {
+    await dialog.showMessageBox({
+      type: 'info',
+      title: 'J.A.R. Compute Uninstalled',
+      message: 'J.A.R. Compute has been cleaned up.',
+      detail: outcome.actions.join('\n'),
+      buttons: ['OK'],
+    });
+  }
+
+  app.quit();
+  return outcome;
+}
+
 function refreshTray(snap) {
   if (!tray) return;
-  tray.setImage(buildTrayIcon(snap.state));
+  tray.setImage(loadTrayIcon(snap.state));
   tray.setToolTip(`J.A.R. Compute — ${statusLabelForTray(snap)}`);
 
   const canControl = snap.consentAccepted;
@@ -109,7 +170,7 @@ function refreshTray(snap) {
     { label: `J.A.R. Compute — ${statusLabelForTray(snap)}`, enabled: false },
     { type: 'separator' },
     {
-      label: 'Open Control Panel',
+      label: 'Open Dashboard',
       click: () => showWindow(),
     },
     { type: 'separator' },
@@ -119,22 +180,29 @@ function refreshTray(snap) {
       click: () => supervisor.stopCurrentProcess(),
     },
     {
-      label: 'Postpone 2 Hours',
+      label: 'Pause for 4 Hours',
       enabled: canControl,
-      click: () => supervisor.postpone(POSTPONE_PRESETS_MS['2h'], '2h'),
+      click: () => supervisor.postpone(POSTPONE_PRESETS_MS['4h'], '4h'),
     },
     {
-      label: 'Postpone…',
+      label: 'Pause for 12 Hours',
+      enabled: canControl,
+      click: () => supervisor.postpone(POSTPONE_PRESETS_MS['12h'], '12h'),
+    },
+    {
+      label: 'Pause for…',
       enabled: canControl,
       submenu: [
-        { label: '30 minutes', click: () => supervisor.postpone(POSTPONE_PRESETS_MS['30m'], '30m') },
         { label: '1 hour', click: () => supervisor.postpone(POSTPONE_PRESETS_MS['1h'], '1h') },
-        { label: '2 hours', click: () => supervisor.postpone(POSTPONE_PRESETS_MS['2h'], '2h') },
         { label: '4 hours', click: () => supervisor.postpone(POSTPONE_PRESETS_MS['4h'], '4h') },
+        { label: '12 hours', click: () => supervisor.postpone(POSTPONE_PRESETS_MS['12h'], '12h') },
+        { label: '24 hours', click: () => supervisor.postpone(POSTPONE_PRESETS_MS['24h'], '24h') },
         {
           label: 'Until tomorrow (08:00)',
           click: () => supervisor.postpone(computeUntilTomorrowMs(), 'tomorrow'),
         },
+        { type: 'separator' },
+        { label: 'Custom hours (open Dashboard)…', click: () => showWindow() },
       ],
     },
     {
@@ -150,11 +218,16 @@ function refreshTray(snap) {
       enabled: canControl,
       click: (item) => supervisor.updateSettings({ autostartEnabled: item.checked }),
     },
+    {
+      label: 'Uninstall J.A.R. Compute…',
+      click: () => promptAndUninstall(),
+    },
     { type: 'separator' },
     {
       label: 'Quit J.A.R. Compute',
       click: async () => {
         isQuitting = true;
+        stopTelemetryLoop();
         await supervisor.destroy();
         app.quit();
       },
@@ -164,21 +237,54 @@ function refreshTray(snap) {
   tray.setContextMenu(menu);
 }
 
-function showWindow() {
-  if (!mainWindow) {
-    createWindow();
+function stopTelemetryLoop() {
+  if (telemetryTimer) {
+    clearTimeout(telemetryTimer);
+    telemetryTimer = null;
   }
-  mainWindow.show();
-  mainWindow.focus();
 }
 
-function createWindow() {
+async function emitTelemetryAndReschedule() {
+  stopTelemetryLoop();
+  if (isQuitting || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) {
+    return; // Zero background telemetry overhead when window is closed to tray!
+  }
+  try {
+    const snap = supervisor.getSnapshot();
+    const data = await collectResourceTelemetry({
+      electronApp: app,
+      activeWorkerPid: snap.activeWorkerPid,
+      cpuLimitPercent: snap.cpuLimitPercent,
+      memLimitMb: snap.currentJob?.maxMemMb || 512,
+    });
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+      mainWindow.webContents.send('jar:telemetry-update', data);
+    }
+    const nextMs = snap.state === WORKER_STATES.COMPUTING ? 1500 : 5000;
+    telemetryTimer = setTimeout(() => emitTelemetryAndReschedule(), nextMs);
+  } catch {}
+}
+
+function showWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow({ showWhenReady: true });
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  emitTelemetryAndReschedule();
+}
+
+function createWindow({ showWhenReady = true } = {}) {
+  const appIcon = nativeImage.createFromPath(path.join(assetsDir, 'icon.png'));
   mainWindow = new BrowserWindow({
-    width: 680,
-    height: 760,
-    minWidth: 540,
-    minHeight: 620,
+    width: 740,
+    height: 820,
+    minWidth: 580,
+    minHeight: 640,
     title: 'J.A.R. Compute',
+    icon: appIcon.isEmpty() ? undefined : appIcon,
     backgroundColor: '#0e1013',
     show: false,
     webPreferences: {
@@ -189,15 +295,31 @@ function createWindow() {
     },
   });
 
-  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  if (showWhenReady) {
+    mainWindow.once('ready-to-show', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.show();
+        mainWindow.focus();
+        emitTelemetryAndReschedule();
+      }
+    });
+  }
+
+  mainWindow.on('show', () => emitTelemetryAndReschedule());
+  mainWindow.on('hide', () => stopTelemetryLoop());
+
+  mainWindow.webContents.on('did-fail-load', (_e, code, desc) => {
+    appendAppLog(`did-fail-load: ${code} ${desc}`);
+  });
 
   mainWindow.on('close', (event) => {
     if (!isQuitting && store?.get().consentAccepted) {
-      // Keep running quietly in the menu bar / system tray after consent
       event.preventDefault();
       mainWindow.hide();
     }
   });
+
+  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 
 async function runOfflineSandboxSelfTest() {
@@ -208,7 +330,10 @@ async function runOfflineSandboxSelfTest() {
   const wasmBytes = fs.readFileSync(wasmPath);
   const shape = DEFAULT_MODEL_SHAPE;
   const pCount = parameterCount(shape);
-  const weights = new Float32Array(pCount).fill(0.05);
+  const weights = new Float32Array(pCount);
+  for (let i = 0; i < pCount; i++) {
+    weights[i] = (((i * 2654435761) >>> 0) % 1000) / 1000 * 0.4 - 0.2;
+  }
   const numSamples = 64;
   const features = new Float32Array(numSamples * shape.inDim);
   const labels = new Uint32Array(numSamples);
@@ -246,14 +371,18 @@ async function runOfflineSandboxSelfTest() {
   };
 }
 
-app.on('second-instance', () => {
-  showWindow();
-});
+app.on('second-instance', () => showWindow());
+app.on('activate', () => showWindow());
 
 app.whenReady().then(() => {
-  const userDataDir = path.join(app.getPath('userData'), 'JARCompute');
+  userDataDir = path.join(app.getPath('userData'), 'JARCompute');
   const sandboxBaseDir = path.join(userDataDir, 'sandbox');
   store = new ConfigStore(userDataDir);
+
+  if (process.platform === 'darwin' && app.dock) {
+    const dockIcon = nativeImage.createFromPath(path.join(assetsDir, 'icon.png'));
+    if (!dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
+  }
 
   supervisor = new ComputeSupervisor({
     store,
@@ -262,9 +391,13 @@ app.whenReady().then(() => {
     onAutostartChange: (enabled) => setAutostart(app, enabled),
   });
 
-  createWindow();
+  const startedAtLogin = process.argv.includes('--autostart');
+  const initialSnap = supervisor.getSnapshot();
+  const shouldShow = !initialSnap.consentAccepted || !startedAtLogin;
 
-  tray = new Tray(buildTrayIcon(supervisor.state));
+  createWindow({ showWhenReady: shouldShow });
+
+  tray = new Tray(loadTrayIcon(supervisor.state));
   tray.on('click', () => {
     if (process.platform !== 'darwin') showWindow();
   });
@@ -275,9 +408,12 @@ app.whenReady().then(() => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('jar:state-update', snap);
     }
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+      emitTelemetryAndReschedule();
+    }
   });
 
-  // Refresh postpone countdown in tray every 30s
+  // Refresh postpone countdown in tray every 30s (does nothing when not postponed)
   setInterval(() => {
     if (supervisor?.state === WORKER_STATES.POSTPONED) {
       refreshTray(supervisor.getSnapshot());
@@ -293,6 +429,15 @@ app.whenReady().then(() => {
 
   // IPC handlers
   ipcMain.handle('jar:get-state', () => supervisor.getSnapshot());
+  ipcMain.handle('jar:get-telemetry', () => {
+    const snap = supervisor.getSnapshot();
+    return collectResourceTelemetry({
+      electronApp: app,
+      activeWorkerPid: snap.activeWorkerPid,
+      cpuLimitPercent: snap.cpuLimitPercent,
+      memLimitMb: snap.currentJob?.maxMemMb || 512,
+    });
+  });
   ipcMain.handle('jar:accept-consent', (_e, opts) => supervisor.acceptConsent(opts));
   ipcMain.handle('jar:revoke-consent', () => supervisor.revokeConsent());
   ipcMain.handle('jar:stop-current', () => supervisor.stopCurrentProcess());
@@ -300,33 +445,29 @@ app.whenReady().then(() => {
     const ms =
       presetOrMs === 'tomorrow'
         ? computeUntilTomorrowMs()
-        : POSTPONE_PRESETS_MS[presetOrMs] || Number(presetOrMs) || POSTPONE_PRESETS_MS['2h'];
+        : POSTPONE_PRESETS_MS[presetOrMs] || Number(presetOrMs) || POSTPONE_PRESETS_MS['4h'];
     return supervisor.postpone(ms, label || String(presetOrMs));
   });
+  ipcMain.handle('jar:postpone-hours', (_e, { hours }) => supervisor.postponeHours(hours));
   ipcMain.handle('jar:resume', () => supervisor.resume());
   ipcMain.handle('jar:update-settings', (_e, patch) => supervisor.updateSettings(patch));
   ipcMain.handle('jar:sandbox-self-test', () => runOfflineSandboxSelfTest());
   ipcMain.handle('jar:open-sandbox-folder', () => shell.openPath(supervisor.sandboxBaseDir));
+  ipcMain.handle('jar:uninstall', () => promptAndUninstall());
   ipcMain.handle('jar:quit', async () => {
     isQuitting = true;
+    stopTelemetryLoop();
     await supervisor.destroy();
     app.quit();
   });
 
-  const startedAtLogin = process.argv.includes('--autostart');
-  const snap = supervisor.getSnapshot();
-  refreshTray(snap);
+  refreshTray(initialSnap);
   supervisor.start();
-
-  // Always show the window on first run (consent required) or manual launch;
-  // stay quietly in the tray when launched via login autostart after consent.
-  if (!snap.consentAccepted || !startedAtLogin) {
-    mainWindow.once('ready-to-show', () => mainWindow.show());
-  }
 });
 
 app.on('before-quit', async () => {
   isQuitting = true;
+  stopTelemetryLoop();
   if (supervisor) await supervisor.destroy();
 });
 

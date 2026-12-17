@@ -9,14 +9,27 @@ import path from 'node:path';
 export function setAutostart(electronApp, enabled) {
   const platform = process.platform;
 
-  if (platform === 'darwin' || platform === 'win32') {
+  if (platform === 'darwin') {
     try {
       electronApp.setLoginItemSettings({
         openAtLogin: Boolean(enabled),
         openAsHidden: true,
         args: ['--autostart'],
       });
-      return { ok: true, method: platform === 'darwin' ? 'macOS Login Item' : 'Windows HKCU Run' };
+      return { ok: true, method: 'macOS Login Item' };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
+  if (platform === 'win32') {
+    try {
+      electronApp.setLoginItemSettings({
+        openAtLogin: Boolean(enabled),
+        path: process.execPath,
+        args: ['--autostart'],
+      });
+      return { ok: true, method: 'Windows HKCU Run' };
     } catch (err) {
       return { ok: false, error: err.message };
     }
@@ -42,6 +55,7 @@ export function setAutostart(electronApp, enabled) {
         'Name=J.A.R. Compute',
         'Comment=Sandboxed scientific research compute for J.A.R. Medical',
         `Exec="${execPath}" --autostart`,
+        'Icon=jar-compute',
         'Terminal=false',
         'X-GNOME-Autostart-enabled=true',
         'Categories=Science;Utility;',

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { resolveNativeSandboxHelper, runSandboxedWasiJob } from '../sandbox/runner.mjs';
+import { resolveNativeSandboxHelper, runSandboxedWasiJob } from '../shared/sandbox-runner.mjs';
 
 /**
  * Security proof tests: run a hostile probe script inside the exact same OS

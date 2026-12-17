@@ -16,7 +16,7 @@ import {
   encodeTrainingTask,
   parameterCount,
 } from '../shared/protocol.mjs';
-import { runSandboxedWasiJob } from '../sandbox/runner.mjs';
+import { runSandboxedWasiJob } from '../shared/sandbox-runner.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');

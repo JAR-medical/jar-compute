@@ -209,7 +209,9 @@ export async function startCoordinator({
           jobId: record.jobId,
           campaignId: record.campaignId,
           campaignName: record.campaignName,
+          campaignDescription: record.campaignDescription || '',
           round: record.round,
+          totalRounds: record.totalRounds || 1,
           chunkIndex: record.chunkIndex,
           totalChunksInRound: record.totalChunksInRound,
           wasmSha256,
@@ -357,6 +359,8 @@ export async function startCoordinator({
     wasmSha256,
     campaigns,
     async close() {
+      workerServer.closeAllConnections?.();
+      adminServer.closeAllConnections?.();
       await Promise.all([
         new Promise((resolve) => workerServer.close(resolve)),
         new Promise((resolve) => adminServer.close(resolve)),

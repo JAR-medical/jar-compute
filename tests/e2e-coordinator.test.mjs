@@ -99,14 +99,23 @@ test('Full E2E: Consent Gate -> Autostart -> Signed WASI FedAvg Training -> Stop
     assert.equal(supervisor.state, WORKER_STATES.STOPPED);
     assert.equal(store.get().stoppedByUser, true);
 
-    // 4. Test Postpone & auto-resume
-    await supervisor.postpone(60_000, 'test-snooze');
+    // 4. Test Postpone 4h, 12h, and custom hours (e.g., 7.5h)
+    await supervisor.postponeHours(4);
     assert.equal(supervisor.state, WORKER_STATES.POSTPONED);
-    assert.ok(store.get().postponeUntil > Date.now());
+    assert.equal(store.get().postponeLabel, '4h');
+    assert.ok(store.get().postponeUntil > Date.now() + 3.9 * 3600 * 1000);
 
-    // 5. Test Resume & Battery Guardrail
+    await supervisor.postponeHours(12);
+    assert.equal(store.get().postponeLabel, '12h');
+    assert.ok(store.get().postponeUntil > Date.now() + 11.9 * 3600 * 1000);
+
+    await supervisor.postponeHours(7.5);
+    assert.equal(store.get().postponeLabel, '7.5h');
+
+    // 5. Test Resume, Low-Power Standby (no active project), & Battery Guardrail
     supervisor.resume();
     assert.equal(supervisor.state, WORKER_STATES.IDLE);
+    await waitFor(() => supervisor.standbyReason === 'no_active_project', 5000);
 
     await supervisor.setBatteryState(true);
     assert.equal(supervisor.state, WORKER_STATES.PAUSED_BATTERY);

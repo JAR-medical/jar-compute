@@ -1,7 +1,7 @@
 {
   "name": "jar-compute",
   "productName": "J.A.R. Compute",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Sandboxed cross-platform volunteer scientific compute app for J.A.R. Medical research",
   "author": "J.A.R. Medical <kontakt@jar-medical.tech>",
   "license": "MIT",
@@ -28,6 +28,7 @@
     "appId": "tech.jar-medical.compute",
     "productName": "J.A.R. Compute",
     "copyright": "Copyright © 2026 J.A.R. Medical",
+    "afterPack": "scripts/afterPack.cjs",
     "directories": {
       "output": "build/release",
       "buildResources": "app/assets"
@@ -35,18 +36,19 @@
     "files": [
       "app/**/*",
       "shared/**/*",
-      "sandbox/**/*",
-      "wasm-trainer/dist/**/*",
-      "package.json",
-      "!sandbox/linux/*.c",
-      "!sandbox/windows/*.c"
+      "package.json"
+    ],
+    "asarUnpack": [
+      "app/assets/**/*"
     ],
     "extraResources": [
       {
         "from": "sandbox",
         "to": "sandbox",
         "filter": [
-          "**/*"
+          "wasi-worker.mjs",
+          "macos/**/*",
+          "bin/**/*"
         ]
       },
       {
@@ -64,7 +66,7 @@
     "mac": {
       "category": "public.app-category.utilities",
       "icon": "app/assets/icon.png",
-      "hardenedRuntime": true,
+      "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "entitlements": "app/assets/entitlements.mac.plist",
       "entitlementsInherit": "app/assets/entitlements.mac.inherit.plist",
