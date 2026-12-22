@@ -97,7 +97,7 @@ export function accountSettings(from, ...more) {
   void voice.status().then((s) => { status.textContent = s.online ? `Service reachable (${s.pingMs} ms)` : 'Service not reachable right now'; });
   return [
     group(
-      setting(account.email || 'Connected with an API key', `Key ${account.prefix}…, ${from.keySaved ? 'stored in your system’s keychain' : 'kept until you quit, because this system has no keychain'}`,
+      setting(account.email || 'Connected with an API key', `Key ${account.prefix}…, ${from.keySaved ? (from.platform === 'darwin' ? 'stored locally on this Mac' : 'stored in your system’s keychain') : 'kept until you quit, because this system has no keychain'}`,
         h('button', { type: 'button', class: 'btn', onclick: () => voice.signOut() }, 'Sign out')),
       h('div', { class: 'setting' }, h('div', {}, h('strong', {}, 'Transcription service'), status))),
     ...more,

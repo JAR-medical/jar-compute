@@ -51,6 +51,9 @@ process.on('uncaughtException', (err) => {
   appendAppLog(`UNCAUGHT: ${err?.stack || err}`);
 });
 
+// Avoid Apple Keychain ("JAR Auris Safe Storage") prompts on macOS.
+if (process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain');
+
 // Preserve the existing profile across the JAR Auris rename, including credentials and history.
 const legacyProfile = path.join(app.getPath('appData'), 'J.A.R. Compute');
 if (app.isPackaged && fs.existsSync(path.join(legacyProfile, 'JARCompute')) &&

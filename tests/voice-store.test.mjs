@@ -111,6 +111,27 @@ test('the API key is only written when a real keychain protects it', async (t) =
   assert.equal(fs.existsSync(again.file), false);
 });
 
+test('on macOS the API key is saved in a private file without touching Apple Keychain', async (t) => {
+  const dir = folder(t);
+  const forbidden = {
+    isAsyncEncryptionAvailable: async () => { throw new Error('should not touch keychain'); },
+    encryptStringAsync: async () => { throw new Error('should not touch keychain'); },
+    decryptStringAsync: async () => { throw new Error('should not touch keychain'); },
+  };
+  // Legacy Keychain-encrypted file is ignored cleanly.
+  fs.writeFileSync(path.join(dir, 'api-key.bin'), Buffer.from('v10legacyciphertext'), { mode: 0o600 });
+  const first = new SecretFile(dir, forbidden, 'darwin');
+  await first.load();
+  assert.deepEqual([first.get(), first.persistent], ['', true]);
+  await first.set('jar_sk_mac_key');
+  assert.equal(fs.statSync(first.file).mode & 0o777, 0o600);
+  const reloaded = new SecretFile(dir, forbidden, 'darwin');
+  await reloaded.load();
+  assert.equal(reloaded.get(), 'jar_sk_mac_key');
+  await reloaded.set('');
+  assert.equal(fs.existsSync(reloaded.file), false);
+});
+
 test('the desktop’s permission to paste is remembered on Wayland', (t) => {
   const dir = folder(t);
   const s = new VoiceStore(dir);
