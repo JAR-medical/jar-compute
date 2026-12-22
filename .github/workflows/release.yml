@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      stage_linux_150:
+        type: boolean
+        default: false
+        description: Stage the verified Linux v1.5.0 artifacts as a draft
 
 # The first tag prepares a Linux draft. A manual run on the same tag builds
 # the complete signed set once Apple and Windows identities are available.
@@ -21,6 +26,7 @@ concurrency:
 
 jobs:
   test-and-build:
+    if: inputs.stage_linux_150 != true
     name: Build (${{ matrix.platform }} ${{ matrix.arch }})
     strategy:
       fail-fast: false
@@ -237,3 +243,60 @@ jobs:
             This release adds signed automatic updates. Install manually once if upgrading from an older version.
             The desktop checks at launch and every six hours, then applies verified updates when you quit.
           fail_on_unmatched_files: true
+
+  stage-linux-150:
+    if: inputs.stage_linux_150 == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED: 7a0fd15cc44f32b993fa6f3b235e29b7b6a80503
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: refs/tags/v1.5.0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Require all five builds on the exact release commit
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          node scripts/check-client.mjs
+          node scripts/check-coordinator.mjs
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50938664713" |
+            jq -e '.head_sha == env.EXPECTED and .conclusion == "success" and .event == "push" and .head_branch == "main"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50938664713/jobs" |
+            jq -e '[.jobs[] | select(.conclusion=="success" and (.name|startswith("Build (")))] | length==5'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50938669715" |
+            jq -e '.head_sha == env.EXPECTED and .event == "push" and .head_branch == "v1.5.0"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50938669715/jobs" |
+            jq -e '[.jobs[] | select(.conclusion=="success" and (.name|startswith("Build (linux")))] | length==2'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50938669715
+          pattern: installers-linux-*
+          merge-multiple: true
+          path: artifacts
+      - name: Check downloaded installers against verified tag artifacts
+        working-directory: artifacts
+        run: |
+          sha256sum --strict -c <<'EXPECTED_HASHES'
+          cb6ec8d46fddcc777b9674488be22710d6ae00683888ea2f6c5531ce838c9bcc  JAR-Compute-Linux-arm64.AppImage
+          f716f6397999eb6ded01ff706a5c0b38dddb64d837ae435e3c20c33871151196  JAR-Compute-Linux-arm64.deb
+          aba67bb060c8578a657f86abe520ccf9a74d0b8db7e758d12783c11680b24d3c  JAR-Compute-Linux-amd64.deb
+          120dae1c02dd42ded06d7c38fb7fcff0ee330db0c00609209ff7087bf5404f7a  JAR-Compute-Linux-x86_64.AppImage
+          EXPECTED_HASHES
+      - name: Sign release manifest
+        env:
+          RELEASE_TARGETS: linux
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: GITHUB_REF_NAME=v1.5.0 node scripts/sign-updates.mjs
+      - name: Stage draft for verification
+        run: |
+          (cd artifacts && sha256sum * > SHA256SUMS.txt)
+          gh release create v1.5.0 --verify-tag --draft --title "J.A.R. Compute v1.5.0" --notes "Linux builds for x86-64 and ARM64. J.A.R. Medical sign-in and signed automatic updates." artifacts/*
