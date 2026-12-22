@@ -24,7 +24,7 @@ export function registerAppImage(userDataDir, icon) {
     const iconCopy = path.join(userDataDir, 'icon.png');
     fs.copyFileSync(icon, iconCopy);
     const content = [
-      '[Desktop Entry]', 'Type=Application', 'Name=J.A.R. Compute', 'Comment=Voice dictation for every app',
+      '[Desktop Entry]', 'Type=Application', 'Name=JAR Auris', 'Comment=Voice dictation for every app',
       `Exec="${process.env.APPIMAGE}" %U`, `Icon=${iconCopy}`, 'Terminal=false', `StartupWMClass=${LINUX_APP_ID}`, 'Categories=Utility;', '',
     ].join('\n');
     fs.mkdirSync(path.dirname(appImageLauncher()), { recursive: true });
@@ -114,7 +114,7 @@ export function setAutostart(electronApp, enabled) {
         '[Desktop Entry]',
         'Type=Application',
         'Version=1.0',
-        'Name=J.A.R. Compute',
+        'Name=JAR Auris',
         'Comment=Voice dictation for every app',
         `Exec="${execPath}" --autostart`,
         'Icon=jar-compute',

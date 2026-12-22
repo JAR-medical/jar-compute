@@ -54,7 +54,7 @@ class Bubble(private val service: VoiceService) {
     private var right = saved.getBoolean("right", true)
     private var height = saved.getFloat("height", 0.35f) // share of the screen
 
-    private val microphone = icon(R.drawable.mic, "Dictate with J.A.R. Voice", Color.TRANSPARENT) {}
+    private val microphone = icon(R.drawable.mic, "Dictate with JAR Auris", Color.TRANSPARENT) {}
     private val cancel = icon(R.drawable.close, "Cancel dictation", 0x2EFFFFFF) { Core.dictate("cancel") }
     private val finish = icon(R.drawable.check, "Finish dictation", 0xFFF0483E.toInt()) { Core.dictate("finish") }
     private val wave = Wave(service, density)
@@ -69,7 +69,7 @@ class Bubble(private val service: VoiceService) {
 
     private fun params(width: Int, height: Int) = WindowManager.LayoutParams(width, height, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT)
-        .apply { gravity = Gravity.TOP or Gravity.START; title = "J.A.R. Voice" }
+        .apply { gravity = Gravity.TOP or Gravity.START; title = "JAR Auris" }
 
     private fun round(color: Int, radius: Float) = GradientDrawable().apply { setColor(color); cornerRadius = radius }
     private fun icon(image: Int, label: String, color: Int, run: () -> Unit) = ImageView(service).apply {

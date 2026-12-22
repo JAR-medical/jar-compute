@@ -11,7 +11,7 @@ import { AppStore, KeyboardStore } from './stores.mjs';
 import { runTimer } from './web.mjs';
 
 const MAX_RECORDING_MS = 5 * 60 * 1000;
-const OWN_PAGES = { id: 'scratchpad', name: 'J.A.R. Voice' };
+const OWN_PAGES = { id: 'scratchpad', name: 'JAR Auris' };
 
 /** Keeps dictated text apart from the words around the cursor. */
 export function fitText(text, before = '', after = '') {
@@ -26,7 +26,7 @@ export function fitText(text, before = '', after = '') {
 export function createCore({ role, platform, device, version, baseUrl = PRODUCTION_COORDINATOR }) {
   const store = new (role === 'keyboard' ? KeyboardStore : AppStore)('voice');
   const secret = { get: () => host.getKey(), set: async (key) => host.setKey(key) };
-  const api = new VoiceApi({ baseUrl, userAgent: `JAR-Voice/${version}`, getKey: async () => secret.get(), fetchImpl: fetch });
+  const api = new VoiceApi({ baseUrl, userAgent: `JAR-Auris/${version}`, getKey: async () => secret.get(), fetchImpl: fetch });
 
   // ---- Recording and inserting, done by the phone -----------------------------------------------
 
@@ -119,7 +119,7 @@ export function createCore({ role, platform, device, version, baseUrl = PRODUCTI
 
   const calls = createCalls({
     store, api, controller, secret, changed, historyChanged, fetchImpl: fetch,
-    deviceName: `J.A.R. Voice (${device})`,
+    deviceName: `JAR Auris (${device})`,
     copyText: (text) => ask('copy', { text }),
     saveFile: (name, text) => ask('save-file', { name, text }),
   });

@@ -59,7 +59,7 @@ const help = {
         h('div', { class: 'line' }, h('div', {}, '“new paragraph” or “neuer Absatz”'), h('span', { class: 'muted' }, 'Leaves a blank line')),
         h('div', { class: 'line' }, h('div', {}, '“press enter” or “Enter drücken”, at the end'), h('span', { class: 'muted' }, state.settings.pressEnterCommand ? 'Sends the message' : 'Off, turn it on in Settings, System'))),
       h('h2', {}, 'If something doesn’t work'),
-      faq('The text is copied but not pasted', mac ? 'Allow J.A.R. Compute under System Settings, Privacy & Security, Accessibility. If it is already listed there after an update, remove it with the minus button and add it again.'
+      faq('The text is copied but not pasted', mac ? 'Allow JAR Auris under System Settings, Privacy & Security, Accessibility. If it is already listed there after an update, remove it with the minus button and add it again.'
         : state.wayland ? 'Allow the app to insert text on Home. If your desktop doesn’t offer that, install “wl-clipboard” and “wtype”. Until then the text is on your clipboard.'
           : 'Apps that run as administrator don’t accept text from normal apps. The text is on your clipboard, so you can paste it.'),
       mac && faq('The fn key opens emoji or switches the keyboard', 'Open System Settings, Keyboard, and set “Press 🌐 key to” to “Do Nothing”. Or choose another shortcut in Settings, General.'),

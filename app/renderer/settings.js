@@ -19,7 +19,7 @@ export function desktopShortcuts(from) {
   return h('div', { class: 'notice' }, icon(none ? 'alert' : 'settings', 20),
     h('div', {}, h('strong', {}, none ? 'Your desktop has no shortcuts for apps' : 'Your desktop manages these shortcuts'),
       h('span', { class: 'soft' }, none ? ['Create your own in its keyboard settings, with this command: ', h('code', {}, from.command)]
-        : `${configure ? 'Change them in its settings.' : 'To change them, look for J.A.R. Compute in its keyboard or app settings.'} Leave out Alt, because some apps open their menu with it.`)),
+        : `${configure ? 'Change them in its settings.' : 'To change them, look for JAR Auris in its keyboard or app settings.'} Leave out Alt, because some apps open their menu with it.`)),
     !none && configure && h('button', { type: 'button', class: 'btn', onclick: () => voice.permission({ kind: 'configure' }) }, 'Open settings'));
 }
 
@@ -149,7 +149,7 @@ const SECTIONS = {
       switchFor(state, 'muteWhileDictating', 'Mute other sound while dictating', 'Keeps music and videos out of the recording.')),
     ...textSettings(state),
     h('h4', {}, 'Remove'),
-    group(setting('Uninstall J.A.R. Compute', 'Deletes the app, its settings and your history from this computer.',
+    group(setting('Uninstall JAR Auris', 'Deletes the app, its settings and your history from this computer.',
       h('button', { type: 'button', class: 'btn btn-text danger', onclick: () => window.jarCompute.uninstallApp() }, 'Uninstall…'))),
   ]],
   account: ['Account', 'account', () => accountSettings(state)],

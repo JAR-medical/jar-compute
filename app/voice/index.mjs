@@ -34,7 +34,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
   const secret = new SecretFile(dir, safeStorage);
   const keyLoaded = secret.load().then(() => pushState());
   const api = new VoiceApi({
-    baseUrl: apiBaseUrl, userAgent: `JAR-Compute/${app.getVersion()}`,
+    baseUrl: apiBaseUrl, userAgent: `JAR-Auris/${app.getVersion()}`,
     getKey: async () => { await keyLoaded; return secret.get(); },
   });
   const helper = new VoiceHelper({
@@ -187,7 +187,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
   function createBar() {
     bar = new BrowserWindow({
       width: BAR.width, height: BAR.height,
-      title: 'J.A.R. dictation bar',
+      title: 'JAR Auris dictation bar',
       frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
       resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
       focusable: false, skipTaskbar: true, alwaysOnTop: true, acceptFirstMouse: true, hiddenInMissionControl: true, show: false,
@@ -327,7 +327,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
   const calls = createCalls({
     browserSignIn,
     store, api, controller, secret, access, changed: pushState, historyChanged,
-    deviceName: `J.A.R. Compute (${{ darwin: 'Mac', win32: 'Windows', linux: 'Linux' }[platform]})`,
+    deviceName: `JAR Auris (${{ darwin: 'Mac', win32: 'Windows', linux: 'Linux' }[platform]})`,
     copyText: (text) => clipboard.writeText(text),
     saveFile: async (name, text) => {
       const { canceled, filePath } = await dialog.showSaveDialog(getHub(), {

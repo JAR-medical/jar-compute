@@ -19,7 +19,7 @@ const numbered = (...items) => h('ol', { class: 'ob-list' }, items.map((item) =>
 const account = {
   ready: () => Boolean(state.account),
   body: () => [h('h1', {}, 'Write with your voice, in every app'),
-    h('p', { class: 'soft' }, 'Tap, speak, done. J.A.R. Voice types what you said wherever your cursor is.'),
+    h('p', { class: 'soft' }, 'Tap, speak, done. JAR Auris types what you said wherever your cursor is.'),
     state.account ? check(true, 'You are signed in', state.account.email || 'with an API key') : signInForm(next),
     h('div', { class: 'privacy' }, icon('lock', 18), h('span', {}, 'Your recordings are sent to the J.A.R. Medical transcription service, which can store the audio and the text. Don’t dictate confidential information such as patient data.'))],
 };
@@ -35,9 +35,9 @@ const microphone = {
 
 const keyboard = {
   ready: () => state.permissions.keyboard,
-  body: () => [h('h1', {}, 'Add the J.A.R. keyboard'),
+  body: () => [h('h1', {}, 'Add the JAR Auris keyboard'),
     h('p', { class: 'soft' }, 'It works in every app that has a text field.'),
-    numbered('Open the settings of this app and tap Keyboards.', 'Turn on J.A.R. Voice.', 'Turn on Allow Full Access and confirm.'),
+    numbered('Open the settings of this app and tap Keyboards.', 'Turn on JAR Auris.', 'Turn on Allow Full Access and confirm.'),
     check(state.permissions.keyboard, 'Keyboard', state.permissions.keyboard ? 'Added' : 'Not added yet', button('Open settings', ask('keyboard'))),
     h('div', { class: 'privacy' }, icon('lock', 18), h('span', {}, 'iOS only lets keyboards use the microphone and the internet with Full Access. This keyboard sends your recordings and nothing else. What you type stays on this iPhone.'))],
 };
@@ -45,9 +45,9 @@ const keyboard = {
 const service = {
   ready: () => state.permissions.service,
   body: () => [h('h1', {}, 'Dictate in every app'),
-    h('p', { class: 'soft' }, 'Next to every text field, J.A.R. Voice shows a small microphone button. Android calls this an accessibility service.'),
+    h('p', { class: 'soft' }, 'Next to every text field, JAR Auris shows a small microphone button. Android calls this an accessibility service.'),
     h('div', { class: 'privacy' }, icon('lock', 18), h('span', {}, 'The service notices when you are in a text field, reads the few characters around your cursor to place spaces correctly, and inserts your dictation. It also sees which app you are in, for your style and your history. All of this stays on your phone, and password fields are left alone.')),
-    check(state.permissions.service, 'J.A.R. Voice service', state.permissions.service ? 'On' : 'Tap “J.A.R. Voice” in the list and turn it on.', button('Agree and open', ask('service'))),
+    check(state.permissions.service, 'JAR Auris service', state.permissions.service ? 'On' : 'Tap “JAR Auris” in the list and turn it on.', button('Agree and open', ask('service'))),
     !state.permissions.service && h('details', { class: 'ob-help' }, h('summary', {}, 'Android says “Restricted setting”'),
       h('p', { class: 'soft' }, 'This happens when the app was not installed from an app store. Open the app info, tap ⋮ at the top right and choose “Allow restricted settings”. Then try again.'),
       button('Open app info', ask('app-info'), false))],
@@ -63,7 +63,7 @@ const tryIt = {
   live: true, // must not be drawn again while the user is typing
   body: () => [h('h1', {}, 'Your first dictation'),
     state.platform === 'ios'
-      ? numbered('Tap the text field.', 'Hold 🌐 and choose J.A.R. Voice.', 'Tap the microphone, answer the message and tap ✓.')
+      ? numbered('Tap the text field.', 'Hold 🌐 and choose JAR Auris.', 'Tap the microphone, answer the message and tap ✓.')
       : numbered('Tap the text field.', 'Tap the round button at the edge of the screen and answer the message.', 'Tap ✓. You can also hold the button while you speak.'),
     h('div', { class: 'ob-chat' }, h('div', { class: 'bubble' }, 'Hey, how did the exercise go today?'),
       h('textarea', { class: 'area', 'aria-label': 'Your answer', placeholder: 'Your answer appears here' }))],

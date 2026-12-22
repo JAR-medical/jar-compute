@@ -23,12 +23,12 @@ function locatePackagedApp() {
   if (process.platform === 'darwin') {
     const candidates = [
       argPath,
-      path.join(releaseDir, process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'J.A.R. Compute.app'),
+      path.join(releaseDir, process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'JAR Auris.app'),
     ].filter(Boolean);
     const appDir = candidates.find((p) => fs.existsSync(p));
     if (!appDir) throw new Error(`No packaged macOS .app found in ${releaseDir}`);
     return {
-      exePath: path.join(appDir, 'Contents', 'MacOS', 'J.A.R. Compute'),
+      exePath: path.join(appDir, 'Contents', 'MacOS', 'JAR Auris'),
       resourcesDir: path.join(appDir, 'Contents', 'Resources'),
     };
   }
@@ -36,7 +36,7 @@ function locatePackagedApp() {
     const dir = argPath || path.join(releaseDir, 'win-unpacked');
     if (!fs.existsSync(dir)) throw new Error(`No packaged Windows dir found at ${dir}`);
     return {
-      exePath: path.join(dir, 'J.A.R. Compute.exe'),
+      exePath: path.join(dir, 'JAR Auris.exe'),
       resourcesDir: path.join(dir, 'resources'),
     };
   }

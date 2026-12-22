@@ -1,4 +1,4 @@
-name: Build & Release J.A.R. Compute
+name: Build & Release JAR Auris
 
 on:
   push:
@@ -133,7 +133,7 @@ jobs:
           verify_dir=$(mktemp -d)
           trap 'rm -rf -- "$verify_dir"' EXIT
           ditto -x -k "$zip" "$verify_dir"
-          app="$verify_dir/J.A.R. Compute.app"
+          app="$verify_dir/JAR Auris.app"
           codesign --verify --deep --strict "$app"
           codesign --display --verbose=4 "$app" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"
           xcrun stapler validate "$app"
@@ -175,7 +175,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $paths = @(
             'build/release/JAR-Compute-Windows-${{ matrix.arch }}.exe',
-            'build/release/win-unpacked/J.A.R. Compute.exe',
+            'build/release/win-unpacked/JAR Auris.exe',
             'build/release/win-unpacked/resources/voice-helper/jar-voice-win-${{ matrix.arch }}.exe'
           )
           $signature = Get-AuthenticodeSignature -LiteralPath $paths[0]
@@ -252,13 +252,13 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          name: J.A.R. Compute ${{ github.ref_name }}
+          name: JAR Auris ${{ github.ref_name }}
           files: artifacts/*
           draft: ${{ env.RELEASE_TARGETS == 'linux' }}
           generate_release_notes: false
           body: |
             Hold a key, speak, and the text appears in the app you are using. Dictation needs a J.A.R. Medical account or an API key.
-            JAR Voice opens by default. Compute requires account sign-in and administrator approval. Private models stay on managed infrastructure.
+            JAR Auris opens by default. Compute requires account sign-in and administrator approval. Private models stay on managed infrastructure.
             Install manually once if upgrading from a version before 1.5.0.
             The desktop checks at launch and every six hours, then applies verified updates when you quit.
           fail_on_unmatched_files: true

@@ -357,7 +357,7 @@
     }
   };
   var VoiceApi = class {
-    constructor({ baseUrl, getKey, fetchImpl = globalThis.fetch, userAgent = "JAR-Compute", timeoutMs = 24e4, retryDelayMs = 400, now = Date.now }) {
+    constructor({ baseUrl, getKey, fetchImpl = globalThis.fetch, userAgent = "JAR-Auris", timeoutMs = 24e4, retryDelayMs = 400, now = Date.now }) {
       this.baseUrl = parseCoordinatorUrl(baseUrl);
       this.getKey = getKey;
       this.fetch = fetchImpl;
@@ -1400,7 +1400,7 @@ ${rows.join("\r\n")}\r
 
   // mobile/core/core.mjs
   var MAX_RECORDING_MS2 = 5 * 60 * 1e3;
-  var OWN_PAGES = { id: "scratchpad", name: "J.A.R. Voice" };
+  var OWN_PAGES = { id: "scratchpad", name: "JAR Auris" };
   function fitText(text, before = "", after = "") {
     const joined = /[^\s([{<«„“‘"'/@#-]$/u.test(before) && /^[\p{L}\p{N}([{«„“"']/u.test(text) && !isUnspaced(before);
     return (joined ? " " : "") + (/^\s/.test(after) ? text.replace(/ $/, "") : text);
@@ -1408,7 +1408,7 @@ ${rows.join("\r\n")}\r
   function createCore({ role, platform, device, version, baseUrl = PRODUCTION_COORDINATOR }) {
     const store = new (role === "keyboard" ? KeyboardStore : AppStore)("voice");
     const secret = { get: () => host_default.getKey(), set: async (key) => host_default.setKey(key) };
-    const api = new VoiceApi({ baseUrl, userAgent: `JAR-Voice/${version}`, getKey: async () => secret.get(), fetchImpl: fetch });
+    const api = new VoiceApi({ baseUrl, userAgent: `JAR-Auris/${version}`, getKey: async () => secret.get(), fetchImpl: fetch });
     const folder = `recordings-${role}`;
     fs_default.mkdirSync(folder);
     for (const left of fs_default.readdirSync(folder)) fs_default.rmSync(`${folder}/${left}`);
@@ -1533,7 +1533,7 @@ ${rows.join("\r\n")}\r
       changed,
       historyChanged,
       fetchImpl: fetch,
-      deviceName: `J.A.R. Voice (${device})`,
+      deviceName: `JAR Auris (${device})`,
       copyText: (text) => ask("copy", { text }),
       saveFile: (name, text) => ask("save-file", { name, text })
     });

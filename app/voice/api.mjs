@@ -10,7 +10,7 @@ export class ApiError extends Error {
 
 /** Client for the J.A.R. transcription API (OpenAI-compatible, POST /v1/audio/transcriptions). */
 export class VoiceApi {
-  constructor({ baseUrl, getKey, fetchImpl = globalThis.fetch, userAgent = 'JAR-Compute', timeoutMs = 240000, retryDelayMs = 400, now = Date.now }) {
+  constructor({ baseUrl, getKey, fetchImpl = globalThis.fetch, userAgent = 'JAR-Auris', timeoutMs = 240000, retryDelayMs = 400, now = Date.now }) {
     this.baseUrl = parseCoordinatorUrl(baseUrl);
     this.getKey = getKey;
     this.fetch = fetchImpl;

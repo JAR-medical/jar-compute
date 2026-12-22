@@ -1,7 +1,7 @@
 import AVFAudio
 import UIKit
 
-/// The J.A.R. keyboard: dictates in any app, plus numbers and punctuation. ABC goes to the next keyboard.
+/// The JAR Auris keyboard: dictates in any app, plus numbers and punctuation. ABC goes to the next keyboard.
 final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedback {
     private let keys = KeyboardView()
     private var core: Core?
@@ -101,7 +101,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
     // MARK: Bar
 
     private func draw() {
-        guard hasFullAccess else { return keys.bar = .message("To dictate, allow Full Access in Settings, Apps, J.A.R. Voice, Keyboards.", action: nil) }
+        guard hasFullAccess else { return keys.bar = .message("To dictate, allow Full Access in Settings, Apps, JAR Auris, Keyboards.", action: nil) }
         if phase == "recording" { return keys.bar = .recording }
         if phase == "processing" { return keys.bar = .processing }
         if let notice, let text = notice["text"] as? String {
@@ -210,7 +210,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
             guard let self, viaApp, phase == before else { return }
             try? Data("idle".utf8).write(to: Shared.session)
             followApp()
-            notice = ["text": "J.A.R. Voice was closed. Please try again."]
+            notice = ["text": "JAR Auris was closed. Please try again."]
             draw()
         }
     }
@@ -287,7 +287,7 @@ final class KeyboardViewController: UIInputViewController, UIInputViewAudioFeedb
 
     private func failed(_ reply: Core.Reply) {
         failures = failures.suffix(1) + [Date()]
-        reply(.failure(Problem("Recording continues in the J.A.R. app.")))
+        reply(.failure(Problem("Recording continues in the JAR Auris app.")))
         openApp("dictate")
     }
 }

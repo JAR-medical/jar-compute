@@ -1,4 +1,4 @@
-# JAR Voice preview
+# JAR Auris preview
 
 Voice dictation for every app on macOS, Windows and Linux. Hold a key, speak, let go, and the text appears where
 your cursor is. Speech is transcribed by the J.A.R. Medical transcription API. No language model rewrites your words.
@@ -29,7 +29,7 @@ create one in its keyboard settings with the command `jar-compute --dictate`, wh
 
 ## iPhone and Android
 
-J.A.R. Voice is the dictation part as a phone app, without compute: the same history, dictionary, snippets, styles,
+JAR Auris is the dictation part as a phone app, without compute: the same history, dictionary, snippets, styles,
 notes and insights, and dictation in other apps.
 
 - **iPhone (iOS 17 or later):** a keyboard with a dictation key. Add it in the settings of iOS and allow full access,
@@ -45,12 +45,12 @@ There is no store release yet. To install the apps yourself:
   `Config.xcconfig` next to it, open `mobile/ios/JARVoice.xcodeproj`, connect the iPhone and press Run.
 - **Android:** download `JAR-Voice-Android` from the latest successful run of the
   [Phones workflow](https://github.com/JAR-medical/jar-compute/actions/workflows/mobile.yml) (GitHub asks you to sign in) and open the APK on the
-  phone. If Android refuses to switch the service on, open the app info of J.A.R. Voice, tap the menu at the top right
+  phone. If Android refuses to switch the service on, open the app info of JAR Auris, tap the menu at the top right
   and choose “Allow restricted settings”. Each build is signed with a new test key, so uninstall the old one first.
 
 ## Compute
 
-The installer opens JAR Voice in preview. An API key only connects dictation.
+The installer opens JAR Auris in preview. An API key only connects dictation.
 Signing in with a confirmed JAR Medical account requests administrator review.
 When approved, choose Settings → JAR Compute → Activate to download a signed dashboard and run a local
 diagnostic on synthetic data. Private models stay on managed infrastructure.

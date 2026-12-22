@@ -1,5 +1,5 @@
 /*
- * Shared shortcut matcher for the J.A.R. Compute voice helper.
+ * Shared shortcut matcher for the JAR Auris voice helper.
  *
  * The helper sees keyboard events so it can detect when a dictation shortcut is
  * held and released. It never writes other keys to stdout: the app only learns

@@ -1,8 +1,8 @@
 {
   "name": "jar-compute",
-  "productName": "J.A.R. Compute",
+  "productName": "JAR Auris",
   "version": "1.7.0",
-  "description": "JAR Voice preview with optional account features",
+  "description": "JAR Auris dictation with optional account features",
   "author": "J.A.R. Medical <kontakt@jar-medical.tech>",
   "license": "MIT",
   "main": "app/main.mjs",
@@ -28,7 +28,7 @@
   },
   "build": {
     "appId": "tech.jar-medical.compute",
-    "productName": "J.A.R. Compute",
+    "productName": "JAR Auris",
     "copyright": "Copyright © 2026 J.A.R. Medical",
     "afterPack": "scripts/afterPack.cjs",
     "directories": {
@@ -103,7 +103,7 @@
       }
     ],
     "dmg": {
-      "title": "J.A.R. Compute ${version}",
+      "title": "JAR Auris ${version}",
       "artifactName": "JAR-Compute-macOS-${arch}.${ext}"
     },
     "mac": {
@@ -130,7 +130,7 @@
         }
       ],
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "J.A.R. Compute listens only while you are dictating, to turn your speech into text."
+        "NSMicrophoneUsageDescription": "JAR Auris listens only while you are dictating, to turn your speech into text."
       }
     },
     "win": {
@@ -159,7 +159,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "J.A.R. Compute",
+      "shortcutName": "JAR Auris",
       "artifactName": "JAR-Compute-Windows-${arch}.${ext}"
     },
     "linux": {

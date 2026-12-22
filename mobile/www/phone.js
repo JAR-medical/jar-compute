@@ -1276,7 +1276,7 @@
     ready: () => Boolean(state2.account),
     body: () => [
       h("h1", {}, "Write with your voice, in every app"),
-      h("p", { class: "soft" }, "Tap, speak, done. J.A.R. Voice types what you said wherever your cursor is."),
+      h("p", { class: "soft" }, "Tap, speak, done. JAR Auris types what you said wherever your cursor is."),
       state2.account ? check(true, "You are signed in", state2.account.email || "with an API key") : signInForm(next),
       h("div", { class: "privacy" }, icon("lock", 18), h("span", {}, "Your recordings are sent to the J.A.R. Medical transcription service, which can store the audio and the text. Don’t dictate confidential information such as patient data."))
     ]
@@ -1295,9 +1295,9 @@
   var keyboard = {
     ready: () => state2.permissions.keyboard,
     body: () => [
-      h("h1", {}, "Add the J.A.R. keyboard"),
+      h("h1", {}, "Add the JAR Auris keyboard"),
       h("p", { class: "soft" }, "It works in every app that has a text field."),
-      numbered("Open the settings of this app and tap Keyboards.", "Turn on J.A.R. Voice.", "Turn on Allow Full Access and confirm."),
+      numbered("Open the settings of this app and tap Keyboards.", "Turn on JAR Auris.", "Turn on Allow Full Access and confirm."),
       check(state2.permissions.keyboard, "Keyboard", state2.permissions.keyboard ? "Added" : "Not added yet", button("Open settings", ask("keyboard"))),
       h("div", { class: "privacy" }, icon("lock", 18), h("span", {}, "iOS only lets keyboards use the microphone and the internet with Full Access. This keyboard sends your recordings and nothing else. What you type stays on this iPhone."))
     ]
@@ -1306,9 +1306,9 @@
     ready: () => state2.permissions.service,
     body: () => [
       h("h1", {}, "Dictate in every app"),
-      h("p", { class: "soft" }, "Next to every text field, J.A.R. Voice shows a small microphone button. Android calls this an accessibility service."),
+      h("p", { class: "soft" }, "Next to every text field, JAR Auris shows a small microphone button. Android calls this an accessibility service."),
       h("div", { class: "privacy" }, icon("lock", 18), h("span", {}, "The service notices when you are in a text field, reads the few characters around your cursor to place spaces correctly, and inserts your dictation. It also sees which app you are in, for your style and your history. All of this stays on your phone, and password fields are left alone.")),
-      check(state2.permissions.service, "J.A.R. Voice service", state2.permissions.service ? "On" : "Tap “J.A.R. Voice” in the list and turn it on.", button("Agree and open", ask("service"))),
+      check(state2.permissions.service, "JAR Auris service", state2.permissions.service ? "On" : "Tap “JAR Auris” in the list and turn it on.", button("Agree and open", ask("service"))),
       !state2.permissions.service && h(
         "details",
         { class: "ob-help" },
@@ -1330,7 +1330,7 @@
     // must not be drawn again while the user is typing
     body: () => [
       h("h1", {}, "Your first dictation"),
-      state2.platform === "ios" ? numbered("Tap the text field.", "Hold 🌐 and choose J.A.R. Voice.", "Tap the microphone, answer the message and tap ✓.") : numbered("Tap the text field.", "Tap the round button at the edge of the screen and answer the message.", "Tap ✓. You can also hold the button while you speak."),
+      state2.platform === "ios" ? numbered("Tap the text field.", "Hold 🌐 and choose JAR Auris.", "Tap the microphone, answer the message and tap ✓.") : numbered("Tap the text field.", "Tap the round button at the edge of the screen and answer the message.", "Tap ✓. You can also hold the button while you speak."),
       h(
         "div",
         { class: "ob-chat" },
@@ -1394,7 +1394,7 @@
   var ios = () => state3.platform === "ios";
   var button2 = (label, onclick) => h("button", { type: "button", class: "btn", onclick }, label);
   var banner = () => [
-    h("h2", { class: "serif" }, ios() ? "Hold 🌐 and choose J.A.R. Voice" : "Tap the button next to your text"),
+    h("h2", { class: "serif" }, ios() ? "Hold 🌐 and choose JAR Auris" : "Tap the button next to your text"),
     h("p", {}, ios() ? "Then tap the microphone and speak. Your words appear where the cursor is, in any app." : "It appears in any app when you are in a text field. Tap once and speak, or hold it while you talk.")
   ];
   function problems() {
@@ -1410,8 +1410,8 @@
     if (!state3.account) add("Sign in to start dictating", "With your J.A.R. Medical account.", "Sign in", () => go("settings"));
     if (p.microphone === "denied") add("Microphone access is off", "Turn it on in the settings of this app.", "Open", () => voice.permission({ kind: "microphone" }));
     if (p.microphone === "not-determined") add("Microphone access is missing", "Your phone asks you once.", "Allow", () => voice.permission({ kind: "microphone" }));
-    if (p.keyboard === false) add("The keyboard is not added yet", "Tap Keyboards, then turn on J.A.R. Voice and Full Access.", "Open", () => voice.permission({ kind: "keyboard" }));
-    if (p.service === false) add("The dictation button is off", "Turn on the J.A.R. Voice accessibility service.", "Turn on", () => startSetup(state3, () => go("home"), "system"));
+    if (p.keyboard === false) add("The keyboard is not added yet", "Tap Keyboards, then turn on JAR Auris and Full Access.", "Open", () => voice.permission({ kind: "keyboard" }));
+    if (p.service === false) add("The dictation button is off", "Turn on the JAR Auris accessibility service.", "Turn on", () => startSetup(state3, () => go("home"), "system"));
     return list;
   }
   var BUBBLE_SIZES = [[0.7, "Small"], [0.85, "Normal"], [1, "Large"], [1.15, "Extra large"]];
@@ -1455,10 +1455,10 @@
         ),
         h("h2", {}, "If something doesn’t work"),
         ...ios() ? [
-          question("The keyboard doesn’t show the microphone", "Allow Full Access: Settings, Apps, J.A.R. Voice, Keyboards. Password fields and some banking apps never allow other keyboards."),
+          question("The keyboard doesn’t show the microphone", "Allow Full Access: Settings, Apps, JAR Auris, Keyboards. Password fields and some banking apps never allow other keyboards."),
           question("The keyboard opens this app when I tap the microphone", "Then iOS didn’t let the keyboard record by itself. Dictation starts here instead. Go back to your app, speak, and tap ✓ on the keyboard.")
         ] : [
-          question("The button doesn’t appear", "Tap into a text field first. It stays away from password and number fields. If it is missing everywhere, turn the J.A.R. Voice service off and on in the accessibility settings."),
+          question("The button doesn’t appear", "Tap into a text field first. It stays away from password and number fields. If it is missing everywhere, turn the JAR Auris service off and on in the accessibility settings."),
           question("The button disappears after a while", "Some phones stop apps to save battery. Open the app info, tap Battery and choose “Unrestricted”."),
           question("The text is copied but not inserted", "A few apps don’t accept text from others. Hold your finger in the text field and choose Paste.")
         ],

@@ -104,7 +104,7 @@ class Driver : Instrumentation() {
         pause(500)
         shell("settings put secure enabled_accessibility_services tech.jar_medical.voice/tech.jar_medical.voice.VoiceService")
         shell("settings put secure accessibility_enabled 1")
-        check("the service starts", until { "J.A.R. Voice" in shell("dumpsys accessibility").lines().first { it.trim().startsWith("Bound services") } })
+        check("the service starts", until { "JAR Auris" in shell("dumpsys accessibility").lines().first { it.trim().startsWith("Bound services") } })
     }
 
     private fun contact() {
@@ -275,6 +275,6 @@ class Driver : Instrumentation() {
     private companion object {
         const val SERVER = "http://127.0.0.1:8898" // the computer, through adb reverse
         const val PICTURES = "/data/local/tmp/pictures"
-        const val BUTTON = "Dictate with J.A.R. Voice"
+        const val BUTTON = "Dictate with JAR Auris"
     }
 }

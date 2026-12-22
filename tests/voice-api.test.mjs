@@ -76,10 +76,10 @@ test('signing in creates one API key and ends the session', async () => {
     const path = new URL(url).pathname + new URL(url).search;
     calls.push(path);
     if (path.startsWith('/auth/v1/token')) return reply(200, { access_token: 'a'.repeat(40), refresh_token: 'r', token_type: 'bearer', expires_in: 3600, user: { id: '00000000-0000-4000-8000-000000000001', email: 'a@example.org' } });
-    if (path.endsWith('/create_api_key')) { assert.deepEqual(JSON.parse(init.body), { p_name: 'J.A.R. Compute (Mac)' }); return reply(200, { id: 'new', key }); }
+    if (path.endsWith('/create_api_key')) { assert.deepEqual(JSON.parse(init.body), { p_name: 'JAR Auris (Mac)' }); return reply(200, { id: 'new', key }); }
     return reply(200, {});
   };
-  const r = await createAccountApiKey({ email: 'a@example.org', password: 'pw', name: 'J.A.R. Compute (Mac)', replaceKeyId: 'old', supabaseUrl: 'https://db.example.org', publishableKey: 'sb_publishable_test', fetchImpl });
+  const r = await createAccountApiKey({ email: 'a@example.org', password: 'pw', name: 'JAR Auris (Mac)', replaceKeyId: 'old', supabaseUrl: 'https://db.example.org', publishableKey: 'sb_publishable_test', fetchImpl });
   assert.deepEqual([r.email, r.key, r.keyId, r.prefix], ['a@example.org', key, 'new', key.slice(0, 14)]);
   assert.equal(calls.length, 4);
   assert.match(calls[1], /revoke_api_key$/);

@@ -24,8 +24,8 @@ const check = (ok, title, text, button) => h('div', { class: `ob-check${ok ? ' o
 
 const STEPS = [
   { name: 'Account',
-    body: () => [h('h1', {}, 'JAR Voice preview'),
-      h('p', { class: 'soft' }, 'Voice is under construction. Hold a key, speak, then let go to type in your current app.'),
+    body: () => [h('h1', {}, 'JAR Auris preview'),
+      h('p', { class: 'soft' }, 'Dictation is under construction. Hold a key, speak, then let go to type in your current app.'),
       state.account ? h('div', { class: 'ob-check ok' }, icon('check', 22), h('div', {}, h('strong', {}, 'You are signed in'), h('span', { class: 'soft small' }, state.account.email || 'with an API key'))) : signInForm(next),
       h('div', { class: 'privacy' }, icon('lock', 18), h('span', {}, 'Your recordings are sent to the J.A.R. Medical transcription service, which can store the audio and the text. Don’t dictate confidential information such as patient data.'))],
     side: () => card(h('div', { class: 'bubble' }, 'Can you send me the plan for tomorrow?'), h('div', { class: 'bubble' }, h('strong', {}, 'Sure, it’s attached. We start at nine in front of the main entrance.')), demoPill()),
@@ -39,7 +39,7 @@ const STEPS = [
       const allow = (kind, open) => h('button', { type: 'button', class: 'btn btn-dark', onclick: () => voice.permission({ kind, open }) }, 'Allow');
       return [h('h1', {}, mac ? 'Two permissions to get started' : state.wayland ? 'Allow it on your desktop' : 'Let it hear you'),
         check(p.microphone === 'granted', 'Microphone', 'Only on while you are dictating.', allow('microphone', p.microphone !== 'not-determined')),
-        mac && check(p.access, 'Accessibility', 'For the shortcut and for inserting text. Switch J.A.R. Compute on in the list.', allow('access')),
+        mac && check(p.access, 'Accessibility', 'For the shortcut and for inserting text. Switch JAR Auris on in the list.', allow('access')),
         mac && p.access && p.clipboard === false && check(false, 'Clipboard', 'Lets the app put back what you had copied. Optional.', allow('clipboard')),
         state.wayland && p.keys && check(p.bound, 'Shortcuts', 'Your desktop may show them once for you to confirm.', allow('shortcuts')),
         state.wayland && p.paste && check(p.access, 'Insert text', 'Your desktop asks whether the app may use the keyboard. It only presses the paste keys.', allow('access'))];

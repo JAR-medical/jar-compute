@@ -142,7 +142,7 @@ object Core {
                 "cursor" -> reply(service?.cursor())
                 "insert" -> reply(JSONObject().put("pasted", service?.insert(arg.getString("text"), arg.optBoolean("pressEnter")) == true))
                 "copy" -> {
-                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("J.A.R. Voice", arg.getString("text")))
+                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("JAR Auris", arg.getString("text")))
                     reply(null)
                 }
                 else -> (pages ?: throw Problem("Open the app first.")).ask(name, arg, reply, fail)

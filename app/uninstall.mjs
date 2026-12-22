@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { appImageLauncher, setAutostart } from './autostart.mjs';
 
 /**
- * Cleanly uninstalls J.A.R. Compute from the user's machine:
+ * Cleanly uninstalls JAR Auris from the user's machine:
  *   1. Stops & kills any active sandboxed worker process
  *   2. Removes OS login autostart entry
  *   3. Deletes the isolated sandbox directory and local app data/config
@@ -29,7 +29,7 @@ export async function performCleanUninstall({ electronApp, shell, supervisor, us
 
   if (process.platform === 'win32') {
     const exeDir = path.dirname(process.execPath);
-    const uninstaller = path.join(exeDir, 'Uninstall J.A.R. Compute.exe');
+    const uninstaller = path.join(exeDir, 'Uninstall JAR Auris.exe');
     if (fs.existsSync(uninstaller)) {
       const child = spawn(uninstaller, [], { detached: true, stdio: 'ignore' });
       child.unref();

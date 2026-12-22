@@ -13,7 +13,7 @@ const button = (label, onclick) => h('button', { type: 'button', class: 'btn', o
 // ---- Home, the parts that are about this phone -------------------------------------------------
 
 const banner = () => [
-  h('h2', { class: 'serif' }, ios() ? 'Hold 🌐 and choose J.A.R. Voice' : 'Tap the button next to your text'),
+  h('h2', { class: 'serif' }, ios() ? 'Hold 🌐 and choose JAR Auris' : 'Tap the button next to your text'),
   h('p', {}, ios() ? 'Then tap the microphone and speak. Your words appear where the cursor is, in any app.'
     : 'It appears in any app when you are in a text field. Tap once and speak, or hold it while you talk.'),
 ];
@@ -27,8 +27,8 @@ function problems() {
   if (!state.account) add('Sign in to start dictating', 'With your J.A.R. Medical account.', 'Sign in', () => go('settings'));
   if (p.microphone === 'denied') add('Microphone access is off', 'Turn it on in the settings of this app.', 'Open', () => voice.permission({ kind: 'microphone' }));
   if (p.microphone === 'not-determined') add('Microphone access is missing', 'Your phone asks you once.', 'Allow', () => voice.permission({ kind: 'microphone' }));
-  if (p.keyboard === false) add('The keyboard is not added yet', 'Tap Keyboards, then turn on J.A.R. Voice and Full Access.', 'Open', () => voice.permission({ kind: 'keyboard' }));
-  if (p.service === false) add('The dictation button is off', 'Turn on the J.A.R. Voice accessibility service.', 'Turn on', () => startSetup(state, () => go('home'), 'system'));
+  if (p.keyboard === false) add('The keyboard is not added yet', 'Tap Keyboards, then turn on JAR Auris and Full Access.', 'Open', () => voice.permission({ kind: 'keyboard' }));
+  if (p.service === false) add('The dictation button is off', 'Turn on the JAR Auris accessibility service.', 'Turn on', () => startSetup(state, () => go('home'), 'system'));
   return list;
 }
 
@@ -65,10 +65,10 @@ const settings = {
         h('div', { class: 'line' }, h('div', {}, '“press enter” or “Enter drücken”, at the end'), h('span', { class: 'muted' }, state.settings.pressEnterCommand ? 'Sends' : 'Off'))),
       h('h2', {}, 'If something doesn’t work'),
       ...(ios() ? [
-        question('The keyboard doesn’t show the microphone', 'Allow Full Access: Settings, Apps, J.A.R. Voice, Keyboards. Password fields and some banking apps never allow other keyboards.'),
+        question('The keyboard doesn’t show the microphone', 'Allow Full Access: Settings, Apps, JAR Auris, Keyboards. Password fields and some banking apps never allow other keyboards.'),
         question('The keyboard opens this app when I tap the microphone', 'Then iOS didn’t let the keyboard record by itself. Dictation starts here instead. Go back to your app, speak, and tap ✓ on the keyboard.'),
       ] : [
-        question('The button doesn’t appear', 'Tap into a text field first. It stays away from password and number fields. If it is missing everywhere, turn the J.A.R. Voice service off and on in the accessibility settings.'),
+        question('The button doesn’t appear', 'Tap into a text field first. It stays away from password and number fields. If it is missing everywhere, turn the JAR Auris service off and on in the accessibility settings.'),
         question('The button disappears after a while', 'Some phones stop apps to save battery. Open the app info, tap Battery and choose “Unrestricted”.'),
         question('The text is copied but not inserted', 'A few apps don’t accept text from others. Hold your finger in the text field and choose Paste.'),
       ]),

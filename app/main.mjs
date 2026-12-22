@@ -80,11 +80,11 @@ function loadTrayIcon() {
 async function promptAndUninstall() {
   const res = await dialog.showMessageBox(mainWindow || undefined, {
     type: 'warning',
-    title: 'Uninstall J.A.R. Compute',
-    message: 'Remove J.A.R. Compute from this computer?',
+    title: 'Uninstall JAR Auris',
+    message: 'Remove JAR Auris from this computer?',
     detail:
       'This deletes your dictation history, dictionary, snippets and notes, disables login autostart, deletes local settings, and removes the app.',
-    buttons: ['Cancel', 'Uninstall J.A.R. Compute'],
+    buttons: ['Cancel', 'Uninstall JAR Auris'],
     defaultId: 0,
     cancelId: 0,
   });
@@ -104,8 +104,8 @@ async function promptAndUninstall() {
   if (outcome.actions?.length) {
     await dialog.showMessageBox({
       type: 'info',
-      title: 'J.A.R. Compute Uninstalled',
-      message: 'J.A.R. Compute has been cleaned up.',
+      title: 'JAR Auris Uninstalled',
+      message: 'JAR Auris has been cleaned up.',
       detail: outcome.actions.join('\n'),
       buttons: ['OK'],
     });
@@ -119,10 +119,10 @@ function refreshTray() {
   if (!tray) return;
   const dictating = voice.controller.getState().phase === 'recording';
   tray.setImage(loadTrayIcon());
-  tray.setToolTip(dictating ? 'JAR Voice — Dictating' : 'JAR Voice');
+  tray.setToolTip(dictating ? 'JAR Auris — Dictating' : 'JAR Auris');
 
   const menu = Menu.buildFromTemplate([
-    { label: 'Open JAR Voice', click: () => showWindow() },
+    { label: 'Open JAR Auris', click: () => showWindow() },
     { type: 'separator' },
     { label: dictating ? 'Finish Dictation' : 'Start Dictation', click: () => voice.controller.toggleHands() },
     { label: 'Paste Last Dictation', click: () => voice.controller.pasteLast() },
@@ -133,7 +133,7 @@ function refreshTray() {
     { label: 'Check for updates', enabled: Boolean(updates), click: () => updates?.check() },
     { type: 'separator' },
     {
-      label: 'Quit JAR Voice',
+      label: 'Quit JAR Auris',
       click: async () => {
         isQuitting = true;
         access.clear();
@@ -193,7 +193,7 @@ function createWindow({ showWhenReady = true, page = null } = {}) {
     height: 740,
     minWidth: 860,
     minHeight: 600,
-    title: 'JAR Voice',
+    title: 'JAR Auris',
     icon: appIcon.isEmpty() ? undefined : appIcon,
     backgroundColor: '#f4f1ea',
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' } : {}),

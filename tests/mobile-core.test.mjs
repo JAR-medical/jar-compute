@@ -96,7 +96,7 @@ test('a dictation is uploaded from its file, inserted, kept in the history and t
   const [req] = p.seen.http;
   assert.equal(req.url, 'https://voice.test/v1/audio/transcriptions');
   assert.equal(req.headers.Authorization, `Bearer ${KEY}`);
-  assert.equal(req.headers['User-Agent'], 'JAR-Voice/9.9.9');
+  assert.equal(req.headers['User-Agent'], 'JAR-Auris/9.9.9');
   assert.equal(req.audio, 'RIFF');
   assert.deepEqual(req.parts.filter((x) => !x.path).map((x) => [x.name, x.value]), [['response_format', 'verbose_json'], ['temperature', '0'], ['language', 'de'], ['prompt', 'TriARge']]);
   assert.deepEqual(p.seen.inserted, [{ text: ' Hello from the phone.', pressEnter: false }]);
@@ -121,7 +121,7 @@ test('the button in the app writes into the app’s own pages', async (t) => {
   await p.idle();
   assert.equal(p.seen.typed, ' Hello from the phone. ');
   assert.equal(p.seen.inserted.length, 0);
-  assert.equal((await p.page('history')).items[0].app.name, 'J.A.R. Voice');
+  assert.equal((await p.page('history')).items[0].app.name, 'JAR Auris');
 });
 
 test('a new dictation right after a cancelled one is not ended by the late stop', async (t) => {
@@ -248,7 +248,7 @@ test('sign in, sign out and the account website', async (t) => {
   assert.equal(p.seen.notices.at(-1).action, 'account');
   const r = await p.page('signIn', { email: 'a@b.de', password: 'pw' });
   assert.deepEqual(r, { ok: true });
-  assert.match(JSON.stringify(p.seen.http[1].body), /J\.A\.R\. Voice \(Test phone\)/);
+  assert.match(JSON.stringify(p.seen.http[1].body), /JAR Auris \(Test phone\)/);
   assert.equal(p.key, KEY);
   assert.equal((await p.page('state')).account.email, 'a@b.de');
   assert.ok(![...p.files.values()].some((v) => v.includes(KEY))); // only in the key store

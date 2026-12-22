@@ -115,7 +115,7 @@ final class DictationTests: XCTestCase {
         for _ in 0..<5 where !(keyboard.exists && keyboard.isHittable) { settingsApp.swipeUp() }
         tap(keyboard)
         tap(settingsApp.cells.staticTexts["Keyboards"].firstMatch) // not the title
-        let ours = settingsApp.cells.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'J.A.R. Voice'")).firstMatch
+        let ours = settingsApp.cells.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'JAR Auris'")).firstMatch
         if !ours.waitForExistence(timeout: 3) {
             tap(settingsApp.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch)
             for _ in 0..<5 where !(ours.waitForExistence(timeout: 3) && ours.isHittable) { settingsApp.swipeUp() }

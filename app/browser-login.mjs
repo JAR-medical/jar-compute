@@ -22,10 +22,10 @@ export async function browserLogin(provider, openExternal, signal, request = fet
       const params = new URLSearchParams(req.url.slice(route.length + 1));
       const value = params.get('code');
       if (params.has('error') || !value || value.length > 2048) {
-        res.end('Sign-in cancelled. Return to JAR Voice to try again.');
+        res.end('Sign-in cancelled. Return to JAR Auris to try again.');
         finish(new Error('Browser sign-in was cancelled.'));
       } else {
-        res.end('Return to JAR Voice to finish signing in. You can close this tab.');
+        res.end('Return to JAR Auris to finish signing in. You can close this tab.');
         finish(null, value);
       }
     });
