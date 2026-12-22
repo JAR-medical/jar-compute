@@ -182,6 +182,10 @@ export async function runSandboxedWasiJob({
 
     const realNodeBin = fs.realpathSync(nodeExecutable);
     const workerArgs = [
+      // AppContainer inherits stdin/out/err from jar-sandbox-win. Electron's
+      // default Node bootstrap tries to reopen NUL, which the container denies.
+      ...(process.platform === 'win32' && process.versions.electron &&
+          realNodeBin === fs.realpathSync(process.execPath) ? ['--no-stdio-init'] : []),
       '--no-warnings',
       '--preserve-symlinks-main',
       '--preserve-symlinks',
