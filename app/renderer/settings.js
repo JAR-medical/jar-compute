@@ -224,6 +224,15 @@ const SECTIONS = {
   account: ['Account', 'account', () => {
     const { account } = state;
     if (!account) return [h('p', { class: 'soft' }, 'Sign in with your jar-medical.tech account. The app creates its own API key and doesn’t keep your password.'), signInForm(() => toast('Signed in'))];
+    const password = h('input', { type: 'password', class: 'input', placeholder: 'Password', autocomplete: 'current-password', required: true });
+    const verify = h('button', { type: 'submit', class: 'btn' }, 'Verify account');
+    const form = h('form', { class: 'row', onsubmit: async event => {
+      event.preventDefault();
+      verify.disabled = true;
+      const value = password.value;
+      password.value = '';
+      try { await attempt('verify', { password: value }); } finally { verify.disabled = false; }
+    } }, password, verify);
     const status = h('small', {}, 'Checking the connection…');
     void voice.status().then((s) => { status.textContent = s.online ? `Service reachable (${s.pingMs} ms)` : 'Service not reachable right now'; });
     return [
@@ -231,6 +240,9 @@ const SECTIONS = {
         setting(account.email || 'Connected with an API key', `Key ${account.prefix}…, ${state.keySaved ? 'stored in your system’s keychain' : 'kept until you quit, because this system has no keychain'}`,
           h('button', { type: 'button', class: 'btn', onclick: () => voice.signOut() }, 'Sign out')),
         h('div', { class: 'setting' }, h('div', {}, h('strong', {}, 'Transcription service'), status))),
+      account.source === 'sign-in' && state.access === 'offline' &&
+        h('div', {}, h('p', { class: 'soft' }, 'Verify your account to check for additional access on this device.'), form),
+      state.access === 'pending' && h('p', { class: 'muted small' }, 'Additional features require administrator approval.'),
       h('p', { class: 'muted small footnote' }, 'You can see and revoke your keys on jar-medical.tech.'),
     ];
   }],
@@ -277,7 +289,7 @@ function draw(force = false) {
   const dialog = $('settings');
   if (!dialog) return;
   // Don't rebuild while nothing visible changed, so an open menu or a half-typed password survives.
-  const key = JSON.stringify([section, state.settings, state.shortcuts, state.account, state.permissions.fnConflict, state.permissions.keys, state.permissions.configure]);
+  const key = JSON.stringify([section, state.settings, state.shortcuts, state.account, state.access, state.permissions.fnConflict, state.permissions.keys, state.permissions.configure]);
   if (key === drawn && !force) return;
   drawn = key;
   const [title, , build] = SECTIONS[section];

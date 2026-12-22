@@ -23,8 +23,8 @@ const check = (ok, title, text, button) => h('div', { class: `ob-check${ok ? ' o
 
 const STEPS = [
   { name: 'Account',
-    body: () => [h('h1', {}, 'Write with your voice, in every app'),
-      h('p', { class: 'soft' }, 'Hold a key, speak, let go. J.A.R. Compute types what you said wherever your cursor is.'),
+    body: () => [h('h1', {}, 'JAR Voice preview'),
+      h('p', { class: 'soft' }, 'Voice is under construction. Hold a key, speak, then let go to type in your current app.'),
       state.account ? h('div', { class: 'ob-check ok' }, icon('check', 22), h('div', {}, h('strong', {}, 'You are signed in'), h('span', { class: 'soft small' }, state.account.email || 'with an API key'))) : signInForm(next),
       h('div', { class: 'privacy' }, icon('lock', 18), h('span', {}, 'Your recordings are sent to the J.A.R. Medical transcription service, which can store the audio and the text. Don’t dictate confidential information such as patient data.'))],
     side: () => card(h('div', { class: 'bubble' }, 'Can you send me the plan for tomorrow?'), h('div', { class: 'bubble' }, h('strong', {}, 'Sure, it’s attached. We start at nine in front of the main entrance.')), demoPill()),

@@ -7,7 +7,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { releases, readUpdate, targets, updateKey } from '../shared/update-feed.mjs';
-import { ConfigStore, PRODUCTION_COORDINATOR } from '../app/store.mjs';
 
 test('Linux release targets match electron-builder architecture names', async () => {
   const { Arch, getArtifactArchName } = await import('builder-util/out/arch.js');
@@ -63,18 +62,6 @@ test('release signer and client agree on all seven targets and reject altered or
     const signature = sign(null, Buffer.from(payload), privateKey).toString('base64');
     assert.throws(() => readUpdate({ payload, signature }, key, 'linux-x64'));
   }
-});
-
-test('desktop forgets old sessions, locks coordinator and never persists a new session', t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-account-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  new ConfigStore(dir).update({ workerToken: 'stale', coordinatorUrl: 'https://example.org' });
-  const store = new ConfigStore(dir, { desktop: true });
-  assert.equal(store.get().workerToken, null);
-  assert.equal(store.get().coordinatorUrl, PRODUCTION_COORDINATOR);
-  store.update({ workerToken: 'temporary', accountEmail: 'fixture@example.org' });
-  assert.equal(store.get().workerToken, 'temporary');
-  assert.doesNotMatch(fs.readFileSync(store.filePath, 'utf8'), /temporary|fixture@example|stale/);
 });
 
 test('bundled updater checks the public feed without credentials and rejects unsigned changes', async t => {

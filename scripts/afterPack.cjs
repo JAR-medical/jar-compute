@@ -14,6 +14,15 @@ const fs = require('node:fs');
  * bundle identifier and entitlements so `codesign --verify --deep --strict` passes.
  */
 exports.default = async function afterPack(context) {
+  // electron-builder signs the main executable and app.asar.unpacked. Our
+  // helper is in extraResources, so sign it before NSIS embeds the app.
+  if (context.electronPlatformName === 'win32' && context.packager.forceCodeSigning) {
+    const dir = path.join(context.appOutDir, 'resources', 'voice-helper');
+    const files = fs.readdirSync(dir);
+    if (files.length !== 1 || files[0] !== 'jar-voice-win-x64.exe') throw new Error('Invalid Windows helper');
+    if (!await context.packager.signIf(path.join(dir, files[0]))) throw new Error('Windows helper signing failed');
+    return;
+  }
   if (context.electronPlatformName !== 'darwin') return;
   if (process.env.CSC_LINK) return; // Real Developer ID signing handles it
 

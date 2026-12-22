@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   BrowserWindow, ClipboardItem, app, clipboard, dialog, ipcMain, safeStorage, screen, session, shell, systemPreferences,
 } from 'electron';
-import { createAccountApiKey } from '../../shared/supabase-auth.mjs';
+import { createAccountApiKey, signInWithSupabasePassword, signOutSupabaseSession } from '../../shared/supabase-auth.mjs';
 import { VoiceApi } from './api.mjs';
 import { DictationController } from './controller.mjs';
 import { VoiceHelper, helperBinary } from './helper.mjs';
@@ -27,7 +27,7 @@ const SETTINGS_PAGES = {
 };
 
 /** Dictation for the whole computer: global shortcuts, dictation bar, transcription and paste. */
-export function createVoice({ rootDir, userDataDir, apiBaseUrl, wayland = false, log, getHub, showHub, applyAutostart, onChange }) {
+export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland = false, log, getHub, showHub, applyAutostart, onChange }) {
   const dir = path.join(userDataDir, 'voice');
   const store = new VoiceStore(dir);
   const secret = new SecretFile(dir, safeStorage);
@@ -279,6 +279,8 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, wayland = false,
       command: `${process.env.APPIMAGE ? `"${process.env.APPIMAGE}"` : 'jar-compute'} --dictate`,
       shortcuts: Object.fromEntries(SHORTCUT_IDS.map((id) => [id, { keys: all[id], labels: labels(id), changed: all[id] !== defaults[id] }])),
       account: secret.get() ? { email: account?.email || null, prefix: account?.prefix || '', source: account?.source || 'key' } : null,
+      access: secret.get() && account?.source === 'sign-in' &&
+        account.email === access.session?.accountEmail ? access.status : 'offline',
       keySaved: secret.persistent,
       permissions: { microphone: micStatus(), ...helper.status, fnConflict: isMac && fnConflict && /Fn/.test(`${all.ptt} ${all.hands}`) },
       dictionary: store.data.dictionary, snippets: store.data.snippets, notes: store.data.notes,
@@ -314,8 +316,15 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, wayland = false,
 
   async function signIn({ email, password }) {
     const label = { darwin: 'Mac', win32: 'Windows', linux: 'Linux' }[platform];
-    const r = await createAccountApiKey({ email, password, name: `J.A.R. Compute (${label})`, replaceKeyId: store.data.account?.keyId || null });
+    access.clear();
+    const generation = access.generation;
+    const r = await createAccountApiKey({ email, password,
+      onAuthenticated: session => {
+        if (access.generation === generation) return access.exchange(session.accessToken, session.email);
+      }, name: `J.A.R. Compute (${label})`, replaceKeyId: store.data.account?.keyId || null });
+    if (access.generation !== generation) return;
     await secret.set(r.key);
+    if (access.generation !== generation) return;
     store.setAccount({ email: r.email, keyId: r.keyId, prefix: r.prefix, source: 'sign-in' });
     pushState();
   }
@@ -367,15 +376,31 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, wayland = false,
   handle('voice:capture', ({ on }) => { capturing = Boolean(on); helper.capture(capturing); });
   handle('voice:practice', ({ on }) => { practice = Boolean(on); updateBar(); });
   attempt('voice:sign-in', signIn);
+  attempt('voice:verify', async ({ password }) => {
+    const { account } = store.data;
+    if (!secret.get() || account?.source !== 'sign-in') throw new Error('Sign in first.');
+    access.clear();
+    const generation = access.generation;
+    const session = await signInWithSupabasePassword({ email: account.email, password });
+    try {
+      if (access.generation !== generation || session.email !== account.email) return;
+      await access.exchange(session.accessToken, session.email);
+      if (!access.session) throw new Error('Could not verify access. Try again later.');
+    } finally {
+      await signOutSupabaseSession(session);
+    }
+  });
   attempt('voice:use-key', async ({ key }) => {
     const clean = String(key || '').trim();
     if (!/^\S{16,200}$/.test(clean)) throw new Error('That doesn’t look like an API key.');
     await api.checkKey(clean);
+    access.clear();
     await secret.set(clean);
     store.setAccount({ email: null, keyId: null, prefix: clean.slice(0, 10), source: 'key' });
     pushState();
   });
   handle('voice:sign-out', async () => {
+    access.clear();
     await secret.set('');
     // Remember which key to revoke when this device signs in again.
     store.setAccount(store.data.account?.keyId ? { keyId: store.data.account.keyId } : null);
@@ -452,6 +477,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, wayland = false,
   screen.on('display-metrics-changed', placeBar);
 
   return {
+    pushState, canOpenModule: () => snapshot().access === 'approved',
     store, controller, openSettings, openScratchpad,
     start() {
       createBar();

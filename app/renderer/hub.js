@@ -1,6 +1,5 @@
 /** Main window: sidebar, Home, Dictionary, Snippets, Style, Scratchpad, Help. */
 import { processTranscript } from '../voice/text.mjs';
-import { onComputeStatus } from './compute.js';
 import { renderInsights } from './insights.js';
 import { createNotes } from './notes.js';
 import { startOnboarding } from './onboarding.js';
@@ -268,16 +267,15 @@ const insights = {
   build(root) { this.root = root; },
   update() { renderInsights(this.root, state.insights); },
 };
-const compute = { build() {}, update() {} };
 
 const PAGES = {
   home: ['Home', home], insights: ['Insights', insights], dictionary: ['Dictionary', dictionary], snippets: ['Snippets', snippets],
-  style: ['Style', style], scratchpad: ['Scratchpad', notes], compute: ['Compute', compute], help: ['Help', help],
+  style: ['Style', style], scratchpad: ['Scratchpad', notes], help: ['Help', help],
 };
 let current = null;
 
 function go(name) {
-  const page = PAGES[name] ? name : 'home';
+  const page = Object.hasOwn(PAGES, name) ? name : 'home';
   if (window.location.hash !== `#${page}`) window.history.replaceState(null, '', `#${page}`);
   const changed = page !== current;
   current = page;
@@ -294,17 +292,27 @@ function go(name) {
 
 function buildNav() {
   const item = (id) => h('button', { type: 'button', class: 'nav-item', id: `nav-${id}`, onclick: () => go(id) }, icon(id), PAGES[id][0]);
-  $('nav').append(...['home', 'insights', 'dictionary', 'snippets', 'style', 'scratchpad'].map(item), h('div', { class: 'nav-sep' }), item('compute'));
+  $('nav').append(...['home', 'insights', 'dictionary', 'snippets', 'style', 'scratchpad'].map(item));
   $('navFoot').append(h('button', { type: 'button', class: 'nav-item', id: 'nav-settings', onclick: () => openSettings(state) }, icon('settings'), 'Settings'), item('help'));
-  onComputeStatus((snap) => {
-    const [text, tone] = !snap.consentAccepted ? ['Off', ''] : !snap.signedIn ? ['Sign in', 'tag--warn'] : snap.state === 'COMPUTING' ? ['Running', 'tag--on'] : ['On', 'tag--on'];
-    $('nav-compute').querySelector('.tag')?.remove();
-    $('nav-compute').append(h('span', { class: `tag ${tone}` }, text));
-  });
+  syncAccess();
+}
+
+function syncAccess() {
+  const button = $('nav-compute');
+  if (state.access !== 'approved' || state.account?.source !== 'sign-in') return button?.remove();
+  if (button) return;
+  const open = h('button', { type: 'button', class: 'nav-item', id: 'nav-compute', onclick: async () => {
+    open.disabled = true;
+    try {
+      if (!await window.jarCompute.openModule()) toast('Access unavailable. Check your account and try again.');
+    } finally { open.disabled = false; }
+  } }, icon('compute'), 'Compute');
+  $('nav').append(open);
 }
 
 function setState(next) {
   state = next;
+  syncAccess();
   updateSettings(state);
   if (current) PAGES[current][1].update();
 }

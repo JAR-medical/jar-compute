@@ -71,37 +71,25 @@ jobs:
           UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
         run: npm run build:updater
 
-      - name: Compile WASI neural-network trainer
-        run: npm run build:wasm
-
-      - name: Compile native Linux Landlock + seccomp sandbox helper
-        if: matrix.platform == 'linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc ffmpeg
-          mkdir -p sandbox/bin
-          gcc -O2 -Wall -Wextra -o sandbox/bin/jar-sandbox-linux-${{ matrix.arch }} sandbox/linux/jar-sandbox-linux.c
-
       - name: Compile native dictation helper
         if: matrix.platform != 'win'
         run: |
           if [ "${{ matrix.platform }}" = linux ]; then
-            sudo apt-get install -y -qq libx11-dev libxi-dev libxtst-dev libglib2.0-dev xvfb xclip dbus python3-gi
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq gcc ffmpeg libx11-dev libxi-dev libxtst-dev libglib2.0-dev xvfb xclip dbus python3-gi
           fi
           npm run build:voice
 
-      - name: Compile Windows AppContainer + Job Object sandbox helper and dictation helper (x64)
+      - name: Compile Windows dictation helper (x64)
         if: matrix.platform == 'win'
         shell: cmd
         run: |
-          if not exist sandbox\bin mkdir sandbox\bin
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSDIR=%%i
           echo Found Visual Studio at %VSDIR%
           call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat"
-          cl /O2 /W3 /Fe:sandbox\bin\jar-sandbox-win-x64.exe sandbox\windows\jar-sandbox-win.c userenv.lib advapi32.lib || exit /b 1
           call npm run build:voice
 
-      - name: Test application, native sandbox and dictation helper
+      - name: Test application and dictation helper
         run: ${{ matrix.platform == 'linux' && 'xvfb-run -a npm test' || 'npm test' }}
 
       - name: Package development installers
@@ -157,18 +145,44 @@ jobs:
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          SIGNING_ENDPOINT: ${{ vars.SIGNING_ENDPOINT }}
+          SIGNING_ACCOUNT: ${{ vars.SIGNING_ACCOUNT }}
+          SIGNING_PROFILE: ${{ vars.SIGNING_PROFILE }}
+          SIGNING_PUBLISHER: ${{ vars.SIGNING_PUBLISHER }}
         run: |
-          if (-not $env:WIN_CSC_LINK) { throw 'Trusted Windows code-signing credential required' }
+          if ($env:SIGNING_ENDPOINT) {
+            if ($env:WIN_CSC_LINK) { throw 'Configure only one Windows signer' }
+            foreach ($name in 'AZURE_TENANT_ID','AZURE_CLIENT_ID','AZURE_CLIENT_SECRET','SIGNING_ACCOUNT','SIGNING_PROFILE','SIGNING_PUBLISHER') {
+              if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing $name" }
+            }
+            if ($env:SIGNING_ENDPOINT -notmatch '^https://[a-z0-9-]+[.]codesigning[.]azure[.]net/?$') {
+              throw 'Invalid regional Azure Artifact Signing endpoint'
+            }
+            $pkg = Get-Content -Raw package.json | ConvertFrom-Json -AsHashtable
+            $pkg.build.win.Remove('signtoolOptions')
+            $pkg.build.win.azureSignOptions = @{
+              endpoint = $env:SIGNING_ENDPOINT
+              codeSigningAccountName = $env:SIGNING_ACCOUNT
+              certificateProfileName = $env:SIGNING_PROFILE
+              publisherName = $env:SIGNING_PUBLISHER
+            }
+            $pkg | ConvertTo-Json -Depth 50 | Set-Content -Encoding utf8NoBOM package.json
+          } elseif (-not $env:WIN_CSC_LINK) { throw 'Trusted Windows code-signing credential required' }
           ${{ matrix.dist_cmd }} --publish never -c.forceCodeSigning=true
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $paths = @(
             'build/release/JAR-Compute-Windows-${{ matrix.arch }}.exe',
             'build/release/win-unpacked/J.A.R. Compute.exe',
-            'build/release/win-unpacked/resources/sandbox/bin/jar-sandbox-win-${{ matrix.arch }}.exe',
             'build/release/win-unpacked/resources/voice-helper/jar-voice-win-${{ matrix.arch }}.exe'
           )
           $signature = Get-AuthenticodeSignature -LiteralPath $paths[0]
           if ($signature.Status -ne 'Valid') { throw 'Windows installer has no trusted signature' }
+          if ($env:SIGNING_ENDPOINT -and $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne $env:SIGNING_PUBLISHER) {
+            throw 'Unexpected publisher on the Windows installer'
+          }
           foreach ($file in $paths) {
             $signedFile = Get-AuthenticodeSignature -LiteralPath $file
             if ($signedFile.Status -ne 'Valid' -or -not $signedFile.TimeStamperCertificate -or
@@ -182,7 +196,7 @@ jobs:
         if: github.ref_type == 'tag' && matrix.platform == 'linux'
         run: ${{ matrix.dist_cmd }} --publish never
 
-      - name: Smoke-test packaged binary & OS sandbox
+      - name: Smoke-test packaged Voice client
         shell: bash
         run: node scripts/smoke-test-packaged.mjs
 
@@ -244,7 +258,7 @@ jobs:
           generate_release_notes: false
           body: |
             Hold a key, speak, and the text appears in the app you are using. Dictation needs a J.A.R. Medical account or an API key.
-            Volunteer compute is optional and off by default. Private model weights stay on managed infrastructure.
+            JAR Voice opens by default. Compute requires account sign-in and administrator approval. Private models stay on managed infrastructure.
             Install manually once if upgrading from a version before 1.5.0.
             The desktop checks at launch and every six hours, then applies verified updates when you quit.
           fail_on_unmatched_files: true

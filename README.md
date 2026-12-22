@@ -1,4 +1,4 @@
-# J.A.R. Compute desktop
+# JAR Voice preview
 
 Voice dictation for every app on macOS, Windows and Linux. Hold a key, speak, let go, and the text appears where
 your cursor is. Speech is transcribed by the J.A.R. Medical transcription API. No language model rewrites your words.
@@ -29,8 +29,11 @@ create one in its keyboard settings with the command `jar-compute --dictate`, wh
 
 ## Compute
 
-The Compute tab lets you lend spare computing power to J.A.R. Medical research. It is optional and off until you
-accept its consent screen and sign in. Sessions end on exit. Private model weights stay on managed infrastructure.
+The installer opens JAR Voice in preview. An API key only connects dictation.
+Signing in with a confirmed JAR Medical account requests administrator review.
+When approved, select Compute in the sidebar to download a signed dashboard and run a local
+diagnostic on synthetic data. Private models stay on managed infrastructure.
+After restarting, use Settings → Account → Verify account to check your access again.
 
 ## Updates
 
@@ -40,7 +43,7 @@ Linux package installation may request system authorization. Older installations
 
 ## Development
 
-Use Node.js 22, run `npm ci`, then `npm run build:wasm`, `npm run build:voice` and `npm start`.
+Use Node.js 22, run `npm ci`, then `npm run build:voice` and `npm start`.
 `build:voice` compiles the native dictation helper. It needs the Xcode command line tools on macOS, a Visual Studio
 developer prompt on Windows, and the libx11, libxi, libxtst and glib 2 development packages on Linux.
 The release workflow builds the native helpers for each target before testing.

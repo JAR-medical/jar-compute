@@ -5,8 +5,7 @@
  *   1. Verifies all extraResources & unpacked official J.A.R. Medical assets exist.
  *   2. Verifies ESM imports from inside app.asar resolve cleanly (prevents ERR_MODULE_NOT_FOUND).
  *   3. Starts the native dictation helper from the package.
- *   4. Runs a real signed-format WASI neural-network training shard using the packaged
- *      Electron binary itself inside the native OS kernel sandbox (Seatbelt / AppContainer / Landlock).
+ *   4. Rejects bundled Compute resources.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -65,15 +64,12 @@ if (process.env.GITHUB_REF_TYPE === 'tag' && !fs.existsSync(path.join(resourcesD
   throw new Error('Missing updater configuration in release build');
 }
 const assets = build.files.filter((file) => file.startsWith('app/assets/'));
-const extraFiles = [
-  'sandbox/wasi-worker.mjs',
-  'sandbox/macos/worker.sb.tmpl',
-  'wasm-trainer/dist/jar-trainer.wasm',
-];
+const extraFiles = [];
 const voiceHelper = path.basename(helperBinary({ rootDir }));
 extraFiles.push(`voice-helper/${voiceHelper}`);
-if (process.platform === 'linux') extraFiles.push(`sandbox/bin/jar-sandbox-linux-${process.arch}`);
-if (process.platform === 'win32') extraFiles.push(`sandbox/bin/jar-sandbox-win-${process.arch}.exe`);
+for (const name of ['sandbox', 'wasm-trainer', 'coordinator', 'models']) {
+  if (fs.existsSync(path.join(resourcesDir, name))) throw new Error('Unexpected packaged resource ' + name);
+}
 const requiredRelative = ['app.asar', ...assets.map((file) => `app.asar.unpacked/${file}`), ...extraFiles];
 for (const rel of requiredRelative) {
   if (!fs.statSync(path.join(resourcesDir, rel)).isFile()) {
@@ -113,28 +109,12 @@ if (process.env.GITHUB_REF_TYPE === 'tag' &&
   throw new Error('Release updater is missing its pinned public key');
 }
 verifyTree(path.join(resDir, 'app.asar.unpacked'), ${JSON.stringify(assets)});
-verifyTree(path.join(resDir, 'sandbox'), ${JSON.stringify(extraFiles.filter((file) => file.startsWith('sandbox/')).map((file) => file.slice('sandbox/'.length)))});
-verifyTree(path.join(resDir, 'wasm-trainer'), ['dist/jar-trainer.wasm']);
 verifyTree(path.join(resDir, 'voice-helper'), [${JSON.stringify(voiceHelper)}]);
 const imp = (rel) => import(pathToFileURL(path.join(asarDir, rel)).href);
 
-const [runner, proto, sbAuthMod, supervisorMod, storeMod, telemetryMod, uninstallMod, autostartMod] = await Promise.all([
-  imp('shared/sandbox-runner.mjs'),
-  imp('shared/protocol.mjs'),
-  imp('shared/supabase-auth.mjs'),
-  imp('app/supervisor.mjs'),
-  imp('app/store.mjs'),
-  imp('app/telemetry.mjs'),
-  imp('app/uninstall.mjs'),
-  imp('app/autostart.mjs'),
-]);
-
-if (typeof sbAuthMod.signInWithSupabasePassword !== 'function') throw new Error('signInWithSupabasePassword missing');
-if (typeof supervisorMod.ComputeSupervisor !== 'function') throw new Error('ComputeSupervisor missing');
-if (typeof storeMod.ConfigStore !== 'function') throw new Error('ConfigStore missing');
-if (typeof telemetryMod.collectResourceTelemetry !== 'function') throw new Error('collectResourceTelemetry missing');
-if (typeof uninstallMod.performCleanUninstall !== 'function') throw new Error('performCleanUninstall missing');
-if (typeof autostartMod.setAutostart !== 'function') throw new Error('setAutostart missing');
+const { AccountAccess } = await imp('app/access.mjs');
+if (typeof AccountAccess !== 'function') throw new Error('Account access missing');
+await Promise.all(['shared/supabase-auth.mjs', 'app/uninstall.mjs', 'app/autostart.mjs'].map(imp));
 
 // Dictation: every module that works without a window, and the native helper from its packaged place.
 const voiceModules = ${JSON.stringify(build.files.filter((file) => file.startsWith('app/voice/') && file !== 'app/voice/index.mjs'))};
@@ -149,65 +129,7 @@ const helperStatus = await new Promise((resolve, reject) => {
 helper.stop();
 if (!helperStatus.running) throw new Error('Voice helper is not usable: ' + JSON.stringify(helperStatus));
 
-const caps = runner.detectSandboxCapabilities();
-if (!caps.osSandboxActive) {
-  throw new Error('Expected osSandboxActive=true, got: ' + JSON.stringify(caps));
-}
-
-const wasmBytes = fs.readFileSync(path.join(resDir, 'wasm-trainer', 'dist', 'jar-trainer.wasm'));
-const shape = proto.DEFAULT_MODEL_SHAPE;
-const pCount = proto.parameterCount(shape);
-const weights = new Float32Array(pCount);
-for (let i = 0; i < pCount; i++) {
-  weights[i] = (((i * 2654435761) >>> 0) % 1000) / 1000 * 0.4 - 0.2;
-}
-const numSamples = 48;
-const features = new Float32Array(numSamples * shape.inDim);
-const labels = new Uint32Array(numSamples);
-for (let s = 0; s < numSamples; s++) {
-  const cls = s % shape.outDim;
-  labels[s] = cls;
-  for (let d = 0; d < shape.inDim; d++) {
-    features[s * shape.inDim + d] = d % shape.outDim === cls ? 1.5 : -0.3;
-  }
-}
-const inputBytes = proto.encodeTrainingTask({
-  ...shape,
-  epochs: 12,
-  learningRate: 0.2,
-  l2Reg: 1e-4,
-  weights,
-  features,
-  labels,
-});
-
-const tmpSandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-smoke-sb-'));
-try {
-  const run = await runner.runSandboxedWasiJob({
-    sandboxBaseDir: tmpSandbox,
-    wasmBytes,
-    inputBytes,
-    nodeExecutable: process.execPath,
-  });
-  const decoded = proto.decodeTrainingResult(run.resultBytes);
-  if (!(decoded.finalLoss < decoded.initialLoss)) {
-    throw new Error('Expected loss decrease, got ' + decoded.initialLoss + ' -> ' + decoded.finalLoss);
-  }
-  const leftover = fs.readdirSync(tmpSandbox);
-  if (leftover.length !== 0) {
-    throw new Error('Expected empty sandbox dir after job, found: ' + leftover.join(', '));
-  }
-  console.log(JSON.stringify({
-    ok: true,
-    sandboxMode: run.sandboxMode,
-    durationMs: run.durationMs,
-    initialLoss: Number(decoded.initialLoss.toFixed(4)),
-    finalLoss: Number(decoded.finalLoss.toFixed(4)),
-    finalAccuracy: Number((decoded.finalAccuracy * 100).toFixed(1)),
-  }));
-} finally {
-  fs.rmSync(tmpSandbox, { recursive: true, force: true });
-}
+console.log(JSON.stringify({ok:true, voice:true}));
 `;
 
 fs.writeFileSync(probeScript, probeCode, 'utf8');
@@ -222,7 +144,7 @@ try {
     encoding: 'utf8',
     timeout: 60000,
   });
-  console.log('[smoke] Packaged binary sandbox run PASS:', out.trim());
+  console.log('[smoke] Packaged Voice client PASS:', out.trim());
 } finally {
   try {
     fs.rmSync(probeScript, { force: true });

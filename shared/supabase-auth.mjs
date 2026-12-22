@@ -170,6 +170,7 @@ export async function createAccountApiKey({
   password,
   name,
   replaceKeyId = null,
+  onAuthenticated,
   supabaseUrl = DEFAULT_SUPABASE_URL,
   publishableKey = DEFAULT_SUPABASE_PUBLISHABLE_KEY,
   fetchImpl = globalThis.fetch,
@@ -181,6 +182,7 @@ export async function createAccountApiKey({
     if (replaceKeyId) await callAccountRpc('revoke_api_key', { p_key_id: replaceKeyId }, auth).catch(() => {});
     const created = await callAccountRpc('create_api_key', { p_name: String(name || '').slice(0, 60) }, auth);
     if (!/^jar_sk_[0-9a-f]{40,128}$/.test(created?.key || '')) throw new Error('jar-medical.tech returned an invalid API key.');
+    await onAuthenticated?.(session);
     return { email: session.email, key: created.key, keyId: created.id || null, prefix: created.key.slice(0, 14) };
   } finally {
     await signOutSupabaseSession(auth);

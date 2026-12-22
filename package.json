@@ -2,16 +2,13 @@
   "name": "jar-compute",
   "productName": "J.A.R. Compute",
   "version": "1.6.0",
-  "description": "Voice dictation for every app, with optional sandboxed volunteer compute for J.A.R. Medical research",
+  "description": "JAR Voice preview with optional account features",
   "author": "J.A.R. Medical <kontakt@jar-medical.tech>",
   "license": "MIT",
   "main": "app/main.mjs",
   "desktopName": "tech.jar_medical.Compute.desktop",
   "scripts": {
-    "build:wasm": "node wasm-trainer/build.mjs",
     "build:voice": "node voice-helper/build.mjs",
-    "build:sandbox:linux": "mkdir -p sandbox/bin && gcc -O2 -Wall -Wextra -o sandbox/bin/jar-sandbox-linux-x64 sandbox/linux/jar-sandbox-linux.c",
-    "build:sandbox:win": "cl /O2 /W3 /Fe:sandbox/bin/jar-sandbox-win-x64.exe sandbox/windows/jar-sandbox-win.c userenv.lib advapi32.lib",
     "start": "electron .",
     "test": "node --test tests/*.test.mjs",
     "dist:mac": "electron-builder --mac dmg zip",
@@ -23,7 +20,6 @@
     "predist:mac": "npm run build:updater && npm run build:voice"
   },
   "devDependencies": {
-    "assemblyscript": "^0.28.9",
     "electron": "45.8.2",
     "electron-builder": "^26.0.12",
     "electron-updater": "6.8.11",
@@ -39,21 +35,17 @@
       "buildResources": "app/assets"
     },
     "files": [
+      "app/access.mjs",
       "app/main.mjs",
       "app/updates.bundle.cjs",
       "app/preload.cjs",
       "app/bar-preload.cjs",
       "app/autostart.mjs",
-      "app/store.mjs",
-      "app/supervisor.mjs",
-      "app/telemetry.mjs",
       "app/uninstall.mjs",
       "app/renderer/audio.js",
       "app/renderer/bar.css",
       "app/renderer/bar.html",
       "app/renderer/bar.js",
-      "app/renderer/compute.css",
-      "app/renderer/compute.js",
       "app/renderer/hub.css",
       "app/renderer/hub.js",
       "app/renderer/index.html",
@@ -86,9 +78,6 @@
       "app/assets/tray-stopped.png",
       "app/assets/tray-stopped@2x.png",
       "shared/coordinator-url.mjs",
-      "shared/crypto.mjs",
-      "shared/protocol.mjs",
-      "shared/sandbox-runner.mjs",
       "shared/supabase-auth.mjs",
       "shared/trusted-public-key.mjs",
       "package.json"
@@ -97,23 +86,6 @@
       "app/assets/**/*"
     ],
     "extraResources": [
-      {
-        "from": "sandbox",
-        "to": "sandbox",
-        "filter": [
-          "wasi-worker.mjs",
-          "macos/worker.sb.tmpl",
-          "bin/jar-sandbox-linux-${arch}",
-          "bin/jar-sandbox-win-${arch}.exe"
-        ]
-      },
-      {
-        "from": "wasm-trainer/dist",
-        "to": "wasm-trainer/dist",
-        "filter": [
-          "jar-trainer.wasm"
-        ]
-      },
       {
         "from": "voice-helper/bin",
         "to": "voice-helper",
