@@ -9,7 +9,7 @@ on:
 
 # The first tag prepares a Linux draft. A manual run on the same tag builds
 # the complete signed set once Apple and Windows identities are available.
-# v1.7.1 ships without publisher certificates and still requires the signed update manifest.
+# v1.7.1 / v1.8.0 ship without publisher certificates and still require the signed update manifest.
 env:
   RELEASE_TARGETS: ${{ github.ref == 'refs/tags/v1.5.0' && github.event_name == 'push' && 'linux' || 'all' }}
 
@@ -93,8 +93,8 @@ jobs:
       - name: Test application and dictation helper
         run: ${{ matrix.platform == 'linux' && 'xvfb-run -a npm test' || 'npm test' }}
 
-      - name: Package development and v1.7.1 preview installers
-        if: github.ref_type != 'tag' || github.ref == 'refs/tags/v1.7.1' || (env.RELEASE_TARGETS == 'linux' && matrix.platform != 'linux')
+      - name: Package development and preview installers
+        if: github.ref_type != 'tag' || github.ref == 'refs/tags/v1.7.1' || github.ref == 'refs/tags/v1.8.0' || (env.RELEASE_TARGETS == 'linux' && matrix.platform != 'linux')
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -106,7 +106,7 @@ jobs:
           ${{ matrix.dist_cmd }} "${build_flags[@]}"
 
       - name: Package Apple Developer ID release
-        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'mac'
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && github.ref != 'refs/tags/v1.8.0' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'mac'
         shell: bash
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -141,7 +141,7 @@ jobs:
           spctl --assess --type execute --verbose=2 "$app"
 
       - name: Package signed Windows release
-        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'win'
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && github.ref != 'refs/tags/v1.8.0' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'win'
         shell: pwsh
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -194,7 +194,7 @@ jobs:
           Write-Host "Verified Windows publisher $($signature.SignerCertificate.Subject)"
 
       - name: Package Linux release
-        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && matrix.platform == 'linux'
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && github.ref != 'refs/tags/v1.8.0' && matrix.platform == 'linux'
         run: ${{ matrix.dist_cmd }} --publish never
 
       - name: Smoke-test packaged Voice client
@@ -260,9 +260,9 @@ jobs:
           make_latest: true
           body: |
             Hold a key, speak, and the text appears in the app you are using. Dictation needs a J.A.R. Medical account or an API key.
-            JAR Auris opens by default. Compute requires account sign-in and administrator approval. Private models stay on managed infrastructure.
+            JAR Auris opens by default. After administrator approval and activation in Settings → JAR Compute, the host downloads cryptographically verified transcription models (Ed25519 + SHA-256), runs an automatic self-test, and accepts transcription, compute, and on-demand Ubuntu/host jobs delegated via jar-medical.tech with near-zero idle resource usage.
             Install manually once if upgrading from a version before 1.5.0.
-            Version 1.7.1 checks for signed updates at launch and every 30 minutes. Use Settings → System → Check for updates to check immediately.
-            Versions 1.6.0 and 1.7.0 can receive this release through the stable update channel. Windows and Linux apply the verified update on quit. Debian packages may ask for administrator approval. Macs download a verified disk image and prompt you to finish installation in Finder.
-            The v1.7.1 Windows and Mac builds ship without publisher certificates or Apple notarization. System protections may warn or block installation.
+            Version 1.8.0 checks for signed updates at launch and every 30 minutes. Versions 1.5.0 through 1.7.1 receive this release automatically through the stable update channel.
+            Windows and Linux apply the verified update on quit. Debian packages may ask for administrator approval. Macs download a verified disk image and prompt you to finish installation in Finder.
+            The v1.8.0 Windows and Mac builds ship without publisher certificates or Apple notarization. System protections may warn or block installation.
           fail_on_unmatched_files: true

@@ -32,6 +32,20 @@ export function verifyModule(envelope, nonce, key = PINNED_PUBLIC_KEY_PEM) {
   return doc.html;
 }
 
+export function verifyHostConfig(envelope, nonce, key = PINNED_PUBLIC_KEY_PEM) {
+  const doc = verifiedDocument(envelope, nonce, key);
+  if (doc.type !== 'jar-host-config-v1' || !doc.whisperModel || typeof doc.whisperModel !== 'object') {
+    throw new Error('Unexpected host config');
+  }
+  const m = doc.whisperModel;
+  if (typeof m.id !== 'string' || !/^[a-zA-Z0-9._-]+$/.test(m.id) ||
+      typeof m.url !== 'string' || !m.url.startsWith('https://') ||
+      typeof m.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(m.sha256)) {
+    throw new Error('Invalid signed transcription artifact');
+  }
+  return doc;
+}
+
 // Per-process session only. A Voice API key or a remembered email never grants access.
 export class AccountAccess {
   constructor({ onChange, close, fetchImpl = globalThis.fetch }) {
@@ -102,6 +116,7 @@ export class AccountAccess {
   }
   controls() { return this.#fetchApproved('controls', verifyControls); }
   download() { return this.#fetchApproved('module', verifyModule); }
+  hostConfig() { return this.#fetchApproved('host-config', verifyHostConfig); }
   async #fetchApproved(resource, validate) {
     const session = this.session;
     if (session?.expiresAt <= Date.now()) this.clear();

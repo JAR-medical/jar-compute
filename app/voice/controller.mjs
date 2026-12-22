@@ -234,7 +234,8 @@ export class DictationController extends EventEmitter {
       this.store.record({ ...entry, status: 'failed', text: '', error: err.message });
       this.emit('history');
       const account = err.code === 'no-key' || err.code === 'bad-key';
-      this._notice({ kind: 'error', text: err.message, action: account ? 'account' : 'retry', id: entry.id, sound: 'error', ttl: 10000 });
+      const action = account ? 'account' : err.code === 'quota' ? null : 'retry';
+      this._notice({ kind: 'error', text: err.message, action, id: entry.id, sound: 'error', ttl: 10000 });
       return null;
     } finally {
       this.requests.delete(request);

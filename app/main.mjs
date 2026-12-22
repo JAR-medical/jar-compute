@@ -14,6 +14,7 @@ import {
   shell,
 } from 'electron';
 import { AccountAccess, DEFAULT_COORDINATOR_URL, PRODUCTION_COORDINATOR } from './access.mjs';
+import { HostEngine } from './host-engine.mjs';
 import { registerAppImage, setAutostart } from './autostart.mjs';
 import { performCleanUninstall } from './uninstall.mjs';
 import { createVoice } from './voice/index.mjs';
@@ -28,6 +29,7 @@ const assetsDir = fs.existsSync(unpackedAssetsDir) ? unpackedAssetsDir : rawAsse
 let mainWindow = null;
 let tray = null;
 let access = null;
+let hostEngine = null;
 let moduleWindow = null;
 let voice = null;
 let userDataDir = null;
@@ -96,6 +98,7 @@ async function promptAndUninstall() {
   if (res.response !== 1) return { ok: false, cancelled: true };
 
   isQuitting = true;
+  hostEngine?.stop();
   access.clear();
   updates?.stop();
   await voice.destroy(); // its files are deleted next
@@ -125,8 +128,10 @@ function refreshTray() {
   tray.setImage(loadTrayIcon());
   tray.setToolTip(dictating ? 'JAR Auris — Dictating' : 'JAR Auris');
 
+  const hosting = hostEngine?.running && !hostEngine?.paused;
   const menu = Menu.buildFromTemplate([
     { label: 'Open JAR Auris', click: () => showWindow() },
+    ...(hosting ? [{ label: `JAR Compute Host · ${hostEngine.phase === 'busy' ? 'Running job' : 'Idle standby'}`, click: () => void openModule().catch(() => {}) }] : []),
     { type: 'separator' },
     { label: dictating ? 'Finish Dictation' : 'Start Dictation', click: () => voice.controller.toggleHands() },
     { label: 'Paste Last Dictation', click: () => voice.controller.pasteLast() },
@@ -140,6 +145,7 @@ function refreshTray() {
       label: 'Quit JAR Auris',
       click: async () => {
         isQuitting = true;
+        hostEngine?.stop();
         access.clear();
         app.quit();
       },
@@ -149,8 +155,8 @@ function refreshTray() {
   tray.setContextMenu(menu);
 }
 
-// The approved page has a separate, memory-only Chromium session. No preload,
-// filesystem bridge, cookies, external navigation, network or device permissions.
+// The approved page has a separate, memory-only Chromium session with only the
+// minimal host status/control preload bridge, no external navigation or network.
 async function openModule() {
   if (moduleWindow && !moduleWindow.isDestroyed()) return moduleWindow.focus();
   const html = await access.download();
@@ -162,8 +168,9 @@ async function openModule() {
     respond({ cancel: !/^(data:|blob:)/.test(request.url) });
   });
   const win = new BrowserWindow({
-    width: 720, height: 600, title: 'JAR Compute', show: false,
-    webPreferences: { session: isolated, sandbox: true, contextIsolation: true, nodeIntegration: false,
+    width: 780, height: 680, title: 'JAR Compute Host', show: false,
+    webPreferences: { session: isolated, preload: path.join(__dirname, 'host-preload.cjs'),
+      sandbox: true, contextIsolation: true, nodeIntegration: false,
       devTools: false, webSecurity: true, navigateOnDragDrop: false },
   });
   moduleWindow = win;
@@ -272,8 +279,24 @@ app.whenReady().then(() => {
   }
 
   access = new AccountAccess({
-    close: () => { if (moduleWindow && !moduleWindow.isDestroyed()) moduleWindow.destroy(); },
+    close: () => {
+      hostEngine?.stop();
+      if (moduleWindow && !moduleWindow.isDestroyed()) moduleWindow.destroy();
+    },
     onChange: () => voice?.pushState(),
+  });
+
+  hostEngine = new HostEngine({
+    access,
+    userDataDir,
+    appVersion: app.getVersion(),
+    baseUrl: PRODUCTION_COORDINATOR,
+    onChange: (status) => {
+      if (moduleWindow && !moduleWindow.isDestroyed()) {
+        moduleWindow.webContents.send('jar:host-status', status);
+      }
+      refreshTray();
+    },
   });
 
   const loginSettings =
@@ -315,11 +338,26 @@ app.whenReady().then(() => {
       if (session !== access.session || !voice.canOpenModule()) return false;
       access.active = true;
       voice.pushState();
+      if (activate || !hostEngine.running) {
+        void hostEngine.activate();
+      }
       return true;
     } catch { return false; }
   }
   ipcMain.handle('jar:activate', event => launch(event, true));
   ipcMain.handle('jar:open-module', event => launch(event, false));
+  const isModuleSender = (event) => Boolean(moduleWindow && !moduleWindow.isDestroyed() && event.sender === moduleWindow.webContents);
+  ipcMain.handle('jar:host-status', (event) => (isModuleSender(event) ? hostEngine.getStatus() : null));
+  ipcMain.handle('jar:host-toggle-pause', (event) => (isModuleSender(event) ? hostEngine.togglePause() : null));
+  ipcMain.handle('jar:host-stop', (event) => {
+    if (!isModuleSender(event)) return null;
+    const res = hostEngine.stop();
+    access.active = false;
+    voice.pushState();
+    return res;
+  });
+  ipcMain.handle('jar:host-retest', (event) => (isModuleSender(event) ? hostEngine.runSelfTest() : null));
+  ipcMain.handle('jar:host-options', (event, patch) => (isModuleSender(event) ? hostEngine.setOptions(patch) : null));
   ipcMain.handle('jar:open-portal', async (_e, section) => {
     const allowedHashes = new Set(['', 'signin', 'register', 'forgot']);
     const clean = String(section || '').replace(/^#/, '');
@@ -356,6 +394,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', async () => {
   isQuitting = true;
+  hostEngine?.stop();
   access?.clear();
   void voice?.destroy();
 });

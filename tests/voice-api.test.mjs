@@ -28,6 +28,7 @@ test('transcription errors have a code and a plain message', async () => {
   const code = (api) => api.transcribe({ wav }).then(() => 'none', (e) => e.code);
   assert.equal(await code(make(null, '')), 'no-key');
   assert.equal(await code(make(async () => reply(403, { error: 'Invalid key' }))), 'bad-key');
+  assert.equal(await code(make(async () => reply(402, { error: 'Your 30-minute J.A.R. Compute transcription limit has been reached.' }))), 'quota');
   assert.equal(await code(make(async () => reply(413, {}))), 'too-large');
   assert.equal(await code(make(async () => reply(503, { error: 'Transcription is off' }))), 'unavailable');
   assert.equal(await code(make(async () => reply(502, { error: 'stack trace' }))), 'server');

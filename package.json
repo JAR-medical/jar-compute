@@ -1,7 +1,7 @@
 {
   "name": "jar-compute",
   "productName": "JAR Auris",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "description": "JAR Auris dictation with optional account features",
   "author": "J.A.R. Medical <kontakt@jar-medical.tech>",
   "license": "MIT",
@@ -40,6 +40,8 @@
     "files": [
       "app/browser-login.mjs",
       "app/access.mjs",
+      "app/host-engine.mjs",
+      "app/host-preload.cjs",
       "app/main.mjs",
       "app/updates.bundle.cjs",
       "app/preload.cjs",

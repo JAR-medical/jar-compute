@@ -42,6 +42,7 @@ export class VoiceApi {
     const { error } = await res.json().catch(() => ({}));
     const detail = typeof error === 'string' ? error.slice(0, 200) : '';
     if (res.status === 401 || res.status === 403) return new ApiError('bad-key', 'Your API key was rejected. Sign in again in Settings.');
+    if (res.status === 402) return new ApiError('quota', detail || 'Your 30-minute J.A.R. Compute transcription limit has been reached.');
     if (res.status === 413) return new ApiError('too-large', 'This recording is too long to send.');
     if (res.status === 503) return new ApiError('unavailable', detail || 'Transcription is switched off right now.');
     if (res.status >= 500) return new ApiError('server', 'The transcription service had a problem.');
@@ -74,12 +75,21 @@ export class VoiceApi {
     const data = await res.json().catch(() => null);
     if (typeof data?.text !== 'string') throw new ApiError('server', 'The transcription service sent an unreadable reply.');
     this._lastWarmAt = this.now();
+    const numHeader = (name) => {
+      const v = res.headers.get(name);
+      if (v == null || v === '') return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    };
     return {
       text: data.text,
       language: languageCode(data.language),
       durationMs: Math.round(Number(data.duration || 0) * 1000),
       backend: res.headers.get('x-jar-backend') || data.backend || '',
       latencyMs: Date.now() - t0,
+      quotaLimitSeconds: numHeader('x-jar-quota-limit-seconds'),
+      quotaUsedSeconds: numHeader('x-jar-quota-used-seconds'),
+      quotaRemainingSeconds: numHeader('x-jar-quota-remaining-seconds'),
     };
   }
 

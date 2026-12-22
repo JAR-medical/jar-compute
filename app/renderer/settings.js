@@ -209,11 +209,26 @@ function accessSettings() {
   }
   if (state.account.provider) {
     const name = state.account.provider === 'google' ? 'Google' : 'GitHub';
+    const error = h('p', { class: 'error', role: 'alert' });
+    const status = h('small', {}, `${state.account.email} (${name})`);
+    const cancel = h('button', { type: 'button', class: 'btn', hidden: true, onclick: () => voice.cancelLogin?.() }, 'Cancel');
     const request = h('button', { type: 'button', class: 'btn btn-dark', onclick: async () => {
       request.disabled = true;
-      try { await attempt('verify', {}); } finally { request.disabled = false; }
+      cancel.hidden = false;
+      error.textContent = '';
+      status.textContent = `Finish signing in with ${name} in your browser.`;
+      try {
+        await attempt('verify', {}, { onError: (m) => { error.textContent = m; } });
+      } finally {
+        request.disabled = false;
+        cancel.hidden = true;
+        status.textContent = `${state.account.email} (${name})`;
+      }
     } }, 'Compute beantragen');
-    return [group(setting('Verify your account', `${state.account.email} (${name})`, request))];
+    const row = h('div', { class: 'setting' },
+      h('div', {}, h('strong', {}, 'Verify your account'), status),
+      h('div', { class: 'end' }, cancel, request));
+    return [group(row), error];
   }
   const password = h('input', { type: 'password', class: 'input', placeholder: 'Password', 'aria-label': 'Password', autocomplete: 'current-password', required: true });
   const verify = h('button', { type: 'submit', class: 'btn btn-dark' }, 'Compute beantragen');
