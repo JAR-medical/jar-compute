@@ -29,7 +29,7 @@ export async function performCleanUninstall({ electronApp, shell, supervisor, us
 
   if (process.platform === 'win32') {
     const exeDir = path.dirname(process.execPath);
-    const uninstaller = path.join(exeDir, 'Uninstall J.A.R. Compute.exe');
+    const uninstaller = path.join(exeDir, 'Uninstall JAR Auris.exe');
     if (fs.existsSync(uninstaller)) {
       const child = spawn(uninstaller, [], { detached: true, stdio: 'ignore' });
       child.unref();
@@ -62,7 +62,7 @@ export async function performCleanUninstall({ electronApp, shell, supervisor, us
     const desktopEntry = path.join(
       process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'),
       'applications',
-      'jar-compute.desktop'
+      'jar-auris.desktop'
     );
     for (const file of [desktopEntry, appImageLauncher()]) try { fs.rmSync(file, { force: true }); } catch {}
 
@@ -74,7 +74,7 @@ export async function performCleanUninstall({ electronApp, shell, supervisor, us
         actions.push(`You can now delete ${process.env.APPIMAGE}.`);
       }
     } else {
-      actions.push('Autostart and sandbox data removed. If installed via .deb, run: sudo apt remove jar-compute');
+      actions.push('Autostart and sandbox data removed. If installed via .deb, run: sudo apt remove jar-auris');
     }
   }
 

@@ -2,7 +2,7 @@
 //   DEVELOPMENT_TEAM = your team ID
 //   JAR_BUNDLE_ID = something.unique.to.you
 JAR_BUNDLE_ID = tech.jar-medical.voice
-MARKETING_VERSION = 1.7.1
+MARKETING_VERSION = 1.8.1
 CURRENT_PROJECT_VERSION = 1
 
 #include? "Local.xcconfig"

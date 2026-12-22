@@ -42,7 +42,7 @@ export class VoiceApi {
     const { error } = await res.json().catch(() => ({}));
     const detail = typeof error === 'string' ? error.slice(0, 200) : '';
     if (res.status === 401 || res.status === 403) return new ApiError('bad-key', 'Your API key was rejected. Sign in again in Settings.');
-    if (res.status === 402) return new ApiError('quota', detail || 'Your 30-minute J.A.R. Compute transcription limit has been reached.');
+    if (res.status === 402) return new ApiError('quota', detail || 'Your 30-minute JAR Auris transcription limit has been reached.');
     if (res.status === 413) return new ApiError('too-large', 'This recording is too long to send.');
     if (res.status === 503) return new ApiError('unavailable', detail || 'Transcription is switched off right now.');
     if (res.status >= 500) return new ApiError('server', 'The transcription service had a problem.');

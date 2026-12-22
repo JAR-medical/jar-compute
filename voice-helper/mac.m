@@ -100,6 +100,137 @@ static const char *key_name(int code) {
 static void drop_tap(void);
 static void sync_tap(int force_emit);
 
+/* ---- Shortcuts without Accessibility ----
+ * The event tap needs the Accessibility switch, and macOS forgets that switch with every new build. Until it is on,
+ * shortcuts work with what macOS offers to every app: system-wide hot keys for shortcuts with a normal key, and the
+ * state of the modifier keys for the others. Neither tells which other keys are pressed. */
+
+typedef struct { EventHotKeyRef ref; int code; UInt32 mods; } HotKey;
+static HotKey g_hot[MAX_BINDS]; /* main thread only, like everything below */
+static int g_nhot = 0;
+static NSTimer *g_poll = nil;
+static int g_fn_flag = 0, g_fn_ignored = 0;
+static uint32_t g_keydowns = 0;
+
+static int is_pressed(int code) {
+  for (int i = 0; i < g_npressed; i++) if (g_pressed[i].code == code) return 1;
+  return 0;
+}
+
+static int code_named(const char *name) {
+  for (int code = 0; code < 128; code++) if (!find_mod(code) && strcmp(key_name(code), name) == 0) return code;
+  return -1;
+}
+
+/* Registers the hot keys that can be pressed now. One with Fn is only taken while Fn is held, because
+   the system does not tell the two apart. Unchanged ones stay, so a held key does not fire twice. */
+static void sync_hotkeys(void) {
+  HotKey want[MAX_BINDS];
+  int n = 0;
+  core_lock();
+  int fn = is_pressed(63);
+  for (int b = 0; b < g_nbinds && g_poll && !g_capture; b++) {
+    const Bind *bind = &g_binds[b];
+    int code = -1, needs_fn = 0, plain = 0;
+    UInt32 mods = 0;
+    for (int k = 0; k < bind->n; k++) {
+      const char *key = bind->keys[k];
+      const char *gen = (key[0] == 'L' || key[0] == 'R') && isupper(key[1]) ? key + 1 : key;
+      if (!strcmp(gen, "Fn")) needs_fn = 1;
+      else if (!strcmp(gen, "Meta")) mods |= cmdKey;
+      else if (!strcmp(gen, "Ctrl")) mods |= controlKey;
+      else if (!strcmp(gen, "Alt")) mods |= optionKey;
+      else if (!strcmp(gen, "Shift")) mods |= shiftKey;
+      else { code = code_named(key); plain++; }
+    }
+    if (!bind->enabled || plain != 1 || code < 0 || (needs_fn && !fn)) continue;
+    want[n++] = (HotKey){NULL, code, mods};
+  }
+  core_unlock();
+  int kept = 0;
+  for (int i = 0; i < g_nhot; i++) {
+    int keep = 0;
+    for (int w = 0; w < n; w++) if (want[w].code == g_hot[i].code && want[w].mods == g_hot[i].mods) { want[w].ref = g_hot[i].ref; keep = 1; }
+    if (keep) continue;
+    UnregisterEventHotKey(g_hot[i].ref);
+    core_lock();
+    core_key(g_hot[i].code, "", "", 0, 0); /* its release would not be reported any more */
+    core_unlock();
+  }
+  for (int w = 0; w < n; w++) {
+    EventHotKeyID id = {'JARA', (UInt32)want[w].code};
+    if (!want[w].ref && RegisterEventHotKey((UInt32)want[w].code, want[w].mods, id, GetEventDispatcherTarget(), 0, &want[w].ref) != noErr) continue;
+    g_hot[kept++] = want[w];
+  }
+  g_nhot = kept;
+}
+
+static void poll_modifiers(void) {
+  CGEventFlags flags = CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
+  uint32_t keydowns = CGEventSourceCounterForEventType(kCGEventSourceStateCombinedSessionState, kCGEventKeyDown);
+  int typed = keydowns != g_keydowns, fn_changed = 0;
+  g_keydowns = keydowns;
+  /* Arrow and F keys carry the Fn flag themselves. Then it appears together with a key press. */
+  int fn = (flags & kCGEventFlagMaskSecondaryFn) != 0;
+  if (fn && !g_fn_flag) g_fn_ignored = typed;
+  g_fn_flag = fn;
+  core_lock();
+  int before = g_npressed;
+  for (int pass = 0; pass < 2; pass++) { /* releases first, so a changed combination is never seen as a longer one */
+    for (size_t i = 0; i < sizeof MODS / sizeof *MODS; i++) {
+      const ModKey *m = &MODS[i];
+      if (m->code == 179) continue; /* the same key as 63 */
+      int down = m->code == 63 ? fn && !g_fn_ignored : mod_down(m, flags);
+      if (m->name[0] == 'R' && !(flags & 0x207F)) down = 0; /* the side is unknown, so count the key once */
+      if (down != pass || down == is_pressed(m->code)) continue;
+      core_key(m->code, m->name, m->gen, 1, down);
+      if (m->code == 63) fn_changed = 1;
+    }
+  }
+  if (typed && before && before == g_npressed) {
+    int active = 0, plain = 0;
+    for (int b = 0; b < g_nbinds; b++) active |= g_binds[b].active;
+    for (int i = 0; i < g_npressed; i++) plain |= !g_pressed[i].is_mod;
+    if (active && !plain) { printf("{\"ev\":\"other\"}\n"); fflush(stdout); }
+  }
+  core_unlock();
+  if (fn_changed) sync_hotkeys();
+}
+
+static OSStatus on_hotkey(EventHandlerCallRef next, EventRef event, void *info) {
+  (void)next; (void)info;
+  EventHotKeyID id;
+  if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof id, NULL, &id) != noErr) return eventNotHandledErr;
+  int down = GetEventKind(event) == kEventHotKeyPressed;
+  if (down) poll_modifiers();
+  core_lock();
+  const char *name = key_name((int)id.id);
+  core_key((int)id.id, name, name, 0, down);
+  core_unlock();
+  return noErr;
+}
+
+static void use_hotkeys(int on) {
+  if (on == (g_poll != nil)) return;
+  static int installed = 0;
+  if (on && !installed) {
+    static const EventTypeSpec types[] = {{kEventClassKeyboard, kEventHotKeyPressed}, {kEventClassKeyboard, kEventHotKeyReleased}};
+    installed = InstallEventHandler(GetEventDispatcherTarget(), on_hotkey, 2, types, NULL, NULL) == noErr;
+  }
+  if (on) {
+    g_keydowns = CGEventSourceCounterForEventType(kCGEventSourceStateCombinedSessionState, kCGEventKeyDown);
+    g_poll = [NSTimer timerWithTimeInterval:0.015 repeats:YES block:^(NSTimer *t) { (void)t; poll_modifiers(); }];
+    [[NSRunLoop mainRunLoop] addTimer:g_poll forMode:NSRunLoopCommonModes];
+  } else {
+    [g_poll invalidate];
+    g_poll = nil;
+  }
+  core_lock();
+  core_release_all();
+  core_unlock();
+  sync_hotkeys();
+}
+
 static CGEventRef on_event(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *info) {
   (void)proxy; (void)info;
   if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
@@ -137,6 +268,7 @@ static void emit_access(int ok) {
 }
 
 static void drop_tap(void) {
+  if (!g_tap && !g_tap_src) return; /* keys held without the tap stay held */
   if (g_tap) {
     CGEventTapEnable(g_tap, false);
     CFMachPortInvalidate(g_tap);
@@ -178,6 +310,7 @@ static int try_tap(void) {
 
 static void sync_tap(int force_emit) {
   int now = try_tap();
+  use_hotkeys(!now);
   if (force_emit || now != g_last_access) {
     g_last_access = now;
     emit_access(now);
@@ -357,7 +490,10 @@ static void *read_commands(void *arg) {
       }
       continue;
     }
-    if (core_command(line)) continue;
+    if (core_command(line)) {
+      if (strncmp(line, "sim", 3)) dispatch_async(dispatch_get_main_queue(), ^{ sync_hotkeys(); });
+      continue;
+    }
     if (strcmp(line, "enter") == 0) {
       int ok = AXIsProcessTrusted();
       if (ok) { wait_for_modifiers(); tap_key(36, 0); }
@@ -397,6 +533,7 @@ int main(void) {
     CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), NULL, read_layout,
                                     kTISNotifySelectedKeyboardInputSourceChanged, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     g_last_access = try_tap();
+    use_hotkeys(!g_last_access);
     printf("{\"ev\":\"ready\",\"access\":%s,\"keys\":true,\"clipboard\":%s}\n", g_last_access ? "true" : "false",
            may_read_clipboard() ? "true" : "false");
     fflush(stdout);

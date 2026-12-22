@@ -4,14 +4,17 @@ export const releasePublicKey = 'MCowBQYDK2VwAyEANILtDwGYMbuYvctfSyjwkhCF9I6zJAH
 export const updateIntervalMs = 30 * 60 * 1000;
 export const releases = 'https://github.com/JAR-medical/jar-compute/releases';
 export const targets = {
-  'darwin-arm64': 'JAR-Compute-macOS-arm64.zip',
-  'darwin-x64': 'JAR-Compute-macOS-x64.zip',
-  'win32-x64': 'JAR-Compute-Windows-x64.exe',
-  'linux-arm64': 'JAR-Compute-Linux-arm64.AppImage',
-  'linux-x64': 'JAR-Compute-Linux-x86_64.AppImage',
-  'deb-arm64': 'JAR-Compute-Linux-arm64.deb',
-  'deb-x64': 'JAR-Compute-Linux-amd64.deb',
+  'darwin-arm64': 'JAR-Auris-macOS-arm64.zip',
+  'darwin-x64': 'JAR-Auris-macOS-x64.zip',
+  'win32-x64': 'JAR-Auris-Windows-x64.exe',
+  'linux-arm64': 'JAR-Auris-Linux-arm64.AppImage',
+  'linux-x64': 'JAR-Auris-Linux-x86_64.AppImage',
+  'deb-arm64': 'JAR-Auris-Linux-arm64.deb',
+  'deb-x64': 'JAR-Auris-Linux-amd64.deb',
 };
+
+/** Installed versions before 1.8.1 only accept files with the old name, so each release offers both. */
+export const legacyName = (name) => name.replace(/^JAR-Auris-/, 'JAR-Compute-');
 
 export function updateKey(base64) {
   const key = createPublicKey({ key: Buffer.from(base64, 'base64'), format: 'der', type: 'spki' });

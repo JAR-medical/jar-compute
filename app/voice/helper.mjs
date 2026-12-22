@@ -8,7 +8,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const OS_NAMES = { darwin: 'mac', win32: 'win', linux: 'linux' };
 
 export function helperBinary({ rootDir, resourcesPath = '', packaged = false, platform = process.platform, arch = process.arch }) {
-  const name = `jar-voice-${OS_NAMES[platform]}-${arch}${platform === 'win32' ? '.exe' : ''}`;
+  const name = `jar-auris-${OS_NAMES[platform]}-${arch}${platform === 'win32' ? '.exe' : ''}`;
   return packaged ? path.join(resourcesPath, 'voice-helper', name) : path.join(rootDir, 'voice-helper', 'bin', name);
 }
 

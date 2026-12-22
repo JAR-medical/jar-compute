@@ -20,16 +20,16 @@ if (process.platform === 'darwin') {
     run('clang', [
       '-arch', clangArch, '-mmacosx-version-min=12.0', '-O2', '-Wall', '-Wextra', '-fobjc-arc',
       '-framework', 'Cocoa', '-framework', 'ApplicationServices', '-framework', 'Carbon',
-      '-o', path.join(bin, `jar-voice-mac-${arch}`), 'mac.m',
+      '-o', path.join(bin, `jar-auris-mac-${arch}`), 'mac.m',
     ]);
   }
 } else if (process.platform === 'win32') {
   run('cl', [
-    '/nologo', '/O2', '/W3', '/utf-8', `/Fe:${path.join(bin, `jar-voice-win-${process.arch}.exe`)}`,
+    '/nologo', '/O2', '/W3', '/utf-8', `/Fe:${path.join(bin, `jar-auris-win-${process.arch}.exe`)}`,
     `/Fo:${path.join(bin, 'win.obj')}`, 'win.c', 'user32.lib', 'ole32.lib',
   ]);
   fs.rmSync(path.join(bin, 'win.obj'), { force: true });
 } else {
   const gio = execFileSync('pkg-config', ['--cflags', '--libs', 'gio-2.0'], { encoding: 'utf8' }).trim().split(/\s+/);
-  run('gcc', ['-O2', '-Wall', '-Wextra', '-o', path.join(bin, `jar-voice-linux-${process.arch}`), 'linux.c', ...gio, '-lX11', '-lXi', '-lXtst']);
+  run('gcc', ['-O2', '-Wall', '-Wextra', '-o', path.join(bin, `jar-auris-linux-${process.arch}`), 'linux.c', ...gio, '-lX11', '-lXi', '-lXtst']);
 }

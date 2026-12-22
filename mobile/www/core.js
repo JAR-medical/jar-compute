@@ -387,6 +387,7 @@
       const { error } = await res.json().catch(() => ({}));
       const detail = typeof error === "string" ? error.slice(0, 200) : "";
       if (res.status === 401 || res.status === 403) return new ApiError("bad-key", "Your API key was rejected. Sign in again in Settings.");
+      if (res.status === 402) return new ApiError("quota", detail || "Your 30-minute JAR Auris transcription limit has been reached.");
       if (res.status === 413) return new ApiError("too-large", "This recording is too long to send.");
       if (res.status === 503) return new ApiError("unavailable", detail || "Transcription is switched off right now.");
       if (res.status >= 500) return new ApiError("server", "The transcription service had a problem.");
@@ -418,12 +419,21 @@
       const data = await res.json().catch(() => null);
       if (typeof data?.text !== "string") throw new ApiError("server", "The transcription service sent an unreadable reply.");
       this._lastWarmAt = this.now();
+      const numHeader = (name) => {
+        const v = res.headers.get(name);
+        if (v == null || v === "") return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      };
       return {
         text: data.text,
         language: languageCode(data.language),
         durationMs: Math.round(Number(data.duration || 0) * 1e3),
         backend: res.headers.get("x-jar-backend") || data.backend || "",
-        latencyMs: Date.now() - t0
+        latencyMs: Date.now() - t0,
+        quotaLimitSeconds: numHeader("x-jar-quota-limit-seconds"),
+        quotaUsedSeconds: numHeader("x-jar-quota-used-seconds"),
+        quotaRemainingSeconds: numHeader("x-jar-quota-remaining-seconds")
       };
     }
     /** Best-effort hint when dictation begins so the server/GPU wakes before speech ends. */
@@ -533,7 +543,7 @@
           apikey: key,
           Accept: "application/json",
           "Content-Type": "application/json",
-          "User-Agent": "JAR-Compute-Worker"
+          "User-Agent": "JAR-Auris"
         },
         body: JSON.stringify({ email: cleanEmail, password: rawPassword }),
         redirect: "error",
@@ -573,7 +583,7 @@
           apikey: key,
           Authorization: `Bearer ${accessToken}`,
           Accept: "application/json",
-          "User-Agent": "JAR-Compute-Worker"
+          "User-Agent": "JAR-Auris"
         },
         redirect: "error",
         signal: AbortSignal.timeout(4e3)
@@ -591,7 +601,7 @@
           Authorization: `Bearer ${accessToken}`,
           Accept: "application/json",
           "Content-Type": "application/json",
-          "User-Agent": "JAR-Compute"
+          "User-Agent": "JAR-Auris"
         },
         body: JSON.stringify(body),
         redirect: "error",
@@ -964,7 +974,8 @@ ${rows.join("\r\n")}\r
         this.store.record({ ...entry, status: "failed", text: "", error: err.message });
         this.emit("history");
         const account = err.code === "no-key" || err.code === "bad-key";
-        this._notice({ kind: "error", text: err.message, action: account ? "account" : "retry", id: entry.id, sound: "error", ttl: 1e4 });
+        const action = account ? "account" : err.code === "quota" ? null : "retry";
+        this._notice({ kind: "error", text: err.message, action, id: entry.id, sound: "error", ttl: 1e4 });
         return null;
       } finally {
         this.requests.delete(request);

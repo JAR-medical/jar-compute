@@ -3,6 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { LINUX_APP_ID } from './voice/shortcuts.mjs';
 
+export const MAC_BUNDLE_ID = 'tech.jar-medical.auris';
+export const OLD_MAC_BUNDLE_ID = 'tech.jar-medical.compute'; // J.A.R. Compute, until 1.8.0
+
 function escapeXml(str) {
   return String(str)
     .replace(/&/g, '&amp;')
@@ -29,6 +32,7 @@ export function registerAppImage(userDataDir, icon) {
     ].join('\n');
     fs.mkdirSync(path.dirname(appImageLauncher()), { recursive: true });
     fs.writeFileSync(appImageLauncher(), content, { mode: 0o644 });
+    fs.rmSync(path.join(path.dirname(appImageLauncher()), 'tech.jar_medical.Compute.desktop'), { force: true }); // the name before 1.8.1
   } catch {} // without it, the desktop may refuse the shortcuts and the app says so
 }
 
@@ -42,7 +46,10 @@ export function setAutostart(electronApp, enabled) {
   if (platform === 'darwin') {
     try {
       const agentsDir = path.join(os.homedir(), 'Library', 'LaunchAgents');
-      const plistPath = path.join(agentsDir, 'tech.jar-medical.compute.plist');
+      const plistPath = path.join(agentsDir, `${MAC_BUNDLE_ID}.plist`);
+
+      // Versions before 1.8.1 were called J.A.R. Compute and would start a second time.
+      fs.rmSync(path.join(agentsDir, `${OLD_MAC_BUNDLE_ID}.plist`), { force: true });
 
       // Clear any legacy SMAppService Login Item to prevent duplicate launches
       try {
@@ -61,7 +68,7 @@ export function setAutostart(electronApp, enabled) {
         '<plist version="1.0">',
         '<dict>',
         '  <key>Label</key>',
-        '  <string>tech.jar-medical.compute</string>',
+        `  <string>${MAC_BUNDLE_ID}</string>`,
         '  <key>ProgramArguments</key>',
         '  <array>',
         `    <string>${escapeXml(process.execPath)}</string>`,
@@ -101,7 +108,9 @@ export function setAutostart(electronApp, enabled) {
     try {
       const configHome = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
       const autostartDir = path.join(configHome, 'autostart');
-      const desktopFile = path.join(autostartDir, 'jar-compute.desktop');
+      const desktopFile = path.join(autostartDir, 'jar-auris.desktop');
+
+      fs.rmSync(path.join(autostartDir, 'jar-compute.desktop'), { force: true }); // the name before 1.8.1
 
       if (!enabled) {
         if (fs.existsSync(desktopFile)) fs.unlinkSync(desktopFile);
@@ -117,7 +126,7 @@ export function setAutostart(electronApp, enabled) {
         'Name=JAR Auris',
         'Comment=Voice dictation for every app',
         `Exec="${execPath}" --autostart`,
-        'Icon=jar-compute',
+        'Icon=jar-auris',
         'Terminal=false',
         'X-GNOME-Autostart-enabled=true',
         'Categories=Utility;',

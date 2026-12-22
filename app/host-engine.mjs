@@ -408,7 +408,7 @@ export class HostEngine {
   constructor({
     access,
     userDataDir,
-    appVersion = '1.8.0',
+    appVersion = '1.8.1',
     baseUrl = PRODUCTION_COORDINATOR,
     publicKeyPem = PINNED_PUBLIC_KEY_PEM,
     fetchImpl = globalThis.fetch,

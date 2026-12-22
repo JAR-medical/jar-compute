@@ -180,6 +180,8 @@ test('HostEngine downloads verified model, runs self-test, executes signed compu
   });
   t.after(() => engine.stop());
 
+  const alive = setInterval(() => {}, 1000); // the engine's own timers don't keep Node running
+  t.after(() => clearInterval(alive));
   const status = await engine.activate();
   assert.equal(status.selfTest.passed, true);
   assert.equal(fs.existsSync(path.join(dir, 'host-runtime', 'models', 'ggml-small-q5_1.bin')), true);

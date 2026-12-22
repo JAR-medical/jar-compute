@@ -4,7 +4,7 @@ const MODS = ['Fn', 'Ctrl', 'Alt', 'Shift', 'Meta'];
 const SIDED = /^[LR](Ctrl|Alt|Shift|Meta)$/;
 
 /** Name of the Linux launcher file. Wayland desktops use it to tell which app asks for shortcuts. */
-export const LINUX_APP_ID = 'tech.jar_medical.Compute';
+export const LINUX_APP_ID = 'tech.jar_medical.Auris';
 
 export const SHORTCUT_IDS = ['ptt', 'hands', 'paste', 'scratchpad', 'cancel'];
 

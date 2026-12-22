@@ -33,7 +33,7 @@ function problems() {
     h('div', {}, h('strong', {}, title), h('span', { class: 'soft' }, text)), h('button', { type: 'button', class: 'btn', onclick }, label)));
   if (!state.account) add('Sign in to start dictating', 'Speech is transcribed with your J.A.R. Medical account.', 'Sign in', () => openSettings(state, 'account'));
   if (p.microphone === 'denied' || p.microphone === 'restricted') add('Microphone access is off', 'Allow it in your system settings, then restart the app.', 'Open settings', () => voice.permission({ kind: 'microphone', open: true }));
-  if (mac && !p.access) add('Accessibility access is off', 'It is needed for the shortcut and for typing into other apps.', 'Allow', () => voice.permission({ kind: 'access' }));
+  if (mac && !p.access) add('Text is copied, not inserted', 'Your shortcuts work. To have the text typed for you, press Allow and switch JAR Auris on. If it isn’t in the list, quit System Settings and press Allow again.', 'Allow', () => voice.permission({ kind: 'access' }));
   if (state.wayland && p.keys && p.bound === false) add('The shortcuts are not set up', 'Your desktop asks you to confirm them.', 'Set up', () => voice.permission({ kind: 'shortcuts' }));
   if (state.wayland && p.paste && !p.access) add('Inserting text is not allowed yet', 'Until then, dictated text is only copied.', 'Allow', () => voice.permission({ kind: 'access' }));
   if (p.missing) add('The shortcut helper is missing', 'Install the app again to use shortcuts.', 'Help', () => go('help'));
@@ -59,7 +59,7 @@ const help = {
         h('div', { class: 'line' }, h('div', {}, '“new paragraph” or “neuer Absatz”'), h('span', { class: 'muted' }, 'Leaves a blank line')),
         h('div', { class: 'line' }, h('div', {}, '“press enter” or “Enter drücken”, at the end'), h('span', { class: 'muted' }, state.settings.pressEnterCommand ? 'Sends the message' : 'Off, turn it on in Settings, System'))),
       h('h2', {}, 'If something doesn’t work'),
-      faq('The text is copied but not pasted', mac ? 'Allow JAR Auris under System Settings, Privacy & Security, Accessibility. If it is already listed there after an update, remove it with the minus button and add it again.'
+      faq('The text is copied but not pasted', mac ? 'Allow JAR Auris under System Settings, Privacy & Security, Accessibility. If it looks switched on there but nothing happens, press Allow on Home, then switch it on again.'
         : state.wayland ? 'Allow the app to insert text on Home. If your desktop doesn’t offer that, install “wl-clipboard” and “wtype”. Until then the text is on your clipboard.'
           : 'Apps that run as administrator don’t accept text from normal apps. The text is on your clipboard, so you can paste it.'),
       mac && faq('The fn key opens emoji or switches the keyboard', 'Open System Settings, Keyboard, and set “Press 🌐 key to” to “Do Nothing”. Or choose another shortcut in Settings, General.'),

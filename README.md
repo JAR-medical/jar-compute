@@ -23,9 +23,11 @@ and sign in with your J.A.R. Medical account, or paste an API key. Dictation nee
 - Filler words are removed, and “new line”, “new paragraph” and optionally “press enter” work as commands.
 - History, dictionary, snippets and notes stay on your computer.
 
-macOS asks for access to the microphone and to Accessibility, which the shortcut and inserting text need.
+macOS asks for access to the microphone, and to Accessibility for inserting the text. The shortcuts work without Accessibility,
+and the text is then copied. Until the Mac app has an Apple Developer ID signature, macOS forgets the Accessibility switch with
+each update: press Allow on Home and switch JAR Auris on again.
 On Wayland, your desktop asks once about the shortcuts and about using the keyboard. If it has no shortcuts for apps,
-create one in its keyboard settings with the command `jar-compute --dictate`, which starts and stops a dictation.
+create one in its keyboard settings with the command `jar-auris --dictate`, which starts and stops a dictation.
 
 ## iPhone and Android
 
@@ -43,7 +45,7 @@ There is no store release yet. To install the apps yourself:
 
 - **iPhone:** you need a Mac with a recent Xcode (tested with 27.3). Create `mobile/ios/Support/Local.xcconfig` as described in
   `Config.xcconfig` next to it, open `mobile/ios/JARVoice.xcodeproj`, connect the iPhone and press Run.
-- **Android:** download `JAR-Voice-Android` from the latest successful run of the
+- **Android:** download `JAR-Auris-Android` from the latest successful run of the
   [Phones workflow](https://github.com/JAR-medical/jar-compute/actions/workflows/mobile.yml) (GitHub asks you to sign in) and open the APK on the
   phone. If Android refuses to switch the service on, open the app info of JAR Auris, tap the menu at the top right
   and choose “Allow restricted settings”. Each build is signed with a new test key, so uninstall the old one first.

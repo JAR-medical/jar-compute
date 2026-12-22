@@ -19,7 +19,7 @@ exports.default = async function afterPack(context) {
   if (context.electronPlatformName === 'win32' && context.packager.forceCodeSigning) {
     const dir = path.join(context.appOutDir, 'resources', 'voice-helper');
     const files = fs.readdirSync(dir);
-    if (files.length !== 1 || files[0] !== 'jar-voice-win-x64.exe') throw new Error('Invalid Windows helper');
+    if (files.length !== 1 || files[0] !== 'jar-auris-win-x64.exe') throw new Error('Invalid Windows helper');
     if (!await context.packager.signIf(path.join(dir, files[0]))) throw new Error('Windows helper signing failed');
     return;
   }

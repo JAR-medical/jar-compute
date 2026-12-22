@@ -65,7 +65,7 @@ export function startMacUpdates(report, latest, { app, session, dialog, shell })
       if (!isNewer(info.version, app.getVersion())) return report('Up to date');
       const file = info.files[0];
       const root = path.join(app.getPath('userData'), 'verified-updates');
-      const destination = path.join(root, 'JAR-Compute-' + info.version + '.dmg');
+      const destination = path.join(root, 'JAR-Auris-' + info.version + '.dmg');
       if (!await verified(destination, file)) {
         report('Downloading update…');
         await mkdir(root, { recursive: true, mode: 0o700 });

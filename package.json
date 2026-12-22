@@ -1,12 +1,12 @@
 {
-  "name": "jar-compute",
+  "name": "jar-auris",
   "productName": "JAR Auris",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "JAR Auris dictation with optional account features",
   "author": "J.A.R. Medical <kontakt@jar-medical.tech>",
   "license": "MIT",
   "main": "app/main.mjs",
-  "desktopName": "tech.jar_medical.Compute.desktop",
+  "desktopName": "tech.jar_medical.Auris.desktop",
   "scripts": {
     "build:voice": "node voice-helper/build.mjs",
     "build:mobile": "node mobile/build.mjs",
@@ -27,8 +27,8 @@
     "esbuild": "0.28.2"
   },
   "build": {
-    "appId": "tech.jar-medical.compute",
-    "productName": "J.A.R. Compute",
+    "appId": "tech.jar-medical.auris",
+    "productName": "JAR Auris",
     "copyright": "Copyright © 2026 J.A.R. Medical",
     "afterPack": "scripts/afterPack.cjs",
     "directories": {
@@ -99,14 +99,14 @@
         "from": "voice-helper/bin",
         "to": "voice-helper",
         "filter": [
-          "jar-voice-${os}-${arch}",
-          "jar-voice-${os}-${arch}.exe"
+          "jar-auris-${os}-${arch}",
+          "jar-auris-${os}-${arch}.exe"
         ]
       }
     ],
     "dmg": {
       "title": "JAR Auris ${version}",
-      "artifactName": "JAR-Compute-macOS-${arch}.${ext}"
+      "artifactName": "JAR-Auris-macOS-${arch}.${ext}"
     },
     "mac": {
       "category": "public.app-category.utilities",
@@ -114,7 +114,7 @@
       "hardenedRuntime": true,
       "entitlements": "app/assets/entitlements.mac.plist",
       "entitlementsInherit": "app/assets/entitlements.mac.inherit.plist",
-      "artifactName": "JAR-Compute-macOS-${arch}.${ext}",
+      "artifactName": "JAR-Auris-macOS-${arch}.${ext}",
       "target": [
         {
           "target": "dmg",
@@ -138,7 +138,7 @@
     },
     "win": {
       "icon": "app/assets/icon.png",
-      "artifactName": "JAR-Compute-Windows-${arch}.${ext}",
+      "artifactName": "JAR-Auris-Windows-${arch}.${ext}",
       "target": [
         {
           "target": "nsis",
@@ -163,13 +163,14 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "JAR Auris",
-      "artifactName": "JAR-Compute-Windows-${arch}.${ext}"
+      "guid": "ff3f0436-f742-58f3-8f7b-d71ffe392095",
+      "artifactName": "JAR-Auris-Windows-${arch}.${ext}"
     },
     "linux": {
       "icon": "app/assets/icon.png",
       "category": "Utility",
       "maintainer": "J.A.R. Medical <kontakt@jar-medical.tech>",
-      "artifactName": "JAR-Compute-Linux-${arch}.${ext}",
+      "artifactName": "JAR-Auris-Linux-${arch}.${ext}",
       "target": [
         {
           "target": "AppImage",
@@ -187,6 +188,9 @@
         }
       ],
       "syncDesktopName": true
+    },
+    "deb": {
+      "fpm": ["--conflicts=jar-compute", "--replaces=jar-compute", "--provides=jar-compute"]
     },
     "publish": [
       {

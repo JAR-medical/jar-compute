@@ -6,6 +6,7 @@ import {
   BrowserWindow, ClipboardItem, app, clipboard, dialog, ipcMain, safeStorage, screen, session, shell, systemPreferences,
 } from 'electron';
 import { signInWithSupabasePassword, signOutSupabaseSession } from '../../shared/supabase-auth.mjs';
+import { MAC_BUNDLE_ID, OLD_MAC_BUNDLE_ID } from '../autostart.mjs';
 import { browserLogin } from '../browser-login.mjs';
 import { VoiceApi } from './api.mjs';
 import { createCalls } from './calls.mjs';
@@ -276,7 +277,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
     const { shortcuts: _overrides, ...settings } = store.settings;
     return {
       version: app.getVersion(), update: getUpdate(), platform, wayland, settings, sharedClipboard: sharesClipboard(wayland, process.env.XDG_CURRENT_DESKTOP),
-      command: `${process.env.APPIMAGE ? `"${process.env.APPIMAGE}"` : 'jar-compute'} --dictate`,
+      command: `${process.env.APPIMAGE ? `"${process.env.APPIMAGE}"` : 'jar-auris'} --dictate`,
       shortcuts: Object.fromEntries(SHORTCUT_IDS.map((id) => [id, { keys: all[id], labels: labels(id), changed: all[id] !== defaults[id] }])),
       account: calls.account(),
       computeActive: access.active,
@@ -299,6 +300,21 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
   function openSettings(section) {
     showHub();
     send(getHub(), 'voice:open', { settings: section });
+  }
+
+  /**
+   * macOS ties the Accessibility switch to the exact build. After an update it can still look switched on while the
+   * new build is refused, and dictated text is only copied. Removing our own entry makes macOS ask again for this build.
+   * The entry of J.A.R. Compute goes too: it stays in the list after that app is deleted, and its switch does nothing.
+   */
+  function forgetOldGrant() {
+    if (!isMac || !app.isPackaged || helper.status.access) return undefined;
+    return Promise.all([MAC_BUNDLE_ID, OLD_MAC_BUNDLE_ID].map((id) => new Promise((resolve) => {
+      execFile('/usr/bin/tccutil', ['reset', 'Accessibility', id], { timeout: 5000 }, (err) => {
+        if (err && id === MAC_BUNDLE_ID) log(`could not reset the Accessibility entry: ${err.message}`); // the old app may be unknown
+        resolve();
+      });
+    })));
   }
 
   /** macOS uses the Fn key for emoji, input sources or its own dictation unless told otherwise. */
@@ -412,7 +428,10 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
   });
   attempt('voice:permission', async ({ kind, open }) => {
     if (kind === 'microphone' && !open && isMac && micStatus() === 'not-determined') await systemPreferences.askForMediaAccess('microphone');
-    else if (kind === 'access' && !open) helper.send('trust');
+    else if (kind === 'access' && !open) {
+      await forgetOldGrant();
+      helper.send('trust');
+    }
     else if (kind === 'shortcuts') { shortcutsExplained = true; applyShortcuts(); }
     else if (kind === 'configure') helper.send('configure');
     else if (kind === 'clipboard' && !open) helper.send('clipboard');

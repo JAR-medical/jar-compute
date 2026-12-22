@@ -6,14 +6,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releases, readUpdate, targets, updateKey } from '../shared/update-feed.mjs';
+import { legacyName, releases, readUpdate, targets, updateKey } from '../shared/update-feed.mjs';
 
 test('Linux release targets match electron-builder architecture names', async () => {
   const { Arch, getArtifactArchName } = await import('builder-util/out/arch.js');
   for (const arch of ['x64', 'arm64']) {
     for (const [platform, ext] of [['linux', 'AppImage'], ['deb', 'deb']]) {
       const suffix = getArtifactArchName(Arch[arch], ext);
-      assert.equal(targets[platform + '-' + arch], 'JAR-Compute-Linux-' + suffix + '.' + ext);
+      assert.equal(targets[platform + '-' + arch], 'JAR-Auris-Linux-' + suffix + '.' + ext);
     }
   }
 });
@@ -27,7 +27,7 @@ test('release signer and client agree on all seven targets and reject altered or
   const artifacts = path.join(cwd, 'artifacts');
   fs.mkdirSync(artifacts);
   fs.writeFileSync(path.join(cwd, 'package.json'), '{"version":"1.5.0"}');
-  for (const name of [...Object.values(targets), 'JAR-Compute-macOS-arm64.dmg', 'JAR-Compute-macOS-x64.dmg']) {
+  for (const name of [...Object.values(targets), 'JAR-Auris-macOS-arm64.dmg', 'JAR-Auris-macOS-x64.dmg']) {
     fs.writeFileSync(path.join(artifacts, name), name);
   }
   execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/sign-updates.mjs', import.meta.url))], {
@@ -43,9 +43,15 @@ test('release signer and client agree on all seven targets and reject altered or
   }
   for (const arch of ['arm64', 'x64']) {
     const info = readUpdate(manifest, key, 'darwin-' + arch, true);
-    assert.equal(info.path, releases + '/download/v1.5.0/JAR-Compute-macOS-' + arch + '.dmg');
+    assert.equal(info.path, releases + '/download/v1.5.0/JAR-Auris-macOS-' + arch + '.dmg');
   }
   assert.throws(() => readUpdate(manifest, key, 'win32-x64', true));
+  const { files } = JSON.parse(manifest.payload);
+  for (const name of [...Object.values(targets), 'JAR-Auris-macOS-arm64.dmg']) { // for installed versions before 1.8.1
+    assert.match(legacyName(name), /^JAR-Compute-/);
+    assert.deepEqual(files[legacyName(name)], files[name]);
+    assert.equal(fs.readFileSync(path.join(artifacts, legacyName(name)), 'utf8'), name);
+  }
   const linuxDir = path.join(cwd, 'linux');
   fs.mkdirSync(path.join(linuxDir, 'artifacts'), { recursive: true });
   fs.copyFileSync(path.join(cwd, 'package.json'), path.join(linuxDir, 'package.json'));
@@ -89,7 +95,7 @@ test('bundled updater checks the public feed without credentials and rejects uns
   const electron = { app, autoUpdater: new EventEmitter() };
   const mod = { exports: {} };
   const files = Object.fromEntries([...Object.values(targets),
-    'JAR-Compute-macOS-x64.dmg', 'JAR-Compute-macOS-arm64.dmg'].map(name => [name, {
+    'JAR-Auris-macOS-x64.dmg', 'JAR-Auris-macOS-arm64.dmg'].map(name => [name, {
     size: 1, sha512: createHash('sha512').update('x').digest('base64'),
   }]));
   const payload = JSON.stringify({ repository: releases, version: '1.4.0', files });
@@ -123,7 +129,7 @@ test('Mac preview verifies an upgrade before offering it, reuses it and rejects 
   const { startMacUpdates } = await import('../app/mac-update.mjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-mac-preview-'));
   t.after(() => fs.rmSync(dir, {recursive:true,force:true}));
-  const file = {url: releases + '/download/v1.7.0/JAR-Compute-macOS-arm64.dmg',
+  const file = {url: releases + '/download/v1.7.0/JAR-Auris-macOS-arm64.dmg',
     size: 2, sha512: createHash('sha512').update('ok').digest('base64')};
   let version = '1.6.0', body = 'ok', prompts = 0, downloads = 0, revealed = '', quit = false;
   const session = { fromPartition() {

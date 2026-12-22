@@ -125,6 +125,24 @@ async function promptAndUninstall() {
   return outcome;
 }
 
+/** Until 1.8.0 the Mac app was called J.A.R. Compute, so an update leaves that one next to this one. */
+async function offerToRemoveOldApp() {
+  const old = '/Applications/J.A.R. Compute.app';
+  const asked = path.join(userDataDir, 'old-app-kept');
+  if (process.platform !== 'darwin' || !app.isPackaged || process.execPath.startsWith(old) || !fs.existsSync(old) || fs.existsSync(asked)) return;
+  const { response } = await dialog.showMessageBox({
+    type: 'question', title: 'JAR Auris', message: 'Move the old version to the Trash?',
+    detail: 'J.A.R. Compute is now called JAR Auris. Your history, dictionary and settings stay.',
+    buttons: ['Move to Trash', 'Keep'], defaultId: 0, cancelId: 1,
+  });
+  try {
+    if (response === 0) await shell.trashItem(old);
+    else fs.writeFileSync(asked, '');
+  } catch (err) {
+    appendAppLog(`could not remove the old app: ${err.message}`);
+  }
+}
+
 function refreshTray() {
   if (!tray) return;
   const dictating = voice.controller.getState().phase === 'recording';
@@ -264,7 +282,7 @@ function createAppMenu() {
 }
 
 app.on('second-instance', (_event, argv) => {
-  // `jar-compute --dictate` starts and stops a dictation, for desktops that only offer their own shortcuts.
+  // `jar-auris --dictate` starts and stops a dictation, for desktops that only offer their own shortcuts.
   if (argv.includes('--dictate')) voice?.controller.toggleHands();
   else showWindow();
 });
@@ -380,6 +398,7 @@ app.whenReady().then(() => {
   ipcMain.handle('jar:uninstall', () => promptAndUninstall());
 
   refreshTray();
+  void offerToRemoveOldApp();
   if (app.isPackaged) {
     import('./updates.bundle.cjs').then(({ default: updater }) => {
       updates = updater.startUpdates(status => {

@@ -32,14 +32,14 @@ const STEPS = [
     skip: () => !state.account && 'Set up later' },
 
   { name: 'Permissions',
-    ready: () => ['granted', 'unknown'].includes(state.permissions.microphone) && (state.platform !== 'darwin' || state.permissions.access),
+    ready: () => ['granted', 'unknown'].includes(state.permissions.microphone),
     body: () => {
       const p = state.permissions;
       const mac = state.platform === 'darwin';
       const allow = (kind, open) => h('button', { type: 'button', class: 'btn btn-dark', onclick: () => voice.permission({ kind, open }) }, 'Allow');
       return [h('h1', {}, mac ? 'Two permissions to get started' : state.wayland ? 'Allow it on your desktop' : 'Let it hear you'),
         check(p.microphone === 'granted', 'Microphone', 'Only on while you are dictating.', allow('microphone', p.microphone !== 'not-determined')),
-        mac && check(p.access, 'Accessibility', 'For the shortcut and for inserting text. Switch JAR Auris on in the list.', allow('access')),
+        mac && check(p.access, 'Accessibility', 'Types the text for you. Without it, the text is only copied. Switch JAR Auris on in the list. If it isn’t there, quit System Settings and press Allow again.', allow('access')),
         mac && p.access && p.clipboard === false && check(false, 'Clipboard', 'Lets the app put back what you had copied. Optional.', allow('clipboard')),
         state.wayland && p.keys && check(p.bound, 'Shortcuts', 'Your desktop may show them once for you to confirm.', allow('shortcuts')),
         state.wayland && p.paste && check(p.access, 'Insert text', 'Your desktop asks whether the app may use the keyboard. It only presses the paste keys.', allow('access'))];

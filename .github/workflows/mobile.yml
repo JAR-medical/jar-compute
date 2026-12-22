@@ -75,9 +75,9 @@ jobs:
         with: { persist-credentials: false }
       - name: Build
         run: JAVA_HOME=$JAVA_HOME_21_X64 gradle --no-daemon --console=plain :app:assembleRelease :app:assembleDebug :tests:assembleDebug
-      - run: mkdir -p out && cp app/build/outputs/apk/release/app-release.apk out/JAR-Voice.apk
+      - run: mkdir -p out && cp app/build/outputs/apk/release/app-release.apk out/JAR-Auris.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: JAR-Voice-Android, path: mobile/android/out/JAR-Voice.apk, retention-days: 30 }
+        with: { name: JAR-Auris-Android, path: mobile/android/out/JAR-Auris.apk, retention-days: 30 }
       - name: Start a phone
         timeout-minutes: 12
         run: |

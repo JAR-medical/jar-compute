@@ -9,7 +9,7 @@ on:
 
 # The first tag prepares a Linux draft. A manual run on the same tag builds
 # the complete signed set once Apple and Windows identities are available.
-# v1.7.1 / v1.8.0 ship without publisher certificates and still require the signed update manifest.
+# v1.7.1 / v1.8.1 ship without publisher certificates and still require the signed update manifest.
 env:
   RELEASE_TARGETS: ${{ github.ref == 'refs/tags/v1.5.0' && github.event_name == 'push' && 'linux' || 'all' }}
 
@@ -94,7 +94,7 @@ jobs:
         run: ${{ matrix.platform == 'linux' && 'xvfb-run -a npm test' || 'npm test' }}
 
       - name: Package development and preview installers
-        if: github.ref_type != 'tag' || github.ref == 'refs/tags/v1.7.1' || github.ref == 'refs/tags/v1.8.0' || (env.RELEASE_TARGETS == 'linux' && matrix.platform != 'linux')
+        if: github.ref_type != 'tag' || github.ref == 'refs/tags/v1.7.1' || github.ref == 'refs/tags/v1.8.1' || (env.RELEASE_TARGETS == 'linux' && matrix.platform != 'linux')
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -106,7 +106,7 @@ jobs:
           ${{ matrix.dist_cmd }} "${build_flags[@]}"
 
       - name: Package Apple Developer ID release
-        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && github.ref != 'refs/tags/v1.8.0' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'mac'
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && github.ref != 'refs/tags/v1.8.1' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'mac'
         shell: bash
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -121,8 +121,8 @@ jobs:
           : "${APPLE_TEAM_ID:?Apple Developer Team ID required}"
           ${{ matrix.dist_cmd }} --publish never -c.forceCodeSigning=true -c.dmg.sign=true
 
-          dmg="build/release/JAR-Compute-macOS-${{ matrix.arch }}.dmg"
-          zip="build/release/JAR-Compute-macOS-${{ matrix.arch }}.zip"
+          dmg="build/release/JAR-Auris-macOS-${{ matrix.arch }}.dmg"
+          zip="build/release/JAR-Auris-macOS-${{ matrix.arch }}.zip"
           codesign --verify --strict "$dmg"
           xcrun notarytool submit "$dmg" --wait --output-format json \
             --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" |
@@ -134,14 +134,14 @@ jobs:
           verify_dir=$(mktemp -d)
           trap 'rm -rf -- "$verify_dir"' EXIT
           ditto -x -k "$zip" "$verify_dir"
-          app="$verify_dir/J.A.R. Compute.app"
+          app="$verify_dir/JAR Auris.app"
           codesign --verify --deep --strict "$app"
           codesign --display --verbose=4 "$app" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=2 "$app"
 
       - name: Package signed Windows release
-        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && github.ref != 'refs/tags/v1.8.0' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'win'
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && github.ref != 'refs/tags/v1.8.1' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'win'
         shell: pwsh
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -175,9 +175,9 @@ jobs:
           ${{ matrix.dist_cmd }} --publish never -c.forceCodeSigning=true
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $paths = @(
-            'build/release/JAR-Compute-Windows-${{ matrix.arch }}.exe',
-            'build/release/win-unpacked/J.A.R. Compute.exe',
-            'build/release/win-unpacked/resources/voice-helper/jar-voice-win-${{ matrix.arch }}.exe'
+            'build/release/JAR-Auris-Windows-${{ matrix.arch }}.exe',
+            'build/release/win-unpacked/JAR Auris.exe',
+            'build/release/win-unpacked/resources/voice-helper/jar-auris-win-${{ matrix.arch }}.exe'
           )
           $signature = Get-AuthenticodeSignature -LiteralPath $paths[0]
           if ($signature.Status -ne 'Valid') { throw 'Windows installer has no trusted signature' }
@@ -194,7 +194,7 @@ jobs:
           Write-Host "Verified Windows publisher $($signature.SignerCertificate.Subject)"
 
       - name: Package Linux release
-        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && github.ref != 'refs/tags/v1.8.0' && matrix.platform == 'linux'
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && github.ref != 'refs/tags/v1.8.1' && matrix.platform == 'linux'
         run: ${{ matrix.dist_cmd }} --publish never
 
       - name: Smoke-test packaged Voice client
@@ -262,7 +262,10 @@ jobs:
             Hold a key, speak, and the text appears in the app you are using. Dictation needs a J.A.R. Medical account or an API key.
             JAR Auris opens by default. After administrator approval and activation in Settings → JAR Compute, the host downloads cryptographically verified transcription models (Ed25519 + SHA-256), runs an automatic self-test, and accepts transcription, compute, and on-demand Ubuntu/host jobs delegated via jar-medical.tech with near-zero idle resource usage.
             Install manually once if upgrading from a version before 1.5.0.
-            Version 1.8.0 checks for signed updates at launch and every 30 minutes. Versions 1.5.0 through 1.7.1 receive this release automatically through the stable update channel.
+            The app is now called JAR Auris everywhere. On a Mac, quit J.A.R. Compute first, then drag JAR Auris into Applications. Your history and settings stay. On Linux the command is now `jar-auris --dictate`.
+            The Mac shortcuts now work without the Accessibility switch, which macOS forgets with each update. Without it, the text is copied instead of inserted. To insert it again, press Allow on Home and switch JAR Auris on.
+            The files named JAR-Compute are the same installers, for the automatic update of older versions.
+            JAR Auris checks for signed updates at launch and every 30 minutes. Versions 1.5.0 through 1.7.1 receive this release automatically through the stable update channel.
             Windows and Linux apply the verified update on quit. Debian packages may ask for administrator approval. Macs download a verified disk image and prompt you to finish installation in Finder.
-            The v1.8.0 Windows and Mac builds ship without publisher certificates or Apple notarization. System protections may warn or block installation.
+            The v1.8.1 Windows and Mac builds ship without publisher certificates or Apple notarization. System protections may warn or block installation.
           fail_on_unmatched_files: true

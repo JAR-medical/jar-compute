@@ -1072,7 +1072,7 @@
       group(
         setting(
           account2.email || "Connected with an API key",
-          `Key ${account2.prefix}…, ${from.keySaved ? "stored in your system’s keychain" : "kept until you quit, because this system has no keychain"}`,
+          `Key ${account2.prefix}…, ${from.keySaved ? from.platform === "darwin" ? "stored locally on this Mac" : "stored in your system’s keychain" : "kept until you quit, because this system has no keychain"}`,
           h("button", { type: "button", class: "btn", onclick: () => voice.signOut() }, "Sign out")
         ),
         h("div", { class: "setting" }, h("div", {}, h("strong", {}, "Transcription service"), status))
