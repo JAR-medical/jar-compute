@@ -7,8 +7,8 @@ on:
   pull_request:
   workflow_dispatch:
 
-# The first tag prepares a Linux draft. A manual run on the same tag builds
-# the complete signed set once Apple and Windows identities are available.
+# Only v1.6.0 ships all desktop targets before publisher enrollment.
+# The separate pinned update key is mandatory for every release.
 env:
   RELEASE_TARGETS: ${{ github.ref == 'refs/tags/v1.5.0' && github.event_name == 'push' && 'linux' || 'all' }}
 
@@ -92,8 +92,8 @@ jobs:
       - name: Test application and dictation helper
         run: ${{ matrix.platform == 'linux' && 'xvfb-run -a npm test' || 'npm test' }}
 
-      - name: Package development installers
-        if: github.ref_type != 'tag' || (env.RELEASE_TARGETS == 'linux' && matrix.platform != 'linux')
+      - name: Package development or v1.6.0 preview installers
+        if: github.ref_type != 'tag' || github.ref == 'refs/tags/v1.6.0' || (env.RELEASE_TARGETS == 'linux' && matrix.platform != 'linux')
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -105,7 +105,7 @@ jobs:
           ${{ matrix.dist_cmd }} "${build_flags[@]}"
 
       - name: Package Apple Developer ID release
-        if: github.ref_type == 'tag' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'mac'
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.6.0' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'mac'
         shell: bash
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -140,7 +140,7 @@ jobs:
           spctl --assess --type execute --verbose=2 "$app"
 
       - name: Package signed Windows release
-        if: github.ref_type == 'tag' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'win'
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.6.0' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'win'
         shell: pwsh
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -193,7 +193,7 @@ jobs:
           Write-Host "Verified Windows publisher $($signature.SignerCertificate.Subject)"
 
       - name: Package Linux release
-        if: github.ref_type == 'tag' && matrix.platform == 'linux'
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.6.0' && matrix.platform == 'linux'
         run: ${{ matrix.dist_cmd }} --publish never
 
       - name: Smoke-test packaged Voice client
@@ -256,9 +256,15 @@ jobs:
           files: artifacts/*
           draft: ${{ env.RELEASE_TARGETS == 'linux' }}
           generate_release_notes: false
+          make_latest: true
           body: |
-            Hold a key, speak, and the text appears in the app you are using. Dictation needs a J.A.R. Medical account or an API key.
+            **JAR Voice preview** for Windows x64, macOS Apple Silicon and Intel, and Linux x64 and ARM64.
+
+            Windows has no publisher certificate. The Mac app is ad hoc signed and has no Apple notarization. Your system may warn or block installation. Keep system protections enabled.
+
+            Dictation uses a J.A.R. Medical account or an API key. The transcription service can retain audio and text. Do not dictate confidential information or patient data.
             JAR Voice opens by default. Compute requires account sign-in and administrator approval. Private models stay on managed infrastructure.
             Install manually once if upgrading from a version before 1.5.0.
-            The desktop checks at launch and every six hours, then applies verified updates when you quit.
+
+            Updates are checked at launch and every six hours against a signed manifest. Quit from the tray to install a verified Windows or Linux update. DEB installation may need administrator approval. Macs download and verify the next disk image, then prompt you to install it in Finder.
           fail_on_unmatched_files: true

@@ -17,6 +17,7 @@
   "app/assets/tray-stopped@2x.png",
   "app/autostart.mjs",
   "app/bar-preload.cjs",
+  "app/mac-update.mjs",
   "app/main.mjs",
   "app/preload.cjs",
   "app/renderer/audio.js",

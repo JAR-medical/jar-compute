@@ -37,8 +37,11 @@ After restarting, use Settings → Account → Verify account to check your acce
 
 ## Updates
 
-Signed releases starting with 1.5.0 check for stable updates at startup and every six hours.
-Use the tray menu to check manually. Quit the app from the tray to apply a downloaded update.
+The desktop checks the signed release manifest at startup and every six hours.
+Use the tray menu to check manually. Quit from the tray to apply a Windows or Linux update.
+Macs on v1.6.0 download and verify the next disk image automatically. Finish installation in Finder.
+This version ships without a Windows publisher certificate or Apple notarization. Your OS may
+show a warning or block installation. Keep security protections enabled.
 Linux package installation may request system authorization. Older installations need a one-time manual upgrade.
 
 ## Development

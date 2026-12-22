@@ -18,17 +18,18 @@ export function updateKey(base64) {
   return key;
 }
 
-export function readUpdate({ payload, signature }, key, target) {
+export function readUpdate({ payload, signature }, key, target, diskImage = false) {
   if (typeof payload !== 'string' || typeof signature !== 'string' ||
       !verify(null, Buffer.from(payload), key, Buffer.from(signature, 'base64'))) {
     throw new Error('Untrusted release manifest');
   }
   const { repository, version, files } = JSON.parse(payload);
-  const name = targets[target];
   if (repository !== releases || !Object.hasOwn(targets, target) ||
       typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) {
     throw new Error('Invalid release target');
   }
+  if (diskImage && !target.startsWith('darwin-')) throw new Error('Invalid disk image target');
+  const name = diskImage ? targets[target].replace(/\.zip$/, '.dmg') : targets[target];
   const { sha512, size } = files[name];
   if (typeof sha512 !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(sha512) ||
       !Number.isSafeInteger(size) || size <= 0) throw new Error('Invalid release file');
