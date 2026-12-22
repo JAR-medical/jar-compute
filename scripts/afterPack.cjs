@@ -33,6 +33,16 @@ exports.default = async function afterPack(context) {
   if (!fs.existsSync(appPath)) return;
 
   console.log(`[afterPack] Applying valid ad-hoc code signature to ${appPath}`);
+  // codesign --deep skips Mach-O helpers under Contents/Resources/, so sign them explicitly first.
+  const helperDir = path.join(appPath, 'Contents', 'Resources', 'voice-helper');
+  if (fs.existsSync(helperDir)) {
+    for (const file of fs.readdirSync(helperDir)) {
+      const helperPath = path.join(helperDir, file);
+      if (fs.statSync(helperPath).isFile()) {
+        execFileSync('codesign', ['--force', '--sign', '-', helperPath], { stdio: 'inherit' });
+      }
+    }
+  }
   // Sign nested helpers/frameworks first, then the top-level .app bundle with entitlements
   execFileSync(
     'codesign',

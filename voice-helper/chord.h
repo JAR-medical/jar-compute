@@ -113,6 +113,10 @@ static int core_release_at(int i) {
   return p.swallow;
 }
 
+static inline void core_release_all(void) {
+  while (g_npressed > 0) core_release_at(g_npressed - 1);
+}
+
 /* Feeds one key transition. Returns 1 when the event should not reach other apps. */
 static int core_key(int code, const char *name, const char *gen, int is_mod, int down) {
   int at = -1;

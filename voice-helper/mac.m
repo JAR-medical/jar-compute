@@ -10,12 +10,15 @@
 
 static pthread_mutex_t g_mutex = PTHREAD_MUTEX_INITIALIZER;
 static CFMachPortRef g_tap = NULL;
+static CFRunLoopSourceRef g_tap_src = NULL;
+static int g_last_access = 0;
 static void core_lock(void) { pthread_mutex_lock(&g_mutex); }
 static void core_unlock(void) { pthread_mutex_unlock(&g_mutex); }
 
 typedef struct { int code; const char *name; const char *gen; CGEventFlags general; CGEventFlags device; } ModKey;
 static const ModKey MODS[] = {
   {63, "Fn", "Fn", kCGEventFlagMaskSecondaryFn, 0},
+  {179, "Fn", "Fn", kCGEventFlagMaskSecondaryFn, 0},
   {55, "LMeta", "Meta", kCGEventFlagMaskCommand, 0x08},
   {54, "RMeta", "Meta", kCGEventFlagMaskCommand, 0x10},
   {56, "LShift", "Shift", kCGEventFlagMaskShift, 0x02},
@@ -94,10 +97,23 @@ static const char *key_name(int code) {
   return "Other";
 }
 
+static void drop_tap(void);
+static void sync_tap(int force_emit);
+
 static CGEventRef on_event(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *info) {
   (void)proxy; (void)info;
   if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
-    if (g_tap) CGEventTapEnable(g_tap, true);
+    core_lock();
+    core_release_all();
+    core_unlock();
+    if (g_tap && CFMachPortIsValid(g_tap)) {
+      CGEventTapEnable(g_tap, true);
+      if (CGEventTapIsEnabled(g_tap)) return event;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+      drop_tap();
+      sync_tap(0);
+    });
     return event;
   }
   if (CGEventGetIntegerValueField(event, kCGEventSourceUserData) == JAR_TAG) return event;
@@ -120,17 +136,52 @@ static void emit_access(int ok) {
   fflush(stdout);
 }
 
+static void drop_tap(void) {
+  if (g_tap) {
+    CGEventTapEnable(g_tap, false);
+    CFMachPortInvalidate(g_tap);
+    CFRelease(g_tap);
+    g_tap = NULL;
+  }
+  if (g_tap_src) {
+    CFRunLoopRemoveSource(CFRunLoopGetMain(), g_tap_src, kCFRunLoopCommonModes);
+    CFRelease(g_tap_src);
+    g_tap_src = NULL;
+  }
+  core_lock();
+  core_release_all();
+  core_unlock();
+}
+
 static int try_tap(void) {
-  if (g_tap) return 1;
-  if (!AXIsProcessTrusted()) return 0;
+  if (!AXIsProcessTrusted()) {
+    drop_tap();
+    return 0;
+  }
+  if (g_tap) {
+    if (CFMachPortIsValid(g_tap)) {
+      if (!CGEventTapIsEnabled(g_tap)) CGEventTapEnable(g_tap, true);
+      if (CGEventTapIsEnabled(g_tap)) return 1;
+    }
+    drop_tap();
+  }
   CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) | CGEventMaskBit(kCGEventFlagsChanged);
   g_tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, mask, on_event, NULL);
   if (!g_tap) return 0;
-  CFRunLoopSourceRef src = CFMachPortCreateRunLoopSource(NULL, g_tap, 0);
-  CFRunLoopAddSource(CFRunLoopGetMain(), src, kCFRunLoopCommonModes);
-  CFRelease(src);
+  g_tap_src = CFMachPortCreateRunLoopSource(NULL, g_tap, 0);
+  if (!g_tap_src) { drop_tap(); return 0; }
+  CFRunLoopAddSource(CFRunLoopGetMain(), g_tap_src, kCFRunLoopCommonModes);
   CGEventTapEnable(g_tap, true);
+  if (!CFMachPortIsValid(g_tap) || !CGEventTapIsEnabled(g_tap)) { drop_tap(); return 0; }
   return 1;
+}
+
+static void sync_tap(int force_emit) {
+  int now = try_tap();
+  if (force_emit || now != g_last_access) {
+    g_last_access = now;
+    emit_access(now);
+  }
 }
 
 /* Asks the keyboard itself. In the state of the session, the Command of our last paste may still be down. */
@@ -327,7 +378,8 @@ static void *read_commands(void *arg) {
     } else if (strcmp(line, "trust") == 0) {
       dispatch_async(dispatch_get_main_queue(), ^{
         NSDictionary *o = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
-        emit_access(AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)o));
+        (void)AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)o);
+        sync_tap(1);
       });
     } else if (strcmp(line, "quit") == 0) {
       break;
@@ -344,17 +396,21 @@ int main(void) {
     read_layout(NULL, NULL, NULL, NULL, NULL);
     CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), NULL, read_layout,
                                     kTISNotifySelectedKeyboardInputSourceChanged, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-    int ok = try_tap();
-    printf("{\"ev\":\"ready\",\"access\":%s,\"keys\":true,\"clipboard\":%s}\n", ok ? "true" : "false",
+    g_last_access = try_tap();
+    printf("{\"ev\":\"ready\",\"access\":%s,\"keys\":true,\"clipboard\":%s}\n", g_last_access ? "true" : "false",
            may_read_clipboard() ? "true" : "false");
     fflush(stdout);
-    __block int last = ok;
+    NSNotificationCenter *ws = [[NSWorkspace sharedWorkspace] notificationCenter];
+    void (^resetTap)(NSNotification *) = ^(NSNotification *n) {
+      (void)n;
+      drop_tap();
+      sync_tap(0);
+    };
+    [ws addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:resetTap];
+    [ws addObserverForName:NSWorkspaceSessionDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:resetTap];
     [NSTimer scheduledTimerWithTimeInterval:1.5 repeats:YES block:^(NSTimer *t) {
       (void)t;
-      int trusted = AXIsProcessTrusted();
-      if (!trusted && g_tap) { CGEventTapEnable(g_tap, false); CFMachPortInvalidate(g_tap); CFRelease(g_tap); g_tap = NULL; }
-      int now = trusted && try_tap();
-      if (now != last) { last = now; emit_access(now); }
+      sync_tap(0);
     }];
     pthread_t th;
     pthread_create(&th, NULL, read_commands, NULL);
