@@ -113,6 +113,20 @@ export function buildSilentWav(durationSec = 0.5, sampleRate = 16000) {
   return buf;
 }
 
+/** Length of a PCM WAV file in seconds, 0 for anything else. */
+export function wavDurationSec(buf) {
+  if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') return 0;
+  let byteRate = 0;
+  for (let at = 12; at + 8 <= buf.length;) {
+    const id = buf.toString('ascii', at, at + 4);
+    const size = buf.readUInt32LE(at + 4);
+    if (id === 'fmt ' && at + 20 <= buf.length) byteRate = buf.readUInt32LE(at + 16);
+    if (id === 'data') return byteRate ? Number((Math.min(size, buf.length - at - 8) / byteRate).toFixed(3)) : 0;
+    at += 8 + size + (size % 2);
+  }
+  return 0;
+}
+
 export async function hashFileSha256(filePath) {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash('sha256');
@@ -705,6 +719,7 @@ export class HostEngine {
     const waitMs = Number(this.hostConfig?.pollWaitMs) || 25000;
     const maxBackoff = Number(this.hostConfig?.idleBackoffMaxMs) || 60000;
 
+    const pollStarted = Date.now();
     try {
       const res = await this.fetch(`${this.baseUrl}/v1/jobs/lease?waitMs=${waitMs}`, {
         method: 'POST',
@@ -729,8 +744,11 @@ export class HostEngine {
       }
 
       if (res.status === 204) {
-        this._idleBackoff = Math.min(4, this._idleBackoff + 1);
-        const nextDelay = Math.min(maxBackoff, 500 * Math.pow(2, this._idleBackoff));
+        // A free host that isn't asking for work makes clips wait or use the paid GPU, so only slow down
+        // when the coordinator answers at once instead of holding the request.
+        const held = Date.now() - pollStarted >= waitMs / 2;
+        this._idleBackoff = held ? 0 : Math.min(4, this._idleBackoff + 1);
+        const nextDelay = held ? 150 : Math.min(maxBackoff, 500 * Math.pow(2, this._idleBackoff));
         this._schedulePoll(nextDelay, gen);
         return;
       }
@@ -842,7 +860,7 @@ export class HostEngine {
 
       const threads = String(Math.max(1, this.env.hardware.cpus));
       const args = ['-m', this.modelPath, '-f', targetWav, '-nt', '-t', threads];
-      if (manifest.language) args.push('-l', String(manifest.language).slice(0, 16));
+      args.push('-l', String(manifest.language || 'auto').slice(0, 16)); // whisper-cli assumes English otherwise
       if (manifest.prompt) args.push('--prompt', String(manifest.prompt).slice(0, 512));
 
       const run = await spawnManaged(this.env.whisperBin, args, {
@@ -858,6 +876,7 @@ export class HostEngine {
         text: run.stdout.trim(),
         segments: [],
         language: manifest.language || 'auto',
+        duration: wavDurationSec(fs.readFileSync(targetWav)),
         model: this.transcription.modelId,
         gpuName: this.env.hardware.gpuName,
         whisperAccel: this.transcription.accel,

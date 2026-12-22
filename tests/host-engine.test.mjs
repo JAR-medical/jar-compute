@@ -11,6 +11,8 @@ import {
   downloadVerifiedFile,
   sha256Hex,
   verifyLeasedJob,
+  buildSilentWav,
+  wavDurationSec,
 } from '../app/host-engine.mjs';
 
 function signManifest(manifest, privateKey) {
@@ -193,4 +195,44 @@ test('HostEngine downloads verified model, runs self-test, executes signed compu
   assert.equal(engine.phase, 'idle');
   engine.stop();
   assert.equal(engine.phase, 'stopped');
+});
+
+test('a free host asks for work again right after a held poll, and slows down when turned away at once', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-host-poll-'));
+  const engine = new HostEngine({
+    access: { status: 'approved', session: { token: 'host-token', expiresAt: Date.now() + 60000 } },
+    userDataDir: dir,
+    fetchImpl: async () => { await new Promise((r) => setTimeout(r, holdMs)); return new Response(null, { status: 204 }); },
+  });
+  t.after(() => { engine.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  engine.hostConfig = { pollWaitMs: 100 };
+  engine.running = true;
+  engine._abort = new AbortController();
+  const delays = [];
+  engine._schedulePoll = (ms) => delays.push(ms);
+  let holdMs = 100;
+  await engine._pollOnce(engine.generation);
+  await engine._pollOnce(engine.generation);
+  holdMs = 0;
+  await engine._pollOnce(engine.generation);
+  await engine._pollOnce(engine.generation);
+  assert.deepEqual(delays, [150, 150, 1000, 2000]);
+});
+
+test('a transcription reports its audio length and lets whisper-cli detect the language', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-host-whisper-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const whisperBin = path.join(dir, 'whisper-cli');
+  fs.writeFileSync(whisperBin, '#!/bin/sh\necho "$@"\n', { mode: 0o700 });
+  const engine = new HostEngine({ access: null, userDataDir: dir });
+  engine.env = { whisperBin, ffmpegBin: null, hardware: { cpus: 2, gpuName: null } };
+  engine.modelPath = path.join(dir, 'model.bin');
+  engine.transcription = { ready: true, modelId: 'test-model', accel: 'cpu' };
+
+  const result = await engine._runTranscriptionJob({ filename: 'clip.wav' }, buildSilentWav(1.5));
+  assert.equal(result.duration, 1.5);
+  assert.match(result.text, / -l auto/);
+  const german = await engine._runTranscriptionJob({ filename: 'clip.wav', language: 'de' }, buildSilentWav(1));
+  assert.match(german.text, / -l de/);
+  assert.equal(wavDurationSec(Buffer.from('not a wav file')), 0);
 });

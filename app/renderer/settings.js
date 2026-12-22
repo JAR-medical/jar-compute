@@ -179,7 +179,10 @@ function updateRow() {
 /** Compute is only for accounts that an administrator approved. */
 function accessSettings() {
   const note = text => h('p', { class: 'soft' }, text);
-  if (state.account?.source !== 'sign-in') return [];
+  if (state.account?.source !== 'sign-in') return [
+    note('Sign in with your jar-medical.tech account to use JAR Compute. An administrator must approve the account once.'),
+    h('button', { type: 'button', class: 'btn btn-dark', onclick: () => { section = 'account'; draw(true); } }, state.account ? 'Open account settings' : 'Sign in'),
+  ];
   if (state.access === 'pending') return [group(setting('Awaiting approval',
     'An administrator must approve ' + state.account.email + '. Access is checked automatically.'))];
   if (state.access === 'approved') {
@@ -258,13 +261,8 @@ function draw(force = false) {
   const key = JSON.stringify([section, section === 'system' && state.update, state.settings, state.shortcuts, state.account, state.access, state.computeActive, state.permissions.fnConflict, state.permissions.keys, state.permissions.configure]);
   if (key === drawn && !force) return;
   drawn = key;
-  const signedIn = state.account?.source === 'sign-in';
-  if (!signedIn && section === 'compute') section = 'account';
   const [title, , build] = SECTIONS[section];
   const nav = dialog.querySelector('.settings-nav');
-  const tab = nav.querySelector('[data-id="compute"]');
-  if (signedIn && !tab) nav.querySelector('[data-id="account"]').after(settingsTab('compute'));
-  if (!signedIn) tab?.remove();
   for (const b of nav.querySelectorAll('button')) b.toggleAttribute('aria-current', b.dataset.id === section);
   for (const b of nav.querySelectorAll('[aria-current]')) b.setAttribute('aria-current', 'page');
   const pane = dialog.querySelector('.settings-pane');
@@ -277,10 +275,10 @@ const settingsTab = (id) => h('button', { type: 'button', class: 'nav-item', 'da
 
 export function openSettings(from, name = 'general') {
   state = from;
-  section = SECTIONS[name] && (name !== 'compute' || state.account?.source === 'sign-in') ? name : 'general';
+  section = SECTIONS[name] ? name : 'general';
   if (!$('settings')) {
     const dialog = openDialog(() => h('div', { class: 'settings-grid' },
-      h('div', { class: 'settings-nav' }, h('h3', {}, 'Settings'), settingsTab('general'), settingsTab('system'), h('h3', {}, 'Account'), settingsTab('account'), settingsTab('privacy'),
+      h('div', { class: 'settings-nav' }, h('h3', {}, 'Settings'), settingsTab('general'), settingsTab('system'), h('h3', {}, 'Account'), settingsTab('account'), settingsTab('compute'), settingsTab('privacy'),
         h('footer', {}, `Version ${state.version}`)),
       h('div', { class: 'settings-pane' })), { className: 'settings' });
     dialog.id = 'settings';
