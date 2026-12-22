@@ -28,7 +28,7 @@ const SETTINGS_PAGES = {
 };
 
 /** Dictation for the whole computer: global shortcuts, dictation bar, transcription and paste. */
-export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland = false, log, getHub, showHub, applyAutostart, onChange }) {
+export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdate, wayland = false, log, getHub, showHub, applyAutostart, onChange }) {
   const dir = path.join(userDataDir, 'voice');
   const store = new VoiceStore(dir);
   const secret = new SecretFile(dir, safeStorage);
@@ -275,7 +275,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
     const defaults = defaultShortcuts(platform, wayland);
     const { shortcuts: _overrides, ...settings } = store.settings;
     return {
-      version: app.getVersion(), platform, wayland, settings, sharedClipboard: sharesClipboard(wayland, process.env.XDG_CURRENT_DESKTOP),
+      version: app.getVersion(), update: getUpdate(), platform, wayland, settings, sharedClipboard: sharesClipboard(wayland, process.env.XDG_CURRENT_DESKTOP),
       command: `${process.env.APPIMAGE ? `"${process.env.APPIMAGE}"` : 'jar-compute'} --dictate`,
       shortcuts: Object.fromEntries(SHORTCUT_IDS.map((id) => [id, { keys: all[id], labels: labels(id), changed: all[id] !== defaults[id] }])),
       account: calls.account(),

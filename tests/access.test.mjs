@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { AccountAccess, verifyModule, PRODUCTION_COORDINATOR } from '../app/access.mjs';
+import { AccountAccess, verifyControls, verifyModule, PRODUCTION_COORDINATOR } from '../app/access.mjs';
 
 const email = 'fixture@example.com';
 function registration(approved) {
@@ -32,7 +32,9 @@ test('only explicit launch after approval downloads anything, and network loss c
   } });
   t.after(() => access.clear());
   await assert.rejects(access.download());
+  await assert.rejects(access.controls());
   await access.exchange('fixture',email);
+  await assert.rejects(access.controls());
   await assert.rejects(access.download());
   await access.refresh();
   assert.equal(access.status,'approved');
@@ -87,4 +89,36 @@ test('signed payloads have to match the pinned key, request nonce and module typ
   assert.throws(() => verifyModule(doc,'different',publicKey));
   assert.throws(() => verifyModule({...doc,payload:doc.payload+' '},'request',publicKey));
   assert.throws(() => verifyModule(signed('other'),'request',publicKey));
+});
+
+test('approved controls accept signed text only, separate from the dashboard', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const labels = { title:'Tool', description:'Info', activate:'Start', open:'View' };
+  function signed(change = {}) {
+    const payload = JSON.stringify({ type:'jar-controls-v1', nonce:'n', ...labels, ...change });
+    return { payload, signature:sign(null, Buffer.from(payload), privateKey).toString('base64') };
+  }
+  assert.deepEqual(verifyControls(signed({ html:'ignored' }), 'n', publicKey), labels);
+  assert.throws(() => verifyControls(signed(), 'other', publicKey));
+  assert.throws(() => verifyControls(signed(), 'n'));
+  assert.throws(() => verifyModule(signed(), 'n', publicKey));
+  assert.throws(() => verifyControls(signed({ type:'jar-compute-v1' }), 'n', publicKey));
+  assert.throws(() => verifyControls(signed({ activate:{} }), 'n', publicKey));
+});
+
+test('opening approved settings requests only controls and handles revoked access', async t => {
+  const paths = [];
+  const access = new AccountAccess({ onChange() {}, close() {}, fetchImpl: async (url, opts) => {
+    paths.push(new URL(url).pathname);
+    if (url.endsWith('register')) return registration(true);
+    assert.equal(opts.headers.Authorization, 'Bearer ephemeral');
+    return new Response(null, {status:403});
+  } });
+  t.after(() => access.clear());
+  await access.exchange('fixture',email);
+  assert.deepEqual(paths,['/v1/workers/register']);
+  await assert.rejects(access.controls(), /unavailable/);
+  assert.equal(access.status, 'pending');
+  await assert.rejects(access.download());
+  assert.deepEqual(paths,['/v1/workers/register','/v1/compute/controls']);
 });

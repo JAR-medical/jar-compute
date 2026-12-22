@@ -19,6 +19,7 @@
   "app/autostart.mjs",
   "app/bar-preload.cjs",
   "app/browser-login.mjs",
+  "app/mac-update.mjs",
   "app/main.mjs",
   "app/preload.cjs",
   "app/renderer/audio.js",

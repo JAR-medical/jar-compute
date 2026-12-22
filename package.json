@@ -1,7 +1,7 @@
 {
   "name": "jar-compute",
   "productName": "JAR Auris",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "JAR Auris dictation with optional account features",
   "author": "J.A.R. Medical <kontakt@jar-medical.tech>",
   "license": "MIT",

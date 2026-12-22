@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('jarVoice', {
 });
 
 contextBridge.exposeInMainWorld('jarCompute', {
+  update: (install) => ipcRenderer.invoke('jar:update', install === true),
+  controls: () => ipcRenderer.invoke('jar:controls'),
   activate: () => ipcRenderer.invoke('jar:activate'),
   openModule: () => ipcRenderer.invoke('jar:open-module'),
   openPortal: (section) => ipcRenderer.invoke('jar:open-portal', section),

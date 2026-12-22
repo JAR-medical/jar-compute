@@ -140,6 +140,8 @@ const SECTIONS = {
     ];
   }],
   system: ['System', 'system', () => [
+    h('h4', {}, 'Updates'),
+    updateRow(),
     h('h4', {}, 'App'),
     group(
       switchFor(state, 'launchAtLogin', 'Open at login', 'Starts quietly in the menu bar or system tray.'),
@@ -157,27 +159,53 @@ const SECTIONS = {
   privacy: ['Data and privacy', 'lock', () => privacySettings(state)],
 };
 
+function updateRow() {
+  const { status, enabled } = state.update;
+  const ready = status.startsWith('Update ready');
+  const busy = status.startsWith('Checking') || status.startsWith('Downloading');
+  const label = ready ? (state.platform === 'darwin' ? 'Show installer' : 'Restart and install') : 'Check for updates';
+  const detail = h('span', { role: 'status' }, status);
+  const button = h('button', { type: 'button', class: 'btn btn-dark', disabled: !enabled || busy,
+    onclick: async () => {
+      button.disabled = true;
+      try {
+        if (!await window.jarCompute.update(ready)) detail.textContent = 'Update unavailable. Try again.';
+      } catch { detail.textContent = 'Update failed. Try again.'; }
+      finally { button.disabled = false; }
+    } }, label);
+  return group(setting('Version ' + state.version, detail, button));
+}
+
 /** Compute is only for accounts that an administrator approved. */
 function accessSettings() {
   const note = text => h('p', { class: 'soft' }, text);
-  const intro = note('Activation downloads the signed Compute dashboard and diagnostic for this session. Private models stay on JAR servers.');
-  if (state.account?.source !== 'sign-in') return [intro, group(setting('Sign in required',
-    'Use your JAR account and wait for administrator approval. API keys only enable Voice.',
-    h('button', { type: 'button', class: 'btn btn-dark', onclick: () => openSettings(state, 'account') }, 'Compute beantragen')))];
-  if (state.access === 'pending') return [intro, group(setting('Awaiting approval',
+  if (state.account?.source !== 'sign-in') return [];
+  if (state.access === 'pending') return [group(setting('Awaiting approval',
     'An administrator must approve ' + state.account.email + '. Access is checked automatically.'))];
   if (state.access === 'approved') {
-    const error = h('p', { class: 'error', role: 'alert' });
-    const label = state.computeActive ? 'Open Compute' : 'Activate';
-    const button = h('button', { type: 'button', class: 'btn btn-dark', onclick: async () => {
-      button.disabled = true;
-      button.textContent = 'Opening…';
-      error.textContent = '';
-      try {
-        if (!await window.jarCompute.activate()) error.textContent = 'Could not open Compute. Check your connection and account access.';
-      } finally { button.disabled = false; button.textContent = label; }
-    } }, label);
-    return [intro, group(setting(state.computeActive ? 'Active' : 'Approved', state.account.email, button)), error];
+    const pane = h('div', { 'aria-live': 'polite' }, note('Loading…'));
+    async function load() {
+      pane.replaceChildren(note('Loading…'));
+      const controls = await window.jarCompute.controls().catch(() => null);
+      if (!pane.isConnected || state.access !== 'approved') return;
+      if (!controls) {
+        pane.replaceChildren(group(setting('Could not load settings', 'Check your connection.',
+          h('button', { type: 'button', class: 'btn', onclick: load }, 'Retry'))));
+        return;
+      }
+      // Only display signed text. The dashboard runs separately without a preload bridge.
+      const error = h('p', { class: 'error', role: 'alert' });
+      const button = h('button', { type: 'button', class: 'btn btn-dark', onclick: async () => {
+        button.disabled = true;
+        error.textContent = '';
+        try {
+          if (!await window.jarCompute.activate()) error.textContent = 'Check your connection and account access.';
+        } finally { button.disabled = false; }
+      } }, state.computeActive ? controls.open : controls.activate);
+      pane.replaceChildren(group(setting(controls.title, controls.description, button)), error);
+    }
+    void load();
+    return [pane];
   }
   if (state.account.provider) {
     const name = state.account.provider === 'google' ? 'Google' : 'GitHub';
@@ -185,7 +213,7 @@ function accessSettings() {
       request.disabled = true;
       try { await attempt('verify', {}); } finally { request.disabled = false; }
     } }, 'Compute beantragen');
-    return [intro, group(setting('Verify your account', `${state.account.email} (${name})`, request))];
+    return [group(setting('Verify your account', `${state.account.email} (${name})`, request))];
   }
   const password = h('input', { type: 'password', class: 'input', placeholder: 'Password', 'aria-label': 'Password', autocomplete: 'current-password', required: true });
   const verify = h('button', { type: 'submit', class: 'btn btn-dark' }, 'Compute beantragen');
@@ -196,7 +224,7 @@ function accessSettings() {
     password.value = '';
     try { await attempt('verify', { password: value }); } finally { verify.disabled = false; }
   } }, password, verify);
-  return [intro, note('Verify your JAR account to check approval.'), form];
+  return [note('Verify your JAR account to check approval.'), form];
 }
 
 function chooseMicrophone() {
@@ -212,11 +240,16 @@ function draw(force = false) {
   const dialog = $('settings');
   if (!dialog) return;
   // Don't rebuild while nothing visible changed, so an open menu or a half-typed password survives.
-  const key = JSON.stringify([section, state.settings, state.shortcuts, state.account, state.access, state.computeActive, state.permissions.fnConflict, state.permissions.keys, state.permissions.configure]);
+  const key = JSON.stringify([section, section === 'system' && state.update, state.settings, state.shortcuts, state.account, state.access, state.computeActive, state.permissions.fnConflict, state.permissions.keys, state.permissions.configure]);
   if (key === drawn && !force) return;
   drawn = key;
+  const signedIn = state.account?.source === 'sign-in';
+  if (!signedIn && section === 'compute') section = 'account';
   const [title, , build] = SECTIONS[section];
   const nav = dialog.querySelector('.settings-nav');
+  const tab = nav.querySelector('[data-id="compute"]');
+  if (signedIn && !tab) nav.querySelector('[data-id="account"]').after(settingsTab('compute'));
+  if (!signedIn) tab?.remove();
   for (const b of nav.querySelectorAll('button')) b.toggleAttribute('aria-current', b.dataset.id === section);
   for (const b of nav.querySelectorAll('[aria-current]')) b.setAttribute('aria-current', 'page');
   const pane = dialog.querySelector('.settings-pane');
@@ -225,13 +258,14 @@ function draw(force = false) {
   pane.scrollTop = top;
 }
 
+const settingsTab = (id) => h('button', { type: 'button', class: 'nav-item', 'data-id': id, onclick: () => { section = id; draw(true); } }, icon(SECTIONS[id][1]), SECTIONS[id][0]);
+
 export function openSettings(from, name = 'general') {
   state = from;
-  section = SECTIONS[name] ? name : 'general';
+  section = SECTIONS[name] && (name !== 'compute' || state.account?.source === 'sign-in') ? name : 'general';
   if (!$('settings')) {
-    const item = (id) => h('button', { type: 'button', class: 'nav-item', 'data-id': id, onclick: () => { section = id; draw(true); } }, icon(SECTIONS[id][1]), SECTIONS[id][0]);
     const dialog = openDialog(() => h('div', { class: 'settings-grid' },
-      h('div', { class: 'settings-nav' }, h('h3', {}, 'Settings'), item('general'), item('system'), h('h3', {}, 'Account'), item('account'), item('compute'), item('privacy'),
+      h('div', { class: 'settings-nav' }, h('h3', {}, 'Settings'), settingsTab('general'), settingsTab('system'), h('h3', {}, 'Account'), settingsTab('account'), settingsTab('privacy'),
         h('footer', {}, `Version ${state.version}`)),
       h('div', { class: 'settings-pane' })), { className: 'settings' });
     dialog.id = 'settings';

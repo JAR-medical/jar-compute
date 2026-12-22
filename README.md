@@ -52,14 +52,17 @@ There is no store release yet. To install the apps yourself:
 
 The installer opens JAR Auris in preview. An API key only connects dictation.
 Signing in with a confirmed JAR Medical account requests administrator review.
-When approved, choose Settings → JAR Compute → Activate to download a signed dashboard and run a local
+The JAR Compute tab appears only after account sign-in. Opening it after approval downloads signed control
+labels for this session. Choose Activate to download the separate signed dashboard and run a local
 diagnostic on synthetic data. Private models stay on managed infrastructure.
 After restarting, use Settings → JAR Compute to check your access again.
 
 ## Updates
 
 Signed releases starting with 1.5.0 check for stable updates at startup and every six hours.
-Use the tray menu to check manually. Quit the app from the tray to apply a downloaded update.
+Choose Settings → System → Check for updates or use the tray menu. Windows and Linux can restart and
+install from Settings, or install on full quit. On Mac, show the verified disk image in Finder and install it manually.
+Keep routine patches on 1.7.x. Reserve a new minor or major series for substantial changes.
 Linux package installation may request system authorization. Older installations need a one-time manual upgrade.
 
 ## Development

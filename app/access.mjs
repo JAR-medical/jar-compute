@@ -4,13 +4,29 @@ import { PINNED_PUBLIC_KEY_PEM } from '../shared/trusted-public-key.mjs';
 export const PRODUCTION_COORDINATOR = 'https://jar-compute.34.185.152.115.sslip.io';
 export const DEFAULT_COORDINATOR_URL = process.env.JAR_COMPUTE_URL || PRODUCTION_COORDINATOR;
 
-export function verifyModule({ payload, signature }, nonce, key = PINNED_PUBLIC_KEY_PEM) {
+function verifiedDocument({ payload, signature }, nonce, key) {
   if (typeof payload !== 'string' || payload.length > 512000 ||
       typeof signature !== 'string' || !verify(null, Buffer.from(payload), key, Buffer.from(signature, 'base64'))) {
     throw new Error('Untrusted module');
   }
   const doc = JSON.parse(payload);
-  if (doc.type !== 'jar-compute-v1' || doc.nonce !== nonce || typeof doc.html !== 'string') {
+  if (doc.nonce !== nonce) throw new Error('Unexpected challenge');
+  return doc;
+}
+
+export function verifyControls(envelope, nonce, key = PINNED_PUBLIC_KEY_PEM) {
+  const doc = verifiedDocument(envelope, nonce, key);
+  const fields = ['title', 'description', 'activate', 'open'];
+  if (doc.type !== 'jar-controls-v1' || fields.some(field =>
+      typeof doc[field] !== 'string' || !doc[field].trim() || doc[field].length > 300)) {
+    throw new Error('Unexpected controls');
+  }
+  return Object.fromEntries(fields.map(field => [field, doc[field]]));
+}
+
+export function verifyModule(envelope, nonce, key = PINNED_PUBLIC_KEY_PEM) {
+  const doc = verifiedDocument(envelope, nonce, key);
+  if (doc.type !== 'jar-compute-v1' || typeof doc.html !== 'string') {
     throw new Error('Unexpected module');
   }
   return doc.html;
@@ -84,20 +100,22 @@ export class AccountAccess {
       if (session === this.session) this.update('pending');
     }
   }
-  async download() {
+  controls() { return this.#fetchApproved('controls', verifyControls); }
+  download() { return this.#fetchApproved('module', verifyModule); }
+  async #fetchApproved(resource, validate) {
     const session = this.session;
     if (session?.expiresAt <= Date.now()) this.clear();
     if (!session || this.status !== 'approved') throw new Error('Approval required');
     const nonce = randomBytes(32).toString('hex');
-    const res = await this.request('/v1/compute/module?nonce=' + nonce, { token: session.token });
+    const res = await this.request('/v1/compute/' + resource + '?nonce=' + nonce, { token: session.token });
     if (!res.ok) {
-      if (this.session === session) this.update('pending');
+      if (this.session === session && [401, 403].includes(res.status)) this.update('pending');
       throw new Error('Access unavailable');
     }
-    const html = verifyModule(await res.json(), nonce);
+    const result = validate(await res.json(), nonce);
     if (this.session !== session || this.status !== 'approved' || session.expiresAt <= Date.now()) {
       throw new Error('Session ended');
     }
-    return html;
+    return result;
   }
 }

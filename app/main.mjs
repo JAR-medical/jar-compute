@@ -49,6 +49,10 @@ process.on('uncaughtException', (err) => {
   appendAppLog(`UNCAUGHT: ${err?.stack || err}`);
 });
 
+// Preserve the existing profile across the JAR Auris rename, including credentials and history.
+const legacyProfile = path.join(app.getPath('appData'), 'J.A.R. Compute');
+if (app.isPackaged && fs.existsSync(path.join(legacyProfile, 'JARCompute')) &&
+    !fs.existsSync(path.join(app.getPath('userData'), 'JARCompute'))) app.setPath('userData', legacyProfile);
 const gotLock = app.requestSingleInstanceLock();
 const wayland = process.platform === 'linux' && process.env.XDG_SESSION_TYPE === 'wayland';
 // Wayland doesn't let an app place its windows or keep them on top, which the dictation bar needs.
@@ -280,7 +284,8 @@ app.whenReady().then(() => {
     process.argv.includes('--autostart') ||
     Boolean(loginSettings.wasOpenedAtLogin || loginSettings.wasOpenedAsHidden);
   voice = createVoice({
-    rootDir, userDataDir, wayland, access, applyAutostart, log: appendAppLog,
+    rootDir, userDataDir, wayland, access, applyAutostart,
+    getUpdate: () => ({ status: updateStatus, enabled: Boolean(updates) }), log: appendAppLog,
     apiBaseUrl: app.isPackaged ? PRODUCTION_COORDINATOR : DEFAULT_COORDINATOR_URL,
     getHub: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
     showHub: () => showWindow(),
@@ -298,6 +303,10 @@ app.whenReady().then(() => {
   });
   tray.on('double-click', () => showWindow());
 
+  ipcMain.handle('jar:controls', async event => {
+    if (event.sender !== mainWindow?.webContents || !voice.canOpenModule()) return null;
+    try { return await access.controls(); } catch { return null; }
+  });
   async function launch(event, activate) {
     if (event.sender !== mainWindow?.webContents || !voice.canOpenModule() || (!activate && !access.active)) return false;
     const session = access.session;
@@ -318,6 +327,15 @@ app.whenReady().then(() => {
     const target = clean ? `${JAR_MEDICAL_PORTAL_URL}#${clean}` : JAR_MEDICAL_PORTAL_URL;
     await shell.openExternal(target);
   });
+  ipcMain.handle('jar:update', async (event, install) => {
+    if (event.sender !== mainWindow?.webContents || !updates) return false;
+    if (install === true) {
+      if (!updateStatus.startsWith('Update ready')) return false;
+      return (await updates.install()) !== false;
+    }
+    await updates.check();
+    return true;
+  });
   ipcMain.handle('jar:uninstall', () => promptAndUninstall());
 
   refreshTray();
@@ -325,10 +343,14 @@ app.whenReady().then(() => {
     import('./updates.bundle.cjs').then(({ default: updater }) => {
       updates = updater.startUpdates(status => {
         updateStatus = status;
-        refreshTray();
+        voice.pushState();
       });
-      refreshTray();
-    }).catch(() => appendAppLog('Could not start signed updates.'));
+      voice.pushState();
+    }).catch(() => {
+      updateStatus = 'Updater unavailable';
+      voice.pushState();
+      appendAppLog('Could not start signed updates.');
+    });
   }
 });
 
