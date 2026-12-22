@@ -8,6 +8,7 @@ export const DOUBLE_TAP_MS = 420; // two taps within this time start hands-free 
 export const MAX_RECORDING_MS = 10 * 60 * 1000; // stays below the server's 32 MB upload limit
 const WARN_BEFORE_MS = 60 * 1000;
 const UNDO_MS = 6000;
+const WARM_DELAY_MS = 180; // skip short taps and other shortcuts (e.g. Fn+Arrow)
 const SILENCE = 0.0025; // loudest 32 ms window, full scale = 1
 
 /**
@@ -109,6 +110,10 @@ export class DictationController extends EventEmitter {
       setTimeout(() => this._notice({ kind: 'hint', text: 'One minute left in this recording.' }), Math.max(0, this.maxRecordingMs - WARN_BEFORE_MS)),
       setTimeout(() => { if (this.rec === rec) this.finish(); }, this.maxRecordingMs),
     );
+    if (this.api?.warm) {
+      if (mode === 'hands') Promise.resolve().then(() => this.api.warm()).catch(() => {});
+      else rec.timers.push(setTimeout(() => { if (this.rec === rec) Promise.resolve(this.api.warm()).catch(() => {}); }, WARM_DELAY_MS));
+    }
     this._changed();
   }
 

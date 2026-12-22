@@ -42,6 +42,33 @@ test('a key is checked without sending audio', async () => {
   await assert.rejects(make(async () => reply(403, {})).checkKey('k'), /rejected/);
 });
 
+test('warm pings the server once per interval, skips without a key, and ignores errors', async () => {
+  const seen = [];
+  let t = 100000;
+  const api = new VoiceApi({
+    baseUrl: 'https://api.example.org',
+    getKey: () => 'jar_sk_test',
+    now: () => t,
+    fetchImpl: async (url, init) => {
+      seen.push({ url, method: init.method, auth: init.headers.Authorization, redirect: init.redirect });
+      return reply(202, { ok: true, status: 'warming' });
+    },
+  });
+  assert.equal(await api.warm(), true);
+  assert.equal(await api.warm(), false); // throttled
+  t += 16000;
+  assert.equal(await api.warm(), true);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[0], {
+    url: 'https://api.example.org/v1/audio/warmup',
+    method: 'POST',
+    auth: 'Bearer jar_sk_test',
+    redirect: 'error',
+  });
+  assert.equal(await make(async () => { throw new TypeError('offline'); }, '').warm(), false);
+  assert.equal(await make(async () => { throw new TypeError('offline'); }).warm(), false);
+});
+
 test('signing in creates one API key and ends the session', async () => {
   const calls = [];
   const key = `jar_sk_${'0a'.repeat(32)}`;

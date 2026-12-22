@@ -10,13 +10,15 @@ export class ApiError extends Error {
 
 /** Client for the J.A.R. transcription API (OpenAI-compatible, POST /v1/audio/transcriptions). */
 export class VoiceApi {
-  constructor({ baseUrl, getKey, fetchImpl = globalThis.fetch, userAgent = 'JAR-Compute', timeoutMs = 240000, retryDelayMs = 400 }) {
+  constructor({ baseUrl, getKey, fetchImpl = globalThis.fetch, userAgent = 'JAR-Compute', timeoutMs = 240000, retryDelayMs = 400, now = Date.now }) {
     this.baseUrl = parseCoordinatorUrl(baseUrl);
     this.getKey = getKey;
     this.fetch = fetchImpl;
     this.userAgent = userAgent;
     this.timeoutMs = timeoutMs; // a cold cloud GPU can take a while to start
     this.retryDelayMs = retryDelayMs;
+    this.now = now;
+    this._lastWarmAt = -Infinity;
   }
 
   async _post(body, { key, headers = {}, signal, timeoutMs = this.timeoutMs }) {
@@ -71,6 +73,7 @@ export class VoiceApi {
     if (!res.ok) throw await this._fail(res);
     const data = await res.json().catch(() => null);
     if (typeof data?.text !== 'string') throw new ApiError('server', 'The transcription service sent an unreadable reply.');
+    this._lastWarmAt = this.now();
     return {
       text: data.text,
       language: languageCode(data.language),
@@ -78,6 +81,27 @@ export class VoiceApi {
       backend: res.headers.get('x-jar-backend') || data.backend || '',
       latencyMs: Date.now() - t0,
     };
+  }
+
+  /** Best-effort hint when dictation begins so the server/GPU wakes before speech ends. */
+  async warm({ minIntervalMs = 15000 } = {}) {
+    const t = this.now();
+    if (t - this._lastWarmAt < minIntervalMs) return false;
+    let key;
+    try { key = await this.getKey(); } catch { return false; }
+    if (!key) return false;
+    this._lastWarmAt = t;
+    try {
+      const res = await this.fetch(`${this.baseUrl}/v1/audio/warmup`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'User-Agent': this.userAgent },
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
   }
 
   /** Checks a key without sending audio: the server authenticates before it looks at the upload. */

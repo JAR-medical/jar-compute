@@ -13,7 +13,7 @@ function setup(t, { replies = [], audio = {}, settings = {}, app = { id: 'com.ap
   const store = new VoiceStore(dir);
   store.updateSettings(settings);
   const clock = { t: Date.now() };
-  const calls = { api: [], inserted: [], recorder: [], notices: [] };
+  const calls = { api: [], warm: 0, inserted: [], recorder: [], notices: [] };
   const c = new DictationController({
     store,
     now: () => clock.t,
@@ -24,6 +24,7 @@ function setup(t, { replies = [], audio = {}, settings = {}, app = { id: 'com.ap
       discard: async () => { calls.recorder.push('discard'); },
     },
     api: {
+      warm: async () => { calls.warm++; return true; },
       transcribe: async (req) => {
         calls.api.push(req);
         const next = replies.length > 1 ? replies.shift() : replies[0];
@@ -246,4 +247,26 @@ test('recording stops by itself at the time limit', async (t) => {
   await new Promise((r) => setTimeout(r, 60));
   await c.queue;
   assert.equal(calls.inserted.length, 1);
+});
+
+test('server warmup runs on hands-free immediately and on hold only after the tap window', async (t) => {
+  const hands = setup(t, { replies: [{ text: 'Hi.' }] });
+  hands.c.toggleHands();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(hands.calls.warm, 1);
+  hands.c.toggleHands();
+  await hands.c.queue;
+
+  const cancelled = setup(t, { replies: [{ text: 'x' }] });
+  cancelled.c.handle({ ev: 'down', id: 'ptt' });
+  cancelled.c.handle({ ev: 'other' });
+  await new Promise((r) => setTimeout(r, 240));
+  assert.equal(cancelled.calls.warm, 0);
+
+  const hold = setup(t, { replies: [{ text: 'Held.' }] });
+  hold.c.handle({ ev: 'down', id: 'ptt' });
+  await new Promise((r) => setTimeout(r, 240));
+  assert.equal(hold.calls.warm, 1);
+  hold.c.finish();
+  await hold.c.queue;
 });
