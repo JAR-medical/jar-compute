@@ -1,0 +1,72 @@
+import { autoUpdater as systemUpdater, AppImageUpdater, Provider, DebUpdater } from 'electron-updater';
+import { releases, readUpdate, updateKey } from '../shared/update-feed.mjs';
+
+export function startUpdates(report) {
+  if (!JAR_UPDATE_KEY) return null;
+  const key = updateKey(JAR_UPDATE_KEY);
+  const autoUpdater = process.platform === 'linux' && process.env.APPIMAGE
+    ? new AppImageUpdater() : systemUpdater;
+  const platform = autoUpdater instanceof DebUpdater ? 'deb' : process.platform;
+  class SignedProvider extends Provider {
+    constructor(_options, _updater, runtime) { super(runtime); }
+    async getLatestVersion() {
+      const response = await fetch(releases + '/latest/download/updates.json', {
+        signal: AbortSignal.timeout(20000), credentials: 'omit',
+      });
+      if (!response.ok) throw new Error('Release unavailable');
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of response.body) {
+        size += chunk.length;
+        if (size > 65536) throw new Error('Release manifest too large');
+        chunks.push(chunk);
+      }
+      return readUpdate(JSON.parse(Buffer.concat(chunks).toString()), key, platform + '-' + process.arch);
+    }
+    resolveFiles(info) {
+      return info.files.map(file => ({ url: new URL(file.url), info: file }));
+    }
+  }
+
+  autoUpdater.logger = null;
+  autoUpdater.allowDowngrade = false;
+  autoUpdater.allowPrerelease = false;
+  autoUpdater.disableDifferentialDownload = true;
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.setFeedURL({ provider: 'custom', updateProvider: SignedProvider });
+  let busy = false;
+  let ready = false;
+  autoUpdater.on('error', () => report('Update failed · retry later'));
+  autoUpdater.on('update-downloaded', () => {
+    ready = true;
+    report('Update ready · installs on quit');
+  });
+  async function check() {
+    if (busy || ready) return;
+    busy = true;
+    try {
+      report('Checking for updates…');
+      const result = await autoUpdater.checkForUpdates();
+      if (result?.downloadPromise) {
+        report('Downloading update…');
+        await result.downloadPromise;
+      } else {
+        report(result ? 'Up to date' : 'Updates unavailable');
+      }
+    } catch {
+      report('Update failed · retry later');
+    } finally {
+      busy = false;
+    }
+  }
+  const timer = setInterval(check, 6 * 60 * 60 * 1000);
+  void check();
+  return {
+    check,
+    stop() {
+      clearInterval(timer);
+      autoUpdater.autoInstallOnAppQuit = false;
+    },
+  };
+}

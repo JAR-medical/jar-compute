@@ -1,0 +1,229 @@
+name: Build & Release J.A.R. Compute
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  test-and-build:
+    name: Build (${{ matrix.platform }} ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: mac
+            arch: arm64
+            dist_cmd: npx electron-builder --mac dmg zip --arm64
+          - os: macos-15-intel
+            platform: mac
+            arch: x64
+            dist_cmd: npx electron-builder --mac dmg zip --x64
+          - os: windows-latest
+            platform: win
+            arch: x64
+            dist_cmd: npx electron-builder --win nsis --x64
+          - os: ubuntu-24.04
+            platform: linux
+            arch: x64
+            dist_cmd: npx electron-builder --linux AppImage deb --x64
+          - os: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            dist_cmd: npx electron-builder --linux AppImage deb --arm64
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Require client-only source for releases
+        if: github.ref_type == 'tag'
+        run: node scripts/check-client.mjs
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Ensure Electron binary is present
+        run: node node_modules/electron/install.js
+
+      - name: Bundle signed update client
+        env:
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+        run: npm run build:updater
+
+      - name: Compile WASI neural-network trainer
+        run: npm run build:wasm
+
+      - name: Compile native Linux Landlock + seccomp sandbox helper
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc ffmpeg
+          mkdir -p sandbox/bin
+          gcc -O2 -Wall -Wextra -o sandbox/bin/jar-sandbox-linux-${{ matrix.arch }} sandbox/linux/jar-sandbox-linux.c
+
+      - name: Compile Windows AppContainer + Job Object sandbox helper (x64)
+        if: matrix.platform == 'win'
+        shell: cmd
+        run: |
+          if not exist sandbox\bin mkdir sandbox\bin
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSDIR=%%i
+          echo Found Visual Studio at %VSDIR%
+          call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat"
+          cl /O2 /W3 /Fe:sandbox\bin\jar-sandbox-win-x64.exe sandbox\windows\jar-sandbox-win.c userenv.lib advapi32.lib
+
+      - name: Test application and native sandbox
+        run: npm test
+
+      - name: Package development installers
+        if: github.ref_type != 'tag'
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          build_flags=(--publish never)
+          if [ "${{ matrix.platform }}" = "mac" ]; then
+            build_flags+=(-c.mac.identity=null)
+          fi
+          ${{ matrix.dist_cmd }} "${build_flags[@]}"
+
+      - name: Package Apple Developer ID release
+        if: github.ref_type == 'tag' && matrix.platform == 'mac'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          : "${CSC_LINK:?Apple Developer ID Application certificate required}"
+          : "${APPLE_ID:?Apple notarization account required}"
+          : "${APPLE_APP_SPECIFIC_PASSWORD:?Apple notarization password required}"
+          : "${APPLE_TEAM_ID:?Apple Developer Team ID required}"
+          ${{ matrix.dist_cmd }} --publish never -c.forceCodeSigning=true -c.dmg.sign=true
+
+          dmg="build/release/JAR-Compute-macOS-${{ matrix.arch }}.dmg"
+          zip="build/release/JAR-Compute-macOS-${{ matrix.arch }}.zip"
+          codesign --verify --strict "$dmg"
+          xcrun notarytool submit "$dmg" --wait --output-format json \
+            --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" |
+            jq -e '.status == "Accepted"'
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+
+          verify_dir=$(mktemp -d)
+          trap 'rm -rf -- "$verify_dir"' EXIT
+          ditto -x -k "$zip" "$verify_dir"
+          app="$verify_dir/J.A.R. Compute.app"
+          codesign --verify --deep --strict "$app"
+          codesign --display --verbose=4 "$app" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+
+      - name: Package signed Windows release
+        if: github.ref_type == 'tag' && matrix.platform == 'win'
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if (-not $env:WIN_CSC_LINK) { throw 'Trusted Windows code-signing credential required' }
+          ${{ matrix.dist_cmd }} --publish never -c.forceCodeSigning=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $paths = @(
+            'build/release/JAR-Compute-Windows-${{ matrix.arch }}.exe',
+            'build/release/win-unpacked/J.A.R. Compute.exe',
+            'build/release/win-unpacked/resources/sandbox/bin/jar-sandbox-win-${{ matrix.arch }}.exe'
+          )
+          $signature = Get-AuthenticodeSignature -LiteralPath $paths[0]
+          if ($signature.Status -ne 'Valid') { throw 'Windows installer has no trusted signature' }
+          foreach ($file in $paths) {
+            $signedFile = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signedFile.Status -ne 'Valid' -or -not $signedFile.TimeStamperCertificate -or
+                $signedFile.SignerCertificate.Thumbprint -ne $signature.SignerCertificate.Thumbprint) {
+              throw "Trusted, timestamped publisher signature required for $file"
+            }
+          }
+          Write-Host "Verified Windows publisher $($signature.SignerCertificate.Subject)"
+
+      - name: Package Linux release
+        if: github.ref_type == 'tag' && matrix.platform == 'linux'
+        run: ${{ matrix.dist_cmd }} --publish never
+
+      - name: Smoke-test packaged binary & OS sandbox
+        shell: bash
+        run: node scripts/smoke-test-packaged.mjs
+
+      - name: List built artifacts
+        shell: bash
+        run: ls -lh build/release/
+
+      - name: Upload built installers
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: installers-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            build/release/*.dmg
+            build/release/*.zip
+            build/release/*.exe
+            build/release/*.AppImage
+            build/release/*.deb
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release + SHA-256 Checksums
+    permissions:
+      contents: write
+    needs: test-and-build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Verify the production login protocol
+        run: node scripts/check-coordinator.mjs
+
+      - name: Sign release manifest
+        env:
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: node scripts/sign-updates.mjs
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: artifacts
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          name: J.A.R. Compute ${{ github.ref_name }}
+          files: artifacts/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true

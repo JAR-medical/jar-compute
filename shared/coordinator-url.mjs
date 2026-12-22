@@ -1,0 +1,10 @@
+// Plain HTTP is only supported for a local development coordinator.
+export function parseCoordinatorUrl(value) {
+  const url = new URL(value);
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  if (url.username || url.password || url.search || url.hash ||
+      (url.protocol !== 'https:' && !(local && url.protocol === 'http:'))) {
+    throw new Error('Use an HTTPS coordinator URL or a local development address.');
+  }
+  return url.href.replace(/\/+$/, '');
+}
