@@ -58,8 +58,10 @@ After restarting, use Settings → JAR Compute to check your access again.
 
 ## Updates
 
-Signed releases starting with 1.5.0 check for stable updates at startup and every six hours.
-Use the tray menu to check manually. Quit the app from the tray to apply a downloaded update.
+Desktop versions starting with 1.5.0 check a signed update manifest at startup and every six hours.
+Windows and Linux install verified updates on quit. Macs running v1.6.0 and v1.7.0 download and verify
+the disk image automatically. Finish installation in Finder. Use the tray menu to check manually.
+Windows lacks a publisher certificate and the Mac app lacks notarization. OS warnings are possible.
 Linux package installation may request system authorization. Older installations need a one-time manual upgrade.
 
 ## Development

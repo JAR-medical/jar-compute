@@ -41,6 +41,11 @@ test('release signer and client agree on all seven targets and reject altered or
     assert.equal(info.path, releases + '/download/v1.5.0/' + name);
     assert.equal(info.sha512, createHash('sha512').update(name).digest('base64'));
   }
+  for (const arch of ['arm64', 'x64']) {
+    const info = readUpdate(manifest, key, 'darwin-' + arch, true);
+    assert.equal(info.path, releases + '/download/v1.5.0/JAR-Compute-macOS-' + arch + '.dmg');
+  }
+  assert.throws(() => readUpdate(manifest, key, 'win32-x64', true));
   const linuxDir = path.join(cwd, 'linux');
   fs.mkdirSync(path.join(linuxDir, 'artifacts'), { recursive: true });
   fs.copyFileSync(path.join(cwd, 'package.json'), path.join(linuxDir, 'package.json'));
@@ -110,4 +115,52 @@ test('bundled updater checks the public feed without credentials and rejects uns
   manifest.payload = payload.replace('1.4.0', '2.0.0');
   await updater.check();
   assert.match(statuses.at(-1), /Update failed/);
+});
+
+test('Mac preview verifies an upgrade before offering it, reuses it and rejects corrupted downloads', async t => {
+  const { EventEmitter } = await import('node:events');
+  const { startMacUpdates } = await import('../app/mac-update.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-mac-preview-'));
+  t.after(() => fs.rmSync(dir, {recursive:true,force:true}));
+  const file = {url: releases + '/download/v1.7.0/JAR-Compute-macOS-arm64.dmg',
+    size: 2, sha512: createHash('sha512').update('ok').digest('base64')};
+  let version = '1.6.0', body = 'ok', prompts = 0, downloads = 0, revealed = '', quit = false;
+  const session = { fromPartition() {
+    const ses = new EventEmitter();
+    ses.downloadURL = url => {
+      downloads++;
+      const item = Object.assign(new EventEmitter(), {
+        getURLChain: () => [url], getTotalBytes: () => 2,
+        setSavePath: path => fs.writeFileSync(path, body),
+      });
+      ses.emit('will-download', {}, item);
+      item.emit('done', {}, 'completed');
+    };
+    return ses;
+  }};
+  const statuses = [];
+  const updater = startMacUpdates(s => statuses.push(s), async () => ({version,files:[file]}), {
+    app: { getVersion: () => '1.6.0', getPath: () => dir, quit: () => { quit=true; } },
+    session, shell: { showItemInFolder: path => { revealed=path; } },
+    dialog: { showMessageBox: async () => ({response: ++prompts === 1 ? 1 : 0}) },
+  });
+  t.after(() => updater.stop());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(statuses.at(-1),'Up to date');
+  version = '1.5.0';
+  await updater.check();
+  assert.equal(downloads,0);
+  version = '1.7.0';
+  body = 'no';
+  await updater.check();
+  assert.match(statuses.at(-1), /failed/);
+  assert.equal(prompts,0);
+  body = 'ok';
+  await updater.check();
+  assert.equal(prompts,1);
+  assert.equal(quit,false);
+  await updater.check();
+  assert.equal(downloads,2);
+  assert.equal(quit,true);
+  assert.equal(fs.readFileSync(revealed,'utf8'),'ok');
 });
