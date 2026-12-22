@@ -4,7 +4,8 @@
  * Linux linux-unpacked) right after electron-builder finishes:
  *   1. Verifies all extraResources & unpacked official J.A.R. Medical assets exist.
  *   2. Verifies ESM imports from inside app.asar resolve cleanly (prevents ERR_MODULE_NOT_FOUND).
- *   3. Runs a real signed-format WASI neural-network training shard using the packaged
+ *   3. Starts the native dictation helper from the package.
+ *   4. Runs a real signed-format WASI neural-network training shard using the packaged
  *      Electron binary itself inside the native OS kernel sandbox (Seatbelt / AppContainer / Landlock).
  */
 import fs from 'node:fs';
@@ -12,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { helperBinary } from '../app/voice/helper.mjs';
 import { releasePublicKey } from '../shared/update-feed.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -68,6 +70,8 @@ const extraFiles = [
   'sandbox/macos/worker.sb.tmpl',
   'wasm-trainer/dist/jar-trainer.wasm',
 ];
+const voiceHelper = path.basename(helperBinary({ rootDir }));
+extraFiles.push(`voice-helper/${voiceHelper}`);
 if (process.platform === 'linux') extraFiles.push(`sandbox/bin/jar-sandbox-linux-${process.arch}`);
 if (process.platform === 'win32') extraFiles.push(`sandbox/bin/jar-sandbox-win-${process.arch}.exe`);
 const requiredRelative = ['app.asar', ...assets.map((file) => `app.asar.unpacked/${file}`), ...extraFiles];
@@ -111,6 +115,7 @@ if (process.env.GITHUB_REF_TYPE === 'tag' &&
 verifyTree(path.join(resDir, 'app.asar.unpacked'), ${JSON.stringify(assets)});
 verifyTree(path.join(resDir, 'sandbox'), ${JSON.stringify(extraFiles.filter((file) => file.startsWith('sandbox/')).map((file) => file.slice('sandbox/'.length)))});
 verifyTree(path.join(resDir, 'wasm-trainer'), ['dist/jar-trainer.wasm']);
+verifyTree(path.join(resDir, 'voice-helper'), [${JSON.stringify(voiceHelper)}]);
 const imp = (rel) => import(pathToFileURL(path.join(asarDir, rel)).href);
 
 const [runner, proto, sbAuthMod, supervisorMod, storeMod, telemetryMod, uninstallMod, autostartMod] = await Promise.all([
@@ -130,6 +135,19 @@ if (typeof storeMod.ConfigStore !== 'function') throw new Error('ConfigStore mis
 if (typeof telemetryMod.collectResourceTelemetry !== 'function') throw new Error('collectResourceTelemetry missing');
 if (typeof uninstallMod.performCleanUninstall !== 'function') throw new Error('performCleanUninstall missing');
 if (typeof autostartMod.setAutostart !== 'function') throw new Error('setAutostart missing');
+
+// Dictation: every module that works without a window, and the native helper from its packaged place.
+const voiceModules = ${JSON.stringify(build.files.filter((file) => file.startsWith('app/voice/') && file !== 'app/voice/index.mjs'))};
+await Promise.all(voiceModules.map(imp));
+const { VoiceHelper, helperBinary } = await imp('app/voice/helper.mjs');
+const helper = new VoiceHelper({ binary: helperBinary({ resourcesPath: resDir, packaged: true }) });
+const helperStatus = await new Promise((resolve, reject) => {
+  setTimeout(() => reject(new Error('Voice helper did not start')), 15000).unref();
+  helper.once('status', resolve);
+  helper.start();
+});
+helper.stop();
+if (!helperStatus.running) throw new Error('Voice helper is not usable: ' + JSON.stringify(helperStatus));
 
 const caps = runner.detectSandboxCapabilities();
 if (!caps.osSandboxActive) {

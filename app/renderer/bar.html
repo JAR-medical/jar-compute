@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self';">
+  <title>J.A.R. dictation bar</title>
+  <link rel="stylesheet" href="bar.css">
+</head>
+<body>
+  <div id="stage">
+    <div id="toast" role="status" hidden>
+      <span id="toastText"></span>
+      <button type="button" id="toastAction" hidden></button>
+      <button type="button" id="toastClose" aria-label="Dismiss">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>
+      </button>
+    </div>
+    <div id="tip" aria-hidden="true"></div>
+    <div id="pill" data-phase="idle" role="button" aria-label="Start dictating">
+      <button type="button" id="cancel" aria-label="Cancel dictation">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>
+      </button>
+      <div id="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <button type="button" id="finish" aria-label="Finish dictation"><b></b></button>
+    </div>
+  </div>
+  <script type="module" src="bar.js"></script>
+</body>
+</html>

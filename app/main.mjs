@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -5,6 +6,7 @@ import {
   app,
   BrowserWindow,
   Menu,
+  Notification,
   Tray,
   dialog,
   ipcMain,
@@ -12,11 +14,12 @@ import {
   powerMonitor,
   shell,
 } from 'electron';
-import { ConfigStore } from './store.mjs';
-import { setAutostart } from './autostart.mjs';
+import { ConfigStore, DEFAULT_COORDINATOR_URL, PRODUCTION_COORDINATOR } from './store.mjs';
+import { registerAppImage, setAutostart } from './autostart.mjs';
 import { ComputeSupervisor, computeUntilTomorrowMs } from './supervisor.mjs';
 import { collectResourceTelemetry } from './telemetry.mjs';
 import { performCleanUninstall } from './uninstall.mjs';
+import { createVoice } from './voice/index.mjs';
 import {
   DEFAULT_MODEL_SHAPE,
   POSTPONE_PRESETS_MS,
@@ -37,6 +40,7 @@ const assetsDir = fs.existsSync(unpackedAssetsDir) ? unpackedAssetsDir : rawAsse
 let mainWindow = null;
 let tray = null;
 let supervisor = null;
+let voice = null;
 let store = null;
 let userDataDir = null;
 let isQuitting = false;
@@ -59,8 +63,16 @@ process.on('uncaughtException', (err) => {
 });
 
 const gotLock = app.requestSingleInstanceLock();
+const wayland = process.platform === 'linux' && process.env.XDG_SESSION_TYPE === 'wayland';
+// Wayland doesn't let an app place its windows or keep them on top, which the dictation bar needs.
+// XWayland does, but it can only be chosen on the command line.
+const restarting = gotLock && wayland && Boolean(process.env.DISPLAY) && !process.argv.some((arg) => arg.startsWith('--ozone-platform'));
 if (!gotLock) {
   app.quit();
+} else if (restarting) {
+  app.releaseSingleInstanceLock();
+  spawn(process.env.APPIMAGE || process.execPath, [...process.argv.slice(1), '--ozone-platform=x11'], { detached: true, stdio: 'ignore' }).unref();
+  app.exit(0);
 }
 
 function resolveBundledWasmPath() {
@@ -73,7 +85,7 @@ function resolveBundledWasmPath() {
 
 function loadTrayIcon(state) {
   let variant = 'standby';
-  if (state === WORKER_STATES.COMPUTING) {
+  if (state === WORKER_STATES.COMPUTING || voice?.controller.getState().phase === 'recording') {
     variant = 'active';
   } else if (state === WORKER_STATES.STOPPED) {
     variant = 'stopped';
@@ -133,7 +145,7 @@ async function promptAndUninstall() {
     title: 'Uninstall J.A.R. Compute',
     message: 'Remove J.A.R. Compute from this computer?',
     detail:
-      'This will immediately stop any compute task, disable login autostart, delete the isolated sandbox folder and local settings, and remove the app.',
+      'This deletes your dictation history, dictionary, snippets and notes, stops any compute task, disables login autostart, deletes the isolated sandbox folder and local settings, and removes the app.',
     buttons: ['Cancel', 'Uninstall J.A.R. Compute'],
     defaultId: 0,
     cancelId: 0,
@@ -144,6 +156,7 @@ async function promptAndUninstall() {
   isQuitting = true;
   stopTelemetryLoop();
   updates?.stop();
+  await voice.destroy(); // its files are deleted next
   const outcome = await performCleanUninstall({
     electronApp: app,
     shell,
@@ -167,35 +180,23 @@ async function promptAndUninstall() {
 
 function refreshTray(snap) {
   if (!tray) return;
+  const dictating = voice.controller.getState().phase === 'recording';
   tray.setImage(loadTrayIcon(snap.state));
-  tray.setToolTip(`J.A.R. Compute — ${statusLabelForTray(snap)}`);
+  tray.setToolTip(dictating ? 'J.A.R. Compute — Dictating'
+    : snap.consentAccepted ? `J.A.R. Compute — ${statusLabelForTray(snap)}` : 'J.A.R. Compute');
 
   const canControl = snap.consentAccepted && snap.signedIn;
   const isPaused =
     snap.state === WORKER_STATES.STOPPED || snap.state === WORKER_STATES.POSTPONED;
 
-  const menu = Menu.buildFromTemplate([
-    { label: `J.A.R. Compute — ${statusLabelForTray(snap)}`, enabled: false },
-    { type: 'separator' },
-    {
-      label: 'Open Dashboard',
-      click: () => showWindow(),
-    },
+  const computeMenu = [
+    { label: statusLabelForTray(snap), enabled: false },
+    { label: 'Open Compute', click: () => showWindow('compute') },
     { type: 'separator' },
     {
       label: 'Stop Current Process',
       enabled: canControl && snap.state !== WORKER_STATES.STOPPED,
       click: () => supervisor.stopCurrentProcess(),
-    },
-    {
-      label: 'Pause for 4 Hours',
-      enabled: canControl,
-      click: () => supervisor.postpone(POSTPONE_PRESETS_MS['4h'], '4h'),
-    },
-    {
-      label: 'Pause for 12 Hours',
-      enabled: canControl,
-      click: () => supervisor.postpone(POSTPONE_PRESETS_MS['12h'], '12h'),
     },
     {
       label: 'Pause for…',
@@ -210,7 +211,7 @@ function refreshTray(snap) {
           click: () => supervisor.postpone(computeUntilTomorrowMs(), 'tomorrow'),
         },
         { type: 'separator' },
-        { label: 'Custom hours (open Dashboard)…', click: () => showWindow() },
+        { label: 'Custom hours…', click: () => showWindow('compute') },
       ],
     },
     {
@@ -218,32 +219,29 @@ function refreshTray(snap) {
       visible: canControl && isPaused,
       click: () => supervisor.resume(),
     },
+  ];
+
+  const menu = Menu.buildFromTemplate([
+    { label: 'Open J.A.R. Compute', click: () => showWindow() },
     { type: 'separator' },
-    {
-      label: 'Start automatically at login',
-      type: 'checkbox',
-      checked: Boolean(snap.autostartEnabled),
-      enabled: canControl,
-      click: (item) => supervisor.updateSettings({ autostartEnabled: item.checked }),
-    },
-    {
-      label: updateStatus, enabled: false,
-    },
-    {
-      label: 'Check for updates', enabled: Boolean(updates),
-      click: () => updates?.check(),
-    },
-    {
-      label: 'Uninstall J.A.R. Compute…',
-      click: () => promptAndUninstall(),
-    },
+    { label: dictating ? 'Finish Dictation' : 'Start Dictation', click: () => voice.controller.toggleHands() },
+    { label: 'Paste Last Dictation', click: () => voice.controller.pasteLast() },
+    { label: 'Scratchpad', click: () => voice.openScratchpad() },
+    { type: 'separator' },
+    snap.consentAccepted
+      ? { label: 'Compute', submenu: computeMenu }
+      : { label: 'Compute: off', click: () => showWindow('compute') },
+    { type: 'separator' },
+    { label: 'Settings…', click: () => voice.openSettings('general') },
+    { label: updateStatus, enabled: false },
+    { label: 'Check for updates', enabled: Boolean(updates), click: () => updates?.check() },
     { type: 'separator' },
     {
       label: 'Quit J.A.R. Compute',
       click: async () => {
         isQuitting = true;
         stopTelemetryLoop();
-        await supervisor.destroy();
+        await supervisor.destroy(); // ends the compute session on the server
         app.quit();
       },
     },
@@ -281,27 +279,29 @@ async function emitTelemetryAndReschedule() {
   } catch {}
 }
 
-function showWindow() {
+function showWindow(page = null) {
   if (!mainWindow || mainWindow.isDestroyed()) {
-    createWindow({ showWhenReady: true });
+    createWindow({ showWhenReady: true, page });
     return;
   }
+  if (page) mainWindow.webContents.send('voice:open', { page });
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
   emitTelemetryAndReschedule();
 }
 
-function createWindow({ showWhenReady = true } = {}) {
+function createWindow({ showWhenReady = true, page = null } = {}) {
   const appIcon = nativeImage.createFromPath(path.join(assetsDir, 'icon.png'));
   mainWindow = new BrowserWindow({
-    width: 740,
-    height: 820,
-    minWidth: 580,
-    minHeight: 640,
+    width: 1080,
+    height: 740,
+    minWidth: 860,
+    minHeight: 600,
     title: 'J.A.R. Compute',
     icon: appIcon.isEmpty() ? undefined : appIcon,
-    backgroundColor: '#0e1013',
+    backgroundColor: '#f4f1ea',
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' } : {}),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -331,13 +331,30 @@ function createWindow({ showWhenReady = true } = {}) {
   });
 
   mainWindow.on('close', (event) => {
-    if (!isQuitting && store?.get().consentAccepted) {
+    if (isQuitting) return;
+    if (staysInBackground()) {
       event.preventDefault();
       mainWindow.hide();
-    }
+    } else setImmediate(() => app.quit()); // before setup is finished there is nothing to keep running
   });
 
-  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'), page ? { hash: page } : {});
+}
+
+const staysInBackground = () => voice.store.settings.onboarded || store.get().consentAccepted;
+
+/** macOS needs the Edit menu for copy and paste. Elsewhere the menu bar would only take up space. */
+function createAppMenu() {
+  if (process.platform !== 'darwin') return Menu.setApplicationMenu(null);
+  return Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: app.name, submenu: [
+      { role: 'about' }, { type: 'separator' },
+      { label: 'Settings…', accelerator: 'Command+,', click: () => voice.openSettings('general') }, { type: 'separator' },
+      { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
+    ] },
+    { role: 'editMenu' },
+    { role: 'windowMenu' },
+  ]));
 }
 
 async function runOfflineSandboxSelfTest() {
@@ -389,10 +406,18 @@ async function runOfflineSandboxSelfTest() {
   };
 }
 
-app.on('second-instance', () => showWindow());
+app.on('second-instance', (_event, argv) => {
+  // `jar-compute --dictate` starts and stops a dictation, for desktops that only offer their own shortcuts.
+  if (argv.includes('--dictate')) voice?.controller.toggleHands();
+  else showWindow();
+});
 app.on('activate', () => showWindow());
 
+/** Development builds never register themselves for login. */
+const applyAutostart = (enabled) => (app.isPackaged ? setAutostart(app, enabled) : undefined);
+
 app.whenReady().then(() => {
+  if (!gotLock || restarting) return;
   userDataDir = path.join(app.getPath('userData'), 'JARCompute');
   const sandboxBaseDir = path.join(userDataDir, 'sandbox');
   store = new ConfigStore(userDataDir, { desktop: true });
@@ -408,7 +433,6 @@ app.whenReady().then(() => {
     nodeExecutable: process.execPath,
     supabaseUrl: DEFAULT_SUPABASE_URL,
     supabasePublishableKey: DEFAULT_SUPABASE_PUBLISHABLE_KEY,
-    onAutostartChange: (enabled) => setAutostart(app, enabled),
     openSignInUrl: async (value) => {
       const url = new URL(value);
       if (url.origin !== 'https://office.jar-medical.tech' || url.username || url.password) {
@@ -426,9 +450,29 @@ app.whenReady().then(() => {
     process.argv.includes('--autostart') ||
     Boolean(loginSettings.wasOpenedAtLogin || loginSettings.wasOpenedAsHidden);
   const initialSnap = supervisor.getSnapshot();
-  const shouldShow = !initialSnap.signedIn || !startedAtLogin;
 
-  createWindow({ showWhenReady: shouldShow });
+  const firstVoiceStart = !fs.existsSync(path.join(userDataDir, 'voice', 'voice.json'));
+  voice = createVoice({
+    rootDir, userDataDir, wayland, applyAutostart, log: appendAppLog,
+    apiBaseUrl: app.isPackaged ? PRODUCTION_COORDINATOR : DEFAULT_COORDINATOR_URL,
+    getHub: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
+    showHub: () => showWindow(),
+    onChange: () => refreshTray(supervisor.getSnapshot()),
+  });
+  // Launching at login used to be a compute setting. Keep what the user had chosen.
+  const { consentAccepted, autostartEnabled } = store.get();
+  if (firstVoiceStart && consentAccepted) voice.store.updateSettings({ launchAtLogin: autostartEnabled });
+  if (voice.store.settings.launchAtLogin) applyAutostart(true); // the app may have been moved
+  if (wayland) registerAppImage(userDataDir, path.join(assetsDir, 'icon.png'));
+
+  createAppMenu();
+  createWindow({ showWhenReady: !startedAtLogin || !voice.store.settings.onboarded });
+  voice.start();
+  if (startedAtLogin && voice.store.settings.onboarded && consentAccepted && !initialSnap.signedIn && Notification.isSupported()) {
+    const note = new Notification({ title: 'Compute is waiting for you', body: 'Sign in to continue lending spare compute. Dictation is ready.', silent: true });
+    note.on('click', () => showWindow('compute'));
+    note.show();
+  }
 
   tray = new Tray(loadTrayIcon(supervisor.state));
   tray.on('click', () => {
@@ -510,12 +554,6 @@ app.whenReady().then(() => {
   authenticated('jar:sandbox-self-test', () => runOfflineSandboxSelfTest());
   authenticated('jar:open-sandbox-folder', () => shell.openPath(supervisor.sandboxBaseDir));
   ipcMain.handle('jar:uninstall', () => promptAndUninstall());
-  ipcMain.handle('jar:quit', async () => {
-    isQuitting = true;
-    stopTelemetryLoop();
-    await supervisor.destroy();
-    app.quit();
-  });
 
   refreshTray(initialSnap);
   supervisor.start();
@@ -533,11 +571,8 @@ app.whenReady().then(() => {
 app.on('before-quit', async () => {
   isQuitting = true;
   stopTelemetryLoop();
+  void voice?.destroy();
   if (supervisor) await supervisor.destroy();
 });
 
-app.on('window-all-closed', () => {
-  if (!store?.get().consentAccepted) {
-    app.quit();
-  }
-});
+app.on('window-all-closed', () => {}); // the app lives in the menu bar or system tray

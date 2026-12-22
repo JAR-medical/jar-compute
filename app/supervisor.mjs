@@ -632,7 +632,7 @@ export class ComputeSupervisor extends EventEmitter {
         cpus: os.cpus().length,
         totalMemMb: Math.round(os.totalmem() / (1024 * 1024)),
         sandboxMode: this.sandboxInfo.osSandbox,
-        appVersion: '1.5.0',
+        appVersion: '1.6.0',
         capabilities: this._getCapabilities(cfg),
       }),
       redirect: 'error',

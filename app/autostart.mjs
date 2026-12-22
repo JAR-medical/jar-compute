@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { LINUX_APP_ID } from './voice/shortcuts.mjs';
 
 function escapeXml(str) {
   return String(str)
@@ -9,6 +10,26 @@ function escapeXml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+/** The launcher file an AppImage doesn't install by itself. */
+export function appImageLauncher() {
+  return path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'applications', `${LINUX_APP_ID}.desktop`);
+}
+
+/** Wayland desktops only grant shortcuts to an app that has a launcher, so an AppImage writes its own. */
+export function registerAppImage(userDataDir, icon) {
+  if (process.platform !== 'linux' || !process.env.APPIMAGE) return;
+  try {
+    const iconCopy = path.join(userDataDir, 'icon.png');
+    fs.copyFileSync(icon, iconCopy);
+    const content = [
+      '[Desktop Entry]', 'Type=Application', 'Name=J.A.R. Compute', 'Comment=Voice dictation for every app',
+      `Exec="${process.env.APPIMAGE}" %U`, `Icon=${iconCopy}`, 'Terminal=false', `StartupWMClass=${LINUX_APP_ID}`, 'Categories=Utility;', '',
+    ].join('\n');
+    fs.mkdirSync(path.dirname(appImageLauncher()), { recursive: true });
+    fs.writeFileSync(appImageLauncher(), content, { mode: 0o644 });
+  } catch {} // without it, the desktop may refuse the shortcuts and the app says so
 }
 
 /**
@@ -94,12 +115,12 @@ export function setAutostart(electronApp, enabled) {
         'Type=Application',
         'Version=1.0',
         'Name=J.A.R. Compute',
-        'Comment=Sandboxed scientific research compute for J.A.R. Medical',
+        'Comment=Voice dictation for every app',
         `Exec="${execPath}" --autostart`,
         'Icon=jar-compute',
         'Terminal=false',
         'X-GNOME-Autostart-enabled=true',
-        'Categories=Science;Utility;',
+        'Categories=Utility;',
         '',
       ].join('\n');
       fs.writeFileSync(desktopFile, content, { mode: 0o644 });

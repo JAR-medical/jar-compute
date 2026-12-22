@@ -1,4 +1,12 @@
-const $ = (id) => document.getElementById(id);
+/** Optional tab: lend spare compute to research. Nothing runs before consent and sign-in. */
+import { $, confirmDialog } from './ui.js';
+
+const listeners = new Set();
+/** Tells the sidebar whether compute is off, waiting for sign-in or running. */
+export function onComputeStatus(cb) {
+  listeners.add(cb);
+  if (latestSnapshot) cb(latestSnapshot);
+}
 
 let latestSnapshot = null;
 let latestTelemetry = null;
@@ -49,6 +57,7 @@ function renderTelemetry(t) {
 
 function render(snap) {
   latestSnapshot = snap;
+  for (const cb of listeners) cb(snap);
 
   // Status pill
   const pill = $('statusPill');
@@ -71,7 +80,7 @@ function render(snap) {
     pill.textContent = 'Paused (Battery)';
     pill.classList.add('status-pill--warn');
   } else if (snap.state === 'AWAITING_CONSENT') {
-    pill.textContent = 'Consent Required';
+    pill.textContent = 'Off';
   } else {
     pill.textContent = 'Standby';
     pill.classList.add('status-pill--standby');
@@ -205,7 +214,6 @@ function render(snap) {
   $('sbPath').textContent = snap.sandboxBaseDir;
 
   // Preferences
-  $('prefAutostart').checked = Boolean(snap.autostartEnabled);
   $('prefBattery').checked = Boolean(snap.pauseOnBattery);
   if ($('prefTraining')) $('prefTraining').checked = snap.allowTraining !== false;
   $('prefCpu').value = String(snap.cpuLimitPercent || 50);
@@ -237,11 +245,9 @@ function render(snap) {
 $('consentCheckbox').addEventListener('change', (e) => {
   $('btnAgree').disabled = !e.target.checked;
 });
-$('btnDecline').addEventListener('click', () => window.jarCompute.quitApp());
+$('btnDecline').addEventListener('click', () => { window.location.hash = 'home'; });
 $('btnAgree').addEventListener('click', async () => {
-  const autostart = $('consentAutostartCheckbox').checked;
-  const snap = await window.jarCompute.acceptConsent({ autostart });
-  render(snap);
+  render(await window.jarCompute.acceptConsent({ autostart: false })); // launching at login is an app setting
 });
 
 $('btnSignIn').addEventListener('click', () => window.jarCompute.signIn());
@@ -300,10 +306,7 @@ $('btnSelfTest').addEventListener('click', async () => {
   }
 });
 
-// Preferences & Uninstall
-$('prefAutostart').addEventListener('change', async (e) => {
-  render(await window.jarCompute.updateSettings({ autostartEnabled: e.target.checked }));
-});
+// Preferences
 $('prefBattery').addEventListener('change', async (e) => {
   render(await window.jarCompute.updateSettings({ pauseOnBattery: e.target.checked }));
 });
@@ -317,12 +320,14 @@ $('prefCpu').addEventListener('change', async (e) => {
   render(await window.jarCompute.updateSettings({ cpuLimitPercent: Number(e.target.value) }));
 });
 $('btnRevoke').addEventListener('click', async () => {
+  if (!await confirmDialog({
+    title: 'Turn compute off?', text: 'Running work stops, its temporary files are deleted and you are signed out of compute. Dictation keeps working.', confirm: 'Turn off',
+  })) return;
   const snap = await window.jarCompute.revokeConsent();
   $('consentCheckbox').checked = false;
   $('btnAgree').disabled = true;
   render(snap);
 });
-$('btnUninstall').addEventListener('click', () => window.jarCompute.uninstallApp());
 
 // Live countdown tick
 setInterval(() => {

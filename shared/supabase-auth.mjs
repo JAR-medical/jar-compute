@@ -130,3 +130,59 @@ export async function signOutSupabaseSession({
     });
   } catch {}
 }
+
+async function callAccountRpc(name, body, { accessToken, supabaseUrl, publishableKey, fetchImpl }) {
+  let res;
+  try {
+    res = await fetchImpl(`${parseSupabaseUrl(supabaseUrl)}/rest/v1/rpc/${name}`, {
+      method: 'POST',
+      headers: {
+        apikey: publishableKey,
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'User-Agent': 'JAR-Compute',
+      },
+      body: JSON.stringify(body),
+      redirect: 'error',
+      signal: AbortSignal.timeout(12000),
+    });
+  } catch {
+    throw new Error('Could not reach jar-medical.tech account service.');
+  }
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (/limit-reached/.test(String(payload?.message || ''))) {
+      throw new Error('Your account already has five active API keys. Remove one on jar-medical.tech, then sign in again.');
+    }
+    throw new Error('jar-medical.tech could not create an API key for this app.');
+  }
+  return payload;
+}
+
+/**
+ * Signs in once and exchanges the short-lived session for a personal transcription API key
+ * (the same kind the user can create on jar-medical.tech). The session is ended right after.
+ * `replaceKeyId` revokes the key this device used before, so repeated sign-ins don't pile up.
+ */
+export async function createAccountApiKey({
+  email,
+  password,
+  name,
+  replaceKeyId = null,
+  supabaseUrl = DEFAULT_SUPABASE_URL,
+  publishableKey = DEFAULT_SUPABASE_PUBLISHABLE_KEY,
+  fetchImpl = globalThis.fetch,
+}) {
+  const opts = { supabaseUrl, publishableKey, fetchImpl };
+  const session = await signInWithSupabasePassword({ email, password, ...opts });
+  const auth = { ...opts, accessToken: session.accessToken };
+  try {
+    if (replaceKeyId) await callAccountRpc('revoke_api_key', { p_key_id: replaceKeyId }, auth).catch(() => {});
+    const created = await callAccountRpc('create_api_key', { p_name: String(name || '').slice(0, 60) }, auth);
+    if (!/^jar_sk_[0-9a-f]{40,128}$/.test(created?.key || '')) throw new Error('jar-medical.tech returned an invalid API key.');
+    return { email: session.email, key: created.key, keyId: created.id || null, prefix: created.key.slice(0, 14) };
+  } finally {
+    await signOutSupabaseSession(auth);
+  }
+}

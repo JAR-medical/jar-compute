@@ -1,13 +1,15 @@
 {
   "name": "jar-compute",
   "productName": "J.A.R. Compute",
-  "version": "1.5.0",
-  "description": "Sandboxed cross-platform volunteer scientific compute app for J.A.R. Medical research",
+  "version": "1.6.0",
+  "description": "Voice dictation for every app, with optional sandboxed volunteer compute for J.A.R. Medical research",
   "author": "J.A.R. Medical <kontakt@jar-medical.tech>",
   "license": "MIT",
   "main": "app/main.mjs",
+  "desktopName": "tech.jar_medical.Compute.desktop",
   "scripts": {
     "build:wasm": "node wasm-trainer/build.mjs",
+    "build:voice": "node voice-helper/build.mjs",
     "build:sandbox:linux": "mkdir -p sandbox/bin && gcc -O2 -Wall -Wextra -o sandbox/bin/jar-sandbox-linux-x64 sandbox/linux/jar-sandbox-linux.c",
     "build:sandbox:win": "cl /O2 /W3 /Fe:sandbox/bin/jar-sandbox-win-x64.exe sandbox/windows/jar-sandbox-win.c userenv.lib advapi32.lib",
     "start": "electron .",
@@ -16,9 +18,9 @@
     "dist:win": "electron-builder --win nsis",
     "dist:linux": "electron-builder --linux AppImage deb",
     "build:updater": "node scripts/build-updater.mjs",
-    "predist:win": "npm run build:updater",
-    "predist:linux": "npm run build:updater",
-    "predist:mac": "npm run build:updater"
+    "predist:win": "npm run build:updater && npm run build:voice",
+    "predist:linux": "npm run build:updater && npm run build:voice",
+    "predist:mac": "npm run build:updater && npm run build:voice"
   },
   "devDependencies": {
     "assemblyscript": "^0.28.9",
@@ -40,14 +42,39 @@
       "app/main.mjs",
       "app/updates.bundle.cjs",
       "app/preload.cjs",
+      "app/bar-preload.cjs",
       "app/autostart.mjs",
       "app/store.mjs",
       "app/supervisor.mjs",
       "app/telemetry.mjs",
       "app/uninstall.mjs",
+      "app/renderer/audio.js",
+      "app/renderer/bar.css",
+      "app/renderer/bar.html",
+      "app/renderer/bar.js",
+      "app/renderer/compute.css",
+      "app/renderer/compute.js",
+      "app/renderer/hub.css",
+      "app/renderer/hub.js",
       "app/renderer/index.html",
-      "app/renderer/renderer.js",
-      "app/renderer/styles.css",
+      "app/renderer/insights.js",
+      "app/renderer/notes.js",
+      "app/renderer/onboarding.js",
+      "app/renderer/recorder-worklet.js",
+      "app/renderer/scratchpad.html",
+      "app/renderer/scratchpad.js",
+      "app/renderer/settings.js",
+      "app/renderer/ui.js",
+      "app/voice/api.mjs",
+      "app/voice/apps.mjs",
+      "app/voice/controller.mjs",
+      "app/voice/helper.mjs",
+      "app/voice/index.mjs",
+      "app/voice/insert.mjs",
+      "app/voice/secret.mjs",
+      "app/voice/shortcuts.mjs",
+      "app/voice/store.mjs",
+      "app/voice/text.mjs",
       "app/assets/icon.png",
       "app/assets/logo-horizontal.svg",
       "app/assets/tray-active.png",
@@ -86,6 +113,14 @@
         "filter": [
           "jar-trainer.wasm"
         ]
+      },
+      {
+        "from": "voice-helper/bin",
+        "to": "voice-helper",
+        "filter": [
+          "jar-voice-${os}-${arch}",
+          "jar-voice-${os}-${arch}.exe"
+        ]
       }
     ],
     "dmg": {
@@ -114,7 +149,10 @@
             "x64"
           ]
         }
-      ]
+      ],
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "J.A.R. Compute listens only while you are dictating, to turn your speech into text."
+      }
     },
     "win": {
       "icon": "app/assets/icon.png",
@@ -147,7 +185,7 @@
     },
     "linux": {
       "icon": "app/assets/icon.png",
-      "category": "Science",
+      "category": "Utility",
       "maintainer": "J.A.R. Medical <kontakt@jar-medical.tech>",
       "artifactName": "JAR-Compute-Linux-${arch}.${ext}",
       "target": [
@@ -165,7 +203,8 @@
             "arm64"
           ]
         }
-      ]
+      ],
+      "syncDesktopName": true
     },
     "publish": [
       {

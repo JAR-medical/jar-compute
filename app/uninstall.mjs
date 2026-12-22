@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { setAutostart } from './autostart.mjs';
+import { appImageLauncher, setAutostart } from './autostart.mjs';
 
 /**
  * Cleanly uninstalls J.A.R. Compute from the user's machine:
@@ -64,9 +64,7 @@ export async function performCleanUninstall({ electronApp, shell, supervisor, us
       'applications',
       'jar-compute.desktop'
     );
-    try {
-      if (fs.existsSync(desktopEntry)) fs.unlinkSync(desktopEntry);
-    } catch {}
+    for (const file of [desktopEntry, appImageLauncher()]) try { fs.rmSync(file, { force: true }); } catch {}
 
     if (process.env.APPIMAGE && fs.existsSync(process.env.APPIMAGE)) {
       try {

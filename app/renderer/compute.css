@@ -1,71 +1,24 @@
-:root {
-  --bg: #0e1013;
-  --surface: #14171d;
-  --surface-2: #1b2029;
-  --line: #272d39;
-  --ink: #f4f4ee;
-  --ink-soft: #c1c6ce;
-  --muted: #8690a0;
+/* Styles of the optional compute tab. */
+@scope (.compute) {
+:scope {
+  --bg: #faf8f3;
+  --surface: #ffffff;
+  --surface-2: #f6f3ec;
+  --line: #e8e4da;
+  --ink: #1d1c1a;
+  --ink-soft: #55524b;
+  --muted: #716d64;
   /* Official J.A.R. Medical Cobalt + Clinical Signal Emerald */
   --cobalt: #2443e8;
-  --cobalt-light: #7b90ff;
-  --cobalt-bg: rgba(123, 144, 255, 0.14);
-  --emerald: #52c4a8;
-  --emerald-bg: rgba(82, 196, 168, 0.13);
-  --warn: #e5a93b;
-  --warn-bg: rgba(229, 169, 59, 0.14);
-  --danger: #e25d5d;
-  --danger-bg: rgba(226, 93, 93, 0.14);
+  --cobalt-light: #2443e8;
+  --cobalt-bg: #e9edff;
+  --emerald: #0f7a61;
+  --emerald-bg: #e2f4ee;
+  --warn: #8a5a00;
+  --warn-bg: #fbf0d6;
+  --danger: #b3372b;
+  --danger-bg: #fbeae7;
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-}
-
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--ink);
-  font-family: var(--sans);
-  font-size: 14px;
-  line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
-}
-
-.shell {
-  max-width: 710px;
-  margin: 0 auto;
-  padding: 18px 22px 32px;
-}
-
-.topbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding-bottom: 14px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--line);
-}
-
-.brand { display: flex; align-items: center; gap: 12px; }
-.brand__logo {
-  height: 30px;
-  width: auto;
-  display: block;
-}
-.brand__divider {
-  width: 1px;
-  height: 18px;
-  background: var(--line);
-}
-.brand__sub {
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--cobalt-light);
 }
 
 .status-pill {
@@ -79,10 +32,10 @@ body {
   background: var(--surface);
   color: var(--ink-soft);
 }
-.status-pill--standby { border-color: rgba(123, 144, 255, 0.55); color: var(--cobalt-light); background: var(--cobalt-bg); }
+.status-pill--standby { border-color: #c4cefb; color: var(--cobalt-light); background: var(--cobalt-bg); }
 .status-pill--active { border-color: var(--emerald); color: var(--emerald); background: var(--emerald-bg); }
 .status-pill--warn { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
-.status-pill--danger { border-color: var(--danger); color: #ff8f8f; background: var(--danger-bg); }
+.status-pill--danger { border-color: var(--danger); color: var(--danger); background: var(--danger-bg); }
 
 .eyebrow {
   font-family: var(--mono);
@@ -93,7 +46,6 @@ body {
   margin-bottom: 6px;
 }
 
-h1 { font-size: 22px; line-height: 1.24; margin: 0 0 10px; letter-spacing: -0.02em; }
 h2 { font-size: 18px; line-height: 1.3; margin: 0 0 4px; letter-spacing: -0.015em; }
 h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; font-family: var(--mono); color: var(--ink-soft); margin: 0; }
 .lead { color: var(--ink-soft); margin: 0 0 16px; }
@@ -141,13 +93,6 @@ h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; font-fa
   cursor: pointer;
   font-size: 13px;
 }
-.consent-check--subtle {
-  background: transparent;
-  border-color: transparent;
-  padding: 4px 2px;
-  color: var(--muted);
-  font-size: 12px;
-}
 .consent-check input { margin-top: 3px; accent-color: var(--cobalt-light); width: 16px; height: 16px; }
 
 .actions-row {
@@ -172,12 +117,10 @@ h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; font-fa
 .btn--small { padding: 6px 11px; font-size: 12px; }
 .btn--primary { background: var(--cobalt); color: #ffffff; border-color: #3c59f5; }
 .btn--primary:hover:not(:disabled) { background: #3150f2; }
-.btn--danger { background: var(--danger-bg); color: #ff9494; border-color: rgba(226, 93, 93, 0.55); }
-.btn--warn { background: var(--warn-bg); color: #f7c96d; border-color: rgba(229, 169, 59, 0.5); }
+.btn--danger { background: var(--danger-bg); color: var(--danger); border-color: #ecc5bf; }
+.btn--warn { background: var(--warn-bg); color: var(--warn); border-color: #ecd9a8; }
 .btn--ghost { background: transparent; color: var(--ink-soft); border-color: var(--line); }
 .btn--ghost:hover { border-color: var(--cobalt-light); color: var(--ink); }
-.btn--ghost-danger { background: transparent; color: #ff8f8f; border-color: rgba(226, 93, 93, 0.45); }
-.btn--ghost-danger:hover { background: var(--danger-bg); }
 
 .controls-head {
   display: flex;
@@ -202,7 +145,7 @@ h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; font-fa
 /* Active Research Project Bar */
 .project-bar {
   background: var(--bg);
-  border: 1px solid rgba(82, 196, 168, 0.45);
+  border: 1px solid #b5dfd1;
   border-radius: 8px;
   padding: 12px 14px;
   margin-bottom: 14px;
@@ -290,7 +233,7 @@ h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; font-fa
 .meter-track {
   height: 6px;
   border-radius: 999px;
-  background: #232834;
+  background: #e9e5db;
   overflow: hidden;
 }
 .meter-fill {
@@ -309,8 +252,8 @@ h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; font-fa
   align-items: center;
   gap: 10px;
   background: var(--warn-bg);
-  border: 1px solid rgba(229, 169, 59, 0.45);
-  color: #f9d58b;
+  border: 1px solid #ecd9a8;
+  color: var(--warn);
   border-radius: 8px;
   padding: 10px 12px;
   font-size: 13px;
@@ -393,7 +336,7 @@ dd { margin: 0; color: var(--ink); word-break: break-all; }
   padding: 9px 11px;
   border-radius: 7px;
   background: var(--emerald-bg);
-  border: 1px solid rgba(82, 196, 168, 0.45);
+  border: 1px solid #b5dfd1;
   color: var(--emerald);
 }
 
@@ -413,34 +356,7 @@ dd { margin: 0; color: var(--ink); word-break: break-all; }
 .slider-ctrl { display: flex; align-items: center; gap: 10px; }
 .slider-ctrl input { width: 120px; accent-color: var(--cobalt-light); }
 
-.advanced { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
-.advanced summary { cursor: pointer; font-size: 12px; color: var(--muted); }
-.advanced__body { margin-top: 10px; }
 .field-label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-.url-row { display: flex; gap: 8px; }
-.url-row input {
-  flex: 1;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  color: var(--ink);
-  padding: 7px 10px;
-  font-family: var(--mono);
-  font-size: 12px;
-}
-.danger-zone { margin-top: 10px; }
-
-.uninstall-bar {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 14px;
-}
-.uninstall-bar strong { display: block; font-size: 13px; }
-.uninstall-bar small { display: block; font-size: 12px; color: var(--muted); }
 
 .log-list {
   list-style: none;
@@ -461,7 +377,7 @@ dd { margin: 0; color: var(--ink); word-break: break-all; }
 .log-list .log-ts { color: var(--muted); margin-right: 8px; }
 .log-list .log-success { color: var(--emerald); }
 .log-list .log-warn { color: var(--warn); }
-.log-list .log-error { color: #ff8f8f; }
+.log-list .log-error { color: var(--danger); }
 
 /* Account Sign-In Panel */
 .account-head {
@@ -471,7 +387,7 @@ dd { margin: 0; color: var(--ink); word-break: break-all; }
   gap: 12px;
 }
 .account-status--error {
-  color: #ff9494;
+  color: var(--danger);
 }
 .account-signin {
   margin-top: 14px;
@@ -541,4 +457,5 @@ dd { margin: 0; color: var(--ink); word-break: break-all; }
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
+}
 }
