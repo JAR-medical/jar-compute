@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { chmod, lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { updateIntervalMs } from '../shared/update-feed.mjs';
 
 // An ad hoc build does not provide a stable publisher identity to Squirrel.Mac.
 // Use Chromium's normal download path and leave installation to the user.
@@ -96,7 +97,7 @@ export function startMacUpdates(report, latest, { app, session, dialog, shell })
       if (!stopped) report('Update failed · retry later');
     } finally { busy = false; }
   }
-  const timer = setInterval(() => void check(false), 6 * 60 * 60 * 1000);
+  const timer = setInterval(() => void check(false), updateIntervalMs);
   void check(false);
   return { check, install: () => check(true), stop() { stopped = true; clearInterval(timer); } };
 }

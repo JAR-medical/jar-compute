@@ -29,7 +29,7 @@ export async function performCleanUninstall({ electronApp, shell, supervisor, us
 
   if (process.platform === 'win32') {
     const exeDir = path.dirname(process.execPath);
-    const uninstaller = path.join(exeDir, 'Uninstall JAR Auris.exe');
+    const uninstaller = path.join(exeDir, 'Uninstall J.A.R. Compute.exe');
     if (fs.existsSync(uninstaller)) {
       const child = spawn(uninstaller, [], { detached: true, stdio: 'ignore' });
       child.unref();

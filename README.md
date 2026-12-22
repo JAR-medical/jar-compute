@@ -59,7 +59,7 @@ After restarting, use Settings → JAR Compute to check your access again.
 
 ## Updates
 
-Signed releases starting with 1.5.0 check for stable updates at startup and every six hours.
+Starting with v1.7.1, the desktop checks for signed stable updates at startup and every 30 minutes. Versions 1.5.0 through 1.7.0 check every six hours.
 Choose Settings → System → Check for updates or use the tray menu. Windows and Linux can restart and
 install from Settings, or install on full quit. On Mac, show the verified disk image in Finder and install it manually.
 Keep routine patches on 1.7.x. Reserve a new minor or major series for substantial changes.

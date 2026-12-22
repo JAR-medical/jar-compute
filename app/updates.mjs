@@ -1,5 +1,5 @@
 import { autoUpdater as systemUpdater, AppImageUpdater, Provider, DebUpdater } from 'electron-updater';
-import { releases, readUpdate, updateKey } from '../shared/update-feed.mjs';
+import { releases, readUpdate, updateIntervalMs, updateKey } from '../shared/update-feed.mjs';
 
 import { startMacUpdates } from './mac-update.mjs';
 import { app, dialog, session, shell } from 'electron';
@@ -73,7 +73,7 @@ export function startUpdates(report) {
       busy = false;
     }
   }
-  const timer = setInterval(check, 6 * 60 * 60 * 1000);
+  const timer = setInterval(check, updateIntervalMs);
   void check();
   return {
     check,

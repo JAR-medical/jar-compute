@@ -9,6 +9,7 @@ on:
 
 # The first tag prepares a Linux draft. A manual run on the same tag builds
 # the complete signed set once Apple and Windows identities are available.
+# v1.7.1 ships without publisher certificates and still requires the signed update manifest.
 env:
   RELEASE_TARGETS: ${{ github.ref == 'refs/tags/v1.5.0' && github.event_name == 'push' && 'linux' || 'all' }}
 
@@ -92,8 +93,8 @@ jobs:
       - name: Test application and dictation helper
         run: ${{ matrix.platform == 'linux' && 'xvfb-run -a npm test' || 'npm test' }}
 
-      - name: Package development installers
-        if: github.ref_type != 'tag' || (env.RELEASE_TARGETS == 'linux' && matrix.platform != 'linux')
+      - name: Package development and v1.7.1 preview installers
+        if: github.ref_type != 'tag' || github.ref == 'refs/tags/v1.7.1' || (env.RELEASE_TARGETS == 'linux' && matrix.platform != 'linux')
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -105,7 +106,7 @@ jobs:
           ${{ matrix.dist_cmd }} "${build_flags[@]}"
 
       - name: Package Apple Developer ID release
-        if: github.ref_type == 'tag' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'mac'
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'mac'
         shell: bash
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -133,14 +134,14 @@ jobs:
           verify_dir=$(mktemp -d)
           trap 'rm -rf -- "$verify_dir"' EXIT
           ditto -x -k "$zip" "$verify_dir"
-          app="$verify_dir/JAR Auris.app"
+          app="$verify_dir/J.A.R. Compute.app"
           codesign --verify --deep --strict "$app"
           codesign --display --verbose=4 "$app" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=2 "$app"
 
       - name: Package signed Windows release
-        if: github.ref_type == 'tag' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'win'
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'win'
         shell: pwsh
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -175,7 +176,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $paths = @(
             'build/release/JAR-Compute-Windows-${{ matrix.arch }}.exe',
-            'build/release/win-unpacked/JAR Auris.exe',
+            'build/release/win-unpacked/J.A.R. Compute.exe',
             'build/release/win-unpacked/resources/voice-helper/jar-voice-win-${{ matrix.arch }}.exe'
           )
           $signature = Get-AuthenticodeSignature -LiteralPath $paths[0]
@@ -193,7 +194,7 @@ jobs:
           Write-Host "Verified Windows publisher $($signature.SignerCertificate.Subject)"
 
       - name: Package Linux release
-        if: github.ref_type == 'tag' && matrix.platform == 'linux'
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && matrix.platform == 'linux'
         run: ${{ matrix.dist_cmd }} --publish never
 
       - name: Smoke-test packaged Voice client
@@ -254,11 +255,14 @@ jobs:
         with:
           name: JAR Auris ${{ github.ref_name }}
           files: artifacts/*
-          draft: ${{ env.RELEASE_TARGETS == 'linux' }}
+          draft: ${{ env.RELEASE_TARGETS == 'linux' || github.ref == 'refs/tags/v1.7.1' }}
           generate_release_notes: false
+          make_latest: true
           body: |
             Hold a key, speak, and the text appears in the app you are using. Dictation needs a J.A.R. Medical account or an API key.
             JAR Auris opens by default. Compute requires account sign-in and administrator approval. Private models stay on managed infrastructure.
             Install manually once if upgrading from a version before 1.5.0.
-            The desktop checks at launch and every six hours, then applies verified updates when you quit.
+            Version 1.7.1 checks for signed updates at launch and every 30 minutes. Use Settings → System → Check for updates to check immediately.
+            Versions 1.6.0 and 1.7.0 can receive this release through the stable update channel. Windows and Linux apply the verified update on quit. Debian packages may ask for administrator approval. Macs download a verified disk image and prompt you to finish installation in Finder.
+            The v1.7.1 Windows and Mac builds ship without publisher certificates or Apple notarization. System protections may warn or block installation.
           fail_on_unmatched_files: true

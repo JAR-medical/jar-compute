@@ -28,7 +28,7 @@
   },
   "build": {
     "appId": "tech.jar-medical.compute",
-    "productName": "JAR Auris",
+    "productName": "J.A.R. Compute",
     "copyright": "Copyright © 2026 J.A.R. Medical",
     "afterPack": "scripts/afterPack.cjs",
     "directories": {
@@ -130,6 +130,7 @@
         }
       ],
       "extendInfo": {
+        "CFBundleDisplayName": "JAR Auris",
         "NSMicrophoneUsageDescription": "JAR Auris listens only while you are dictating, to turn your speech into text."
       }
     },
