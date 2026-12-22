@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { releasePublicKey } from '../shared/update-feed.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const releaseDir = path.join(rootDir, 'build', 'release');
@@ -103,6 +104,10 @@ function verifyTree(root, entries) {
   if (expected.size) throw new Error('Missing packaged files: ' + Array.from(expected).join(', '));
 }
 verifyTree(asarDir, ${JSON.stringify(build.files)});
+if (process.env.GITHUB_REF_TYPE === 'tag' &&
+    !fs.readFileSync(path.join(asarDir, 'app/updates.bundle.cjs'), 'utf8').includes(${JSON.stringify(releasePublicKey)})) {
+  throw new Error('Release updater is missing its pinned public key');
+}
 verifyTree(path.join(resDir, 'app.asar.unpacked'), ${JSON.stringify(assets)});
 verifyTree(path.join(resDir, 'sandbox'), ${JSON.stringify(extraFiles.filter((file) => file.startsWith('sandbox/')).map((file) => file.slice('sandbox/'.length)))});
 verifyTree(path.join(resDir, 'wasm-trainer'), ['dist/jar-trainer.wasm']);

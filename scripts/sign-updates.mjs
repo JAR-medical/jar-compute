@@ -7,7 +7,11 @@ if (process.env.GITHUB_REF_NAME !== 'v' + version) throw new Error('Tag and app 
 const key = createPrivateKey(process.env.UPDATE_SIGNING_KEY);
 const publicKey = updateKey(process.env.UPDATE_PUBLIC_KEY);
 const files = {};
-const names = [...Object.values(targets), 'JAR-Compute-macOS-arm64.dmg', 'JAR-Compute-macOS-x64.dmg'];
+const linuxOnly = process.env.RELEASE_TARGETS === 'linux';
+const selected = linuxOnly
+  ? Object.keys(targets).filter(target => /^(linux|deb)-/.test(target))
+  : Object.keys(targets);
+const names = linuxOnly ? selected.map(target => targets[target]) : [...Object.values(targets), 'JAR-Compute-macOS-arm64.dmg', 'JAR-Compute-macOS-x64.dmg'];
 if (fs.readdirSync('artifacts').length !== names.length) throw new Error('Unexpected artifact count');
 for (const name of names) {
   const file = 'artifacts/' + name;
@@ -20,5 +24,5 @@ for (const name of names) {
 const payload = JSON.stringify({ repository: releases, version, files });
 const signature = sign(null, Buffer.from(payload), key).toString('base64');
 const manifest = { payload, signature };
-for (const target of Object.keys(targets)) readUpdate(manifest, publicKey, target);
+for (const target of selected) readUpdate(manifest, publicKey, target);
 fs.writeFileSync('artifacts/updates.json', JSON.stringify(manifest), { flag: 'wx' });

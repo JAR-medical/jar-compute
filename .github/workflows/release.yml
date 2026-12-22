@@ -7,6 +7,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# The first tag prepares a Linux draft. A manual run on the same tag builds
+# the complete signed set once Apple and Windows identities are available.
+env:
+  RELEASE_TARGETS: ${{ github.ref == 'refs/tags/v1.5.0' && github.event_name == 'push' && 'linux' || 'all' }}
+
 permissions:
   contents: read
 
@@ -52,8 +57,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Require client-only source for releases
-        if: github.ref_type == 'tag'
+      - name: Require client-only source
         run: node scripts/check-client.mjs
 
       - name: Install dependencies
@@ -92,7 +96,7 @@ jobs:
         run: npm test
 
       - name: Package development installers
-        if: github.ref_type != 'tag'
+        if: github.ref_type != 'tag' || (env.RELEASE_TARGETS == 'linux' && matrix.platform != 'linux')
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -104,7 +108,7 @@ jobs:
           ${{ matrix.dist_cmd }} "${build_flags[@]}"
 
       - name: Package Apple Developer ID release
-        if: github.ref_type == 'tag' && matrix.platform == 'mac'
+        if: github.ref_type == 'tag' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'mac'
         shell: bash
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -139,7 +143,7 @@ jobs:
           spctl --assess --type execute --verbose=2 "$app"
 
       - name: Package signed Windows release
-        if: github.ref_type == 'tag' && matrix.platform == 'win'
+        if: github.ref_type == 'tag' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'win'
         shell: pwsh
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -176,7 +180,8 @@ jobs:
         shell: bash
         run: ls -lh build/release/
 
-      - name: Upload built installers
+      - name: Upload release installers
+        if: github.ref_type == 'tag' && (env.RELEASE_TARGETS == 'all' || matrix.platform == 'linux')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: installers-${{ matrix.platform }}-${{ matrix.arch }}
@@ -225,5 +230,10 @@ jobs:
         with:
           name: J.A.R. Compute ${{ github.ref_name }}
           files: artifacts/*
-          generate_release_notes: true
+          draft: ${{ env.RELEASE_TARGETS == 'linux' }}
+          generate_release_notes: false
+          body: |
+            Sign in with J.A.R. Medical to open the desktop dashboard. Private model weights stay on managed infrastructure.
+            This release adds signed automatic updates. Install manually once if upgrading from an older version.
+            The desktop checks at launch and every six hours, then applies verified updates when you quit.
           fail_on_unmatched_files: true

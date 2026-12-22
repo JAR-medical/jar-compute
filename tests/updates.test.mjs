@@ -33,7 +33,7 @@ test('release signer and client agree on all seven targets and reject altered or
   }
   execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/sign-updates.mjs', import.meta.url))], {
     cwd,
-    env: { ...process.env, GITHUB_REF_NAME: 'v1.5.0', UPDATE_PUBLIC_KEY: der,
+    env: { ...process.env, RELEASE_TARGETS: 'all', GITHUB_REF_NAME: 'v1.5.0', UPDATE_PUBLIC_KEY: der,
       UPDATE_SIGNING_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }) },
   });
   const manifest = JSON.parse(fs.readFileSync(path.join(artifacts, 'updates.json')));
@@ -42,6 +42,20 @@ test('release signer and client agree on all seven targets and reject altered or
     assert.equal(info.path, releases + '/download/v1.5.0/' + name);
     assert.equal(info.sha512, createHash('sha512').update(name).digest('base64'));
   }
+  const linuxDir = path.join(cwd, 'linux');
+  fs.mkdirSync(path.join(linuxDir, 'artifacts'), { recursive: true });
+  fs.copyFileSync(path.join(cwd, 'package.json'), path.join(linuxDir, 'package.json'));
+  for (const name of Object.values(targets).filter(name => name.includes('-Linux-'))) {
+    fs.copyFileSync(path.join(artifacts, name), path.join(linuxDir, 'artifacts', name));
+  }
+  execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/sign-updates.mjs', import.meta.url))], {
+    cwd: linuxDir,
+    env: { ...process.env, RELEASE_TARGETS: 'linux', GITHUB_REF_NAME: 'v1.5.0', UPDATE_PUBLIC_KEY: der,
+      UPDATE_SIGNING_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }) },
+  });
+  const partial = JSON.parse(fs.readFileSync(path.join(linuxDir, 'artifacts/updates.json')));
+  assert.equal(readUpdate(partial, key, 'linux-x64').version, '1.5.0');
+  assert.throws(() => readUpdate(partial, key, 'win32-x64'));
   assert.throws(() => readUpdate({ ...manifest, payload: manifest.payload + ' ' }, key, 'win32-x64'));
   assert.throws(() => readUpdate(manifest, key, 'win32-arm64'));
   for (const change of [{ repository: 'https://example.org' }, { version: '../bad' }, { files: {} }]) {

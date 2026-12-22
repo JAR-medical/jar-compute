@@ -1,5 +1,6 @@
 import { createPublicKey, verify } from 'node:crypto';
 
+export const releasePublicKey = 'MCowBQYDK2VwAyEANILtDwGYMbuYvctfSyjwkhCF9I6zJAHhA1vtGdfJIPo=';
 export const releases = 'https://github.com/JAR-medical/jar-compute/releases';
 export const targets = {
   'darwin-arm64': 'JAR-Compute-macOS-arm64.zip',
