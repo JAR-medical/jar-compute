@@ -229,9 +229,9 @@ final class DictationTests: XCTestCase {
         sleep(2)
         picture("app records for keyboard")
         contacts.activate()
-        if !contacts.buttons["Finish"].waitForExistence(timeout: 5) { field.tap() }
+        if !contacts.buttons["Finish"].waitForExistence(timeout: 20) { field.tap() } // GitHub's Macs are slow
         picture("keyboard while the app records")
-        tap(contacts.buttons["Finish"])
+        tap(contacts.buttons["Finish"], 30)
         text("The app recorded this.", in: field)
         picture("keyboard text from the app")
     }

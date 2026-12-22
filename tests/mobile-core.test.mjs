@@ -26,6 +26,7 @@ function phone(t, { role = 'app', platform = 'ios', files = new Map(), key = KEY
     'save-file': ({ name, text }) => { seen.saved = text; return name; },
     'http-abort': ({ id }) => { world.aborted = id; world.abort?.(new Error('aborted')); },
     async http(req) {
+      if (req.url.endsWith('/v1/audio/warmup')) { seen.warm = (seen.warm || 0) + 1; return { status: 200, headers: {}, body: '{}' }; }
       const upload = req.parts?.find((p) => p.path);
       seen.http.push({ ...req, audio: upload && files.get(upload.path) });
       const reply = replies.length > 1 ? replies.shift() : replies[0];

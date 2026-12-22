@@ -357,13 +357,15 @@
     }
   };
   var VoiceApi = class {
-    constructor({ baseUrl, getKey, fetchImpl = globalThis.fetch, userAgent = "JAR-Compute", timeoutMs = 24e4, retryDelayMs = 400 }) {
+    constructor({ baseUrl, getKey, fetchImpl = globalThis.fetch, userAgent = "JAR-Compute", timeoutMs = 24e4, retryDelayMs = 400, now = Date.now }) {
       this.baseUrl = parseCoordinatorUrl(baseUrl);
       this.getKey = getKey;
       this.fetch = fetchImpl;
       this.userAgent = userAgent;
       this.timeoutMs = timeoutMs;
       this.retryDelayMs = retryDelayMs;
+      this.now = now;
+      this._lastWarmAt = -Infinity;
     }
     async _post(body, { key, headers = {}, signal, timeoutMs = this.timeoutMs }) {
       const timeout = AbortSignal.timeout(timeoutMs);
@@ -415,6 +417,7 @@
       if (!res.ok) throw await this._fail(res);
       const data = await res.json().catch(() => null);
       if (typeof data?.text !== "string") throw new ApiError("server", "The transcription service sent an unreadable reply.");
+      this._lastWarmAt = this.now();
       return {
         text: data.text,
         language: languageCode(data.language),
@@ -422,6 +425,30 @@
         backend: res.headers.get("x-jar-backend") || data.backend || "",
         latencyMs: Date.now() - t0
       };
+    }
+    /** Best-effort hint when dictation begins so the server/GPU wakes before speech ends. */
+    async warm({ minIntervalMs = 15e3 } = {}) {
+      const t = this.now();
+      if (t - this._lastWarmAt < minIntervalMs) return false;
+      let key;
+      try {
+        key = await this.getKey();
+      } catch {
+        return false;
+      }
+      if (!key) return false;
+      this._lastWarmAt = t;
+      try {
+        const res = await this.fetch(`${this.baseUrl}/v1/audio/warmup`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${key}`, "User-Agent": this.userAgent },
+          redirect: "error",
+          signal: AbortSignal.timeout(5e3)
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
     }
     /** Checks a key without sending audio: the server authenticates before it looks at the upload. */
     async checkKey(key) {
@@ -730,6 +757,7 @@ ${rows.join("\r\n")}\r
   var MAX_RECORDING_MS = 10 * 60 * 1e3;
   var WARN_BEFORE_MS = 60 * 1e3;
   var UNDO_MS = 6e3;
+  var WARM_DELAY_MS = 180;
   var SILENCE = 25e-4;
   var DictationController = class extends EventEmitter {
     constructor({ store, api, recorder, insert, getApp, now = Date.now, maxRecordingMs = MAX_RECORDING_MS }) {
@@ -815,6 +843,14 @@ ${rows.join("\r\n")}\r
           if (this.rec === rec) this.finish();
         }, this.maxRecordingMs)
       );
+      if (this.api?.warm) {
+        if (mode === "hands") Promise.resolve().then(() => this.api.warm()).catch(() => {
+        });
+        else rec.timers.push(setTimeout(() => {
+          if (this.rec === rec) Promise.resolve(this.api.warm()).catch(() => {
+          });
+        }, WARM_DELAY_MS));
+      }
       this._changed();
     }
     _microphoneFailed(err) {
