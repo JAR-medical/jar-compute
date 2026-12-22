@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import EventEmitter from 'node:events';
 import { categorizeApp } from './apps.mjs';
-import { buildPrompt, processTranscript } from './text.mjs';
+import { buildPrompt, isUnspaced, processTranscript } from './text.mjs';
 
 export const TAP_MS = 280; // shorter holds count as a tap
 export const DOUBLE_TAP_MS = 420; // two taps within this time start hands-free mode
@@ -13,7 +13,8 @@ const SILENCE = 0.0025; // loudest 32 ms window, full scale = 1
 /**
  * Dictation state machine: shortcut events in, inserted text out.
  *
- * recorder: { start(id): Promise, stop(id): Promise<{wav, durationMs, peak}>, discard(id) }
+ * recorder: { start(id): Promise, stop(id): Promise<{wav, durationMs, peak}>, discard(id), forget?(id) }
+ *           forget: a finished recording isn't needed any more (phones keep it in a file)
  * insert:   async ({ text, pressEnter, app }) => ({ pasted: boolean })
  * getApp:   async () => ({ id, name })
  *
@@ -29,8 +30,9 @@ export class DictationController extends EventEmitter {
     this.lastTapAt = -Infinity;
     this.endedByPtt = false; // the hold key is still down after it ended a hands-free recording
     this.cancelled = null; // { rec, audio, timer } while Undo is offered
-    this.lastText = '';
+    this.last = null; // { id, text }, with the text only while history is off
     this.unsaved = null; // failed audio when history is off
+    this.requests = new Set(); // AbortController of each transcription on its way
   }
 
   getState() {
@@ -101,13 +103,17 @@ export class DictationController extends EventEmitter {
     rec.ready.catch((err) => {
       if (this.rec !== rec) return;
       this._end();
-      this._notice({ kind: 'error', text: err.message || 'The microphone could not be started.', action: 'microphone', sound: 'error', ttl: 8000 });
+      this._microphoneFailed(err);
     });
     rec.timers.push(
       setTimeout(() => this._notice({ kind: 'hint', text: 'One minute left in this recording.' }), Math.max(0, this.maxRecordingMs - WARN_BEFORE_MS)),
       setTimeout(() => { if (this.rec === rec) this.finish(); }, this.maxRecordingMs),
     );
     this._changed();
+  }
+
+  _microphoneFailed(err) {
+    this._notice({ kind: 'error', text: err.message || 'The microphone could not be started.', action: 'microphone', sound: 'error', ttl: 8000 });
   }
 
   _end() {
@@ -144,14 +150,18 @@ export class DictationController extends EventEmitter {
   }
 
   _dropCancelled() {
-    clearTimeout(this.cancelled?.timer);
+    if (!this.cancelled) return;
+    const { rec, timer } = this.cancelled;
+    clearTimeout(timer);
     this.cancelled = null;
+    rec.stopped.then(() => this.recorder.forget?.(rec.id)).catch(() => {});
   }
 
   undoCancel() {
     if (!this.cancelled) return this.queue;
-    const { rec } = this.cancelled;
-    this._dropCancelled();
+    const { rec, timer } = this.cancelled;
+    clearTimeout(timer);
+    this.cancelled = null;
     return this._submit(rec);
   }
 
@@ -179,10 +189,12 @@ export class DictationController extends EventEmitter {
     let audio;
     try {
       audio = await rec.stopped;
-    } catch {
-      return null; // the microphone error was already shown
+    } catch (err) {
+      this._microphoneFailed(err); // it failed after the user had already let go
+      return null;
     }
     if (audio.durationMs < 250 || audio.peak < SILENCE) {
+      this.recorder.forget?.(rec.id);
       this._notice({ kind: 'error', text: 'No speech detected. Check your microphone.', action: 'microphone', sound: 'error' });
       return null;
     }
@@ -191,28 +203,40 @@ export class DictationController extends EventEmitter {
     return this._transcribe(entry, audio.wav);
   }
 
+  /** Stops waiting for transcriptions. The recordings stay in History, so they can be sent again. */
+  giveUp() { for (const request of this.requests) request.abort(); }
+
   async _transcribe(entry, wav) {
     const { settings, data } = this.store;
     const prompt = buildPrompt(data.dictionary);
     const allowed = settings.languages;
+    const request = new AbortController();
+    const { signal } = request;
+    this.requests.add(request);
     let r;
     try {
-      r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : '' });
+      r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : '', signal });
       if (allowed.length > 1 && r.language && !allowed.includes(r.language)) {
         // The model guessed a language the user doesn't speak. Ask again with their first choice.
-        r = await this.api.transcribe({ wav, prompt, language: allowed[0] });
+        r = await this.api.transcribe({ wav, prompt, language: allowed[0], signal });
       }
-    } catch (err) {
-      if (settings.retention === 'never') this.unsaved = { entry, wav };
-      else this.store.keepAudio(entry.id, wav);
+    } catch (failure) {
+      const err = signal.aborted ? new Error('Stopped before the text was ready.') : failure;
+      if (settings.retention === 'never') {
+        if (this.unsaved && this.unsaved.entry.id !== entry.id) this.recorder.forget?.(this.unsaved.entry.id);
+        this.unsaved = { entry, wav };
+      } else this.store.keepAudio(entry.id, wav);
       this.store.record({ ...entry, status: 'failed', text: '', error: err.message });
       this.emit('history');
       const account = err.code === 'no-key' || err.code === 'bad-key';
       this._notice({ kind: 'error', text: err.message, action: account ? 'account' : 'retry', id: entry.id, sound: 'error', ttl: 10000 });
       return null;
+    } finally {
+      this.requests.delete(request);
     }
     this.store.dropAudio(entry.id);
-    this.unsaved = null;
+    this.recorder.forget?.(entry.id);
+    if (this.unsaved?.entry.id === entry.id) this.unsaved = null;
     this.store.countRequest({ backend: r.backend, audioMs: r.durationMs || entry.ms, latencyMs: r.latencyMs });
 
     const styleKey = entry.category === 'documents' ? 'other' : entry.category;
@@ -236,19 +260,22 @@ export class DictationController extends EventEmitter {
       ...entry, status: 'ok', text: out.text, raw: r.text.trim(), words: out.words, language: r.language, backend: r.backend, latencyMs: r.latencyMs,
     });
     this.store.countDictation({ at: entry.at, words: out.words, ms: entry.ms, fixes: out.fixes, app: entry.app, category: entry.category });
-    this.lastText = out.text;
+    this.last = { id: entry.id, text: settings.retention === 'never' ? out.text : '' };
     this.emit('history');
     return { text: out.text, pressEnter: out.pressEnter, app: entry.app };
   }
 
   async _deliver({ text, pressEnter, app }) {
-    const spaced = text && this.store.settings.trailingSpace && !pressEnter && !/\s$/.test(text) ? `${text} ` : text;
+    const space = text && this.store.settings.trailingSpace && !pressEnter && !/\s$/.test(text) && !isUnspaced(text);
+    const spaced = space ? `${text} ` : text;
     const { pasted, reason } = await this.insert({ text: spaced, pressEnter, app });
     if (!pasted) this._notice({ kind: 'copied', text: reason || 'Copied to your clipboard.', ttl: 6000 });
   }
 
   pasteLast() {
-    const text = this.lastText || this.store.history.find((e) => e.status === 'ok')?.text;
+    // History decides while it is on, so a text that was deleted or corrected there is never pasted.
+    const done = this.store.history.filter((e) => e.status === 'ok');
+    const text = this.last?.text || (done.find((e) => e.id === this.last?.id) || done[0])?.text;
     if (!text) return this._notice({ kind: 'hint', text: 'Nothing dictated yet.' });
     this.queue = this.queue
       .then(async () => this._deliver({ text, app: await this.getApp().catch(() => null) }))

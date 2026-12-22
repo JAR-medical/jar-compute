@@ -11,6 +11,9 @@ const RETENTION = ['forever', '24h', 'never'];
 export const DEFAULT_SETTINGS = Object.freeze({
   onboarded: false,
   shortcuts: {}, // overrides only, defaults depend on the platform
+  showBubble: true, // Android
+  bubbleSize: 0.85, // Android, 1 = 56 dp
+  haptics: true, // phones
   microphone: null, // { id, label } or null for the system default
   languages: [], // empty = detect automatically
   launchAtLogin: false,
@@ -33,7 +36,7 @@ const localDay = (ms) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-function readJson(file, fallback) {
+export function readJson(file, fallback) {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (err) {
@@ -50,6 +53,10 @@ export class VoiceStore {
     this.audioDir = path.join(this.dir, 'retry');
     this.now = now;
     fs.mkdirSync(this.audioDir, { recursive: true, mode: 0o700 });
+    this.load();
+  }
+
+  load() {
     const saved = readJson(this._file('voice'), {});
     this.data = {
       settings: { ...DEFAULT_SETTINGS, ...saved.settings, styles: { ...DEFAULT_SETTINGS.styles, ...saved.settings?.styles } },
@@ -59,10 +66,14 @@ export class VoiceStore {
       account: saved.account || null, // { email, keyId, prefix, source } without the key itself
       pasteToken: typeof saved.pasteToken === 'string' ? saved.pasteToken : null, // Wayland: null = not allowed yet
     };
+    this._loadHistory();
+    this.prune();
+  }
+
+  _loadHistory() {
     this.history = readJson(this._file('history'), []);
     if (!Array.isArray(this.history)) this.history = [];
     this.stats = { words: 0, ms: 0, fixes: 0, requests: 0, audioMs: 0, latencyMs: 0, backends: {}, days: {}, ...readJson(this._file('stats'), {}) };
-    this.prune();
   }
 
   _file(name) { return path.join(this.dir, `${name}.json`); }

@@ -144,6 +144,38 @@ test('a failed request keeps the audio for a retry and removes it afterwards', a
   assert.equal(calls.inserted[0].text, 'Now it works. ');
 });
 
+test('giving up on a slow transcription keeps the recording', async (t) => {
+  const never = ({ signal }) => new Promise((_, reject) => { signal.addEventListener('abort', () => reject(new Error('aborted'))); });
+  const { c, calls, press, store } = setup(t, { replies: [never, { text: 'Second try.' }] });
+  press('ptt', 1500);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(c.getState().phase, 'processing');
+  c.giveUp();
+  await c.queue;
+  assert.equal(c.getState().phase, 'idle');
+  assert.match(store.history[0].error, /Stopped/);
+  await c.retry(store.history[0].id);
+  assert.equal(store.history[0].text, 'Second try.');
+  assert.equal(calls.inserted.length, 0);
+});
+
+test('recordings that are not needed any more are released', async (t) => {
+  const { c, clock, press } = setup(t, { settings: { retention: 'never' }, replies: [{ text: 'Fine.' }, new ApiError('offline', 'x'), new ApiError('offline', 'x')] });
+  const gone = [];
+  c.recorder.forget = (id) => gone.push(id);
+  const ids = [];
+  c.on('state', () => { if (c.rec && !ids.includes(c.rec.id)) ids.push(c.rec.id); });
+  for (let i = 0; i < 3; i++) { press('ptt', 1000); await c.queue; }
+  assert.deepEqual(gone, [ids[0], ids[1]]); // sent, then replaced by a newer failure. The last one can still be retried.
+  c.toggleHands();
+  clock.t += 1000;
+  c.cancel();
+  c.toggleHands(); // Undo is no longer offered
+  c._discard();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(gone.at(-1), ids[3]);
+});
+
 test('with history off nothing is written, but retry still works in this session', async (t) => {
   const { c, calls, press, store } = setup(t, { settings: { retention: 'never' }, replies: [new ApiError('timeout', 'Slow.'), { text: 'Private.' }] });
   press('ptt', 1500);
@@ -168,6 +200,31 @@ test('silence is not sent and microphone errors are shown', async (t) => {
   await new Promise((r) => setImmediate(r));
   assert.equal(broken.c.getState().phase, 'idle');
   assert.match(broken.calls.notices[0].text, /blocked/);
+});
+
+test('a microphone that fails after the key was released still says so', async (t) => {
+  const { c, calls, press } = setup(t, { audio: { startError: 'Microphone blocked.' }, replies: [{ text: 'x' }] });
+  press('ptt', 1500);
+  await c.queue;
+  assert.deepEqual(calls.notices.map((n) => n.text), ['Microphone blocked.']);
+  assert.equal(c.getState().phase, 'idle');
+});
+
+test('paste last follows what happened to the text in History', async (t) => {
+  const { c, calls, press, store } = setup(t, { settings: { trailingSpace: false }, replies: [{ text: 'First.' }, { text: 'Second.' }] });
+  for (let i = 0; i < 2; i++) { press('ptt', 1000); await c.queue; }
+  const pasted = async () => { await c.pasteLast(); return calls.inserted.at(-1).text; };
+  assert.equal(await pasted(), 'Second.');
+  const [second, first] = store.history;
+  store.record({ ...second, text: 'Second, corrected.' });
+  assert.equal(await pasted(), 'Second, corrected.');
+  store.deleteEntry(second.id);
+  assert.equal(await pasted(), 'First.');
+  store.deleteEntry(first.id);
+  const before = calls.inserted.length;
+  await c.pasteLast();
+  assert.equal(calls.inserted.length, before);
+  assert.match(calls.notices.at(-1).text, /Nothing dictated/);
 });
 
 test('language choice: one is sent, several re-check a wrong guess', async (t) => {

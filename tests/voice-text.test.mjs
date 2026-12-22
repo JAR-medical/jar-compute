@@ -18,9 +18,22 @@ test('filler words are removed per language and German "um" survives', () => {
 
 test('silence artefacts never reach the cursor', () => {
   for (const raw of ['[BLANK_AUDIO]', '(Musik)', '* music *', 'Thank you for watching!', 'Vielen Dank fürs Zuschauen.',
-    'Untertitel der Amara.org-Community', ' ', '...']) assert.equal(run(raw), '', raw);
+    'Untertitel der Amara.org-Community', 'Untertitel im Auftrag des ZDF für funk, 2017', 'Sous-titrage Société Radio-Canada',
+    'Субтитры сделал DimaTorzok', '¡Gracias por ver el video!', ' ', '...', '。']) assert.equal(run(raw), '', raw);
   assert.equal(run('TriARge, MANV', { prompt: 'TriARge, MANV' }), '');
   assert.equal(run('Thank you for watching the patient tonight.'), 'Thank you for watching the patient tonight.');
+});
+
+test('real speech that looks like an artefact is kept', () => {
+  // A dictionary with a single word, and the user says exactly that word.
+  assert.equal(run('TriARge.', { prompt: 'TriARge', dictionary: [{ word: 'TriARge' }] }), 'TriARge.');
+  for (const said of ['Untertitel für das Video fehlen noch.', 'Subtitles by Friday, please.', 'Sous-titrage à vérifier demain.']) assert.equal(run(said), said);
+});
+
+test('every script reaches the cursor', () => {
+  for (const [language, said] of Object.entries({
+    ru: 'Привет, как дела?', uk: 'Доброго ранку.', el: 'Καλημέρα σε όλους.', ar: 'مرحبا، كيف حالك؟', he: 'שלום לכולם.', zh: '今天天气很好。', ja: '今日はいい天気です。', ko: '안녕하세요.', hi: 'आप कैसे हैं?',
+  })) assert.equal(run(said, { language, prompt: 'Анна, Борис' }), said, language);
 });
 
 test('spoken layout commands', () => {
@@ -89,5 +102,7 @@ test('helpers', () => {
   assert.equal(languageCode('German'), 'de');
   assert.equal(languageCode('en'), 'en');
   assert.equal(languageCode('unknown'), '');
+  // The first two letters of a language name are often another language.
+  assert.deepEqual(['swedish', 'Chinese', 'estonian', 'slovak', 'de-DE', 'yue', ''].map(languageCode), ['sv', 'zh', 'et', 'sk', 'de', 'yue', '']);
   assert.equal(countWords("Don't count - dashes, 12.5 mg"), 5);
 });

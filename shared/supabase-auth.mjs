@@ -5,6 +5,13 @@ export const DEFAULT_SUPABASE_URL = 'https://kocfxyrqajrleihfbevq.supabase.co';
 export const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_cJxJTjEmeBrrjnh9lu7ABA_Ps0wzLYz';
 export const JAR_MEDICAL_PORTAL_URL = 'https://jar-medical.tech/corporate/';
 
+/** The account website, optionally at 'signin', 'register' or 'forgot'. */
+export function portalUrl(section = '') {
+  const clean = String(section || '').replace(/^#/, '');
+  if (!['', 'signin', 'register', 'forgot'].includes(clean)) throw new Error('Unsupported portal section.');
+  return clean ? `${JAR_MEDICAL_PORTAL_URL}#${clean}` : JAR_MEDICAL_PORTAL_URL;
+}
+
 export function parseSupabaseUrl(value) {
   const url = new URL(value);
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);

@@ -1,3 +1,5 @@
+export const PRODUCTION_COORDINATOR = 'https://jar-compute.34.185.152.115.sslip.io';
+
 // Plain HTTP is only supported for a local development coordinator.
 export function parseCoordinatorUrl(value) {
   const url = new URL(value);

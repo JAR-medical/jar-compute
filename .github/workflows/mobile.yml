@@ -1,0 +1,115 @@
+name: Phones
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    paths: ['mobile/**', 'app/voice/**', 'app/renderer/**', 'shared/**', '.github/workflows/mobile.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phones-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shared:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --ignore-scripts
+      - run: npm rebuild esbuild
+      - run: node mobile/build.mjs --check
+      - run: node --test tests/mobile-core.test.mjs
+
+  iphone:
+    runs-on: xcode-27
+    timeout-minutes: 50
+    defaults: { run: { working-directory: mobile/ios } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - name: Build for iPhones
+        run: xcodebuild -project JARVoice.xcodeproj -scheme JARVoice -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: Build the tests
+        run: xcodebuild -project JARVoice.xcodeproj -scheme JARVoice -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 -quiet build-for-testing
+      - name: Start a phone
+        timeout-minutes: 15
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for r in sorted(d) if "iOS" in r for x in d[r] if x["name"].startswith("iPhone 17")][-1])')
+          echo "PHONE=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id"
+      - name: Install the app
+        timeout-minutes: 5
+        run: |
+          xcrun simctl install "$PHONE" build/Build/Products/Debug-iphonesimulator/JARVoice.app
+          xcrun simctl privacy "$PHONE" grant microphone tech.jar-medical.voice
+      - name: Dictate in the app and with the keyboard
+        run: |
+          node ../tests/server.mjs requests.log &
+          xcodebuild -project JARVoice.xcodeproj -scheme JARVoice -configuration Debug -destination "id=$PHONE" -derivedDataPath build -resultBundlePath result.xcresult test-without-building | tee test.log | grep -vE '^\s+t =|^$' | tail -150
+          exit "${PIPESTATUS[0]}"
+      - name: Pictures and requests
+        if: always()
+        run: |
+          mkdir -p pictures && cp requests.log test.log pictures/ || true
+          xcrun xcresulttool export attachments --path result.xcresult --output-path pictures || true
+          xcrun simctl spawn "$PHONE" log show --last 15m --style compact --predicate 'process == "JARKeyboard" OR process == "JARVoice"' 2>/dev/null | grep -E 'core.js|failed|Recording|error' | tail -200 > pictures/phone.log || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with: { name: iphone-pictures, path: mobile/ios/pictures, retention-days: 7 }
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults: { run: { working-directory: mobile/android } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - name: Build
+        run: JAVA_HOME=$JAVA_HOME_21_X64 gradle --no-daemon --console=plain :app:assembleRelease :app:assembleDebug :tests:assembleDebug
+      - run: mkdir -p out && cp app/build/outputs/apk/release/app-release.apk out/JAR-Voice.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: JAR-Voice-Android, path: mobile/android/out/JAR-Voice.apk, retention-days: 30 }
+      - name: Start a phone
+        timeout-minutes: 12
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          # Only with the licences the runner image already has. Anything else stops here.
+          "$tools/sdkmanager" --install 'emulator' 'platform-tools' 'system-images;android-36;google_apis;x86_64' < /dev/null | grep -v '%' | tail -20
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd" && mkdir -p "$ANDROID_AVD_HOME" # the two tools have different defaults
+          echo no | "$tools/avdmanager" create avd -n phone -k 'system-images;android-36;google_apis;x86_64' -d pixel_7
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
+          sleep 20 && tail -20 emulator.log && pgrep -f 'avd phone' > /dev/null
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Dictate in the app and in another app
+        run: |
+          node ../tests/server.mjs requests.log &
+          adb reverse tcp:8898 tcp:8898
+          adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0
+          adb install -r app/build/outputs/apk/debug/app-debug.apk
+          adb shell pm grant tech.jar_medical.voice android.permission.RECORD_AUDIO
+          adb install -r -t tests/build/outputs/apk/debug/tests-debug.apk
+          adb logcat -c
+          timeout 900 adb shell am instrument -w tech.jar_medical.voice.tests/.Driver | tee result.txt
+          grep -q ' 0 failed' result.txt
+      - name: Pictures and requests
+        if: always()
+        run: |
+          adb pull /data/local/tmp/pictures pictures || mkdir -p pictures
+          cp requests.log result.txt emulator.log pictures/ || true
+          adb logcat -d > pictures/all.log || true
+          adb logcat -d | grep -E 'JARVoice|AndroidRuntime|jar_medical|Recorder' | tail -300 > pictures/phone.log || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with: { name: android-pictures, path: mobile/android/pictures, retention-days: 7 }

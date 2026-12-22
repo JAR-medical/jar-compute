@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">J.A.R. Voice</string>
+    <string name="service_summary">Dictation button for every app</string>
+    <string name="service_description">Shows a small microphone button while you are in a text field and inserts what you dictate at the cursor. To do that, it notices when a text field is active, which app it belongs to, and the few characters around the cursor. This stays on your phone. Password and number fields are left alone. Only your recordings are sent to J.A.R. Medical, to be written down.</string>
+</resources>

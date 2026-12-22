@@ -45,6 +45,9 @@ const ICONS = {
   system: 'M3.5 5h17v11h-17zM9 20h6M12 16v4',
   float: 'M4 5h16v14H4zM12 12h5v4h-5z',
   external: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
+  more: 'M4.6 12h.8M11.6 12h.8M18.6 12h.8',
+  back: 'M14.5 5.5 8 12l6.5 6.5',
+  keyboard: 'M3 6.5h18v11H3zM7 10h.01M10.3 10h.01M13.7 10h.01M17 10h.01M8 14h8',
 };
 
 export function icon(name, size = 18) {
@@ -103,6 +106,12 @@ export function openDialog(build, { className = '', onclose = () => {} } = {}) {
   document.body.append(dialog);
   dialog.showModal();
   return dialog;
+}
+
+/** actions: [icon, label, onclick][] */
+export function actionSheet(actions) {
+  openDialog((close) => h('div', { class: 'dialog-body' }, actions.map(([name, label, run]) =>
+    h('button', { type: 'button', class: 'nav-item', onclick: () => { close(); run(); } }, icon(name, 20), label))), { className: 'dialog--actions' });
 }
 
 export function confirmDialog({ title, text, confirm, danger = false }) {

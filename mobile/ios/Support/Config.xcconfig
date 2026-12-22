@@ -1,0 +1,16 @@
+// To run on your own iPhone, create Local.xcconfig next to this file (it is not committed):
+//   DEVELOPMENT_TEAM = your team ID
+//   JAR_BUNDLE_ID = something.unique.to.you
+JAR_BUNDLE_ID = tech.jar-medical.voice
+MARKETING_VERSION = 1.7.0
+CURRENT_PROJECT_VERSION = 1
+
+#include? "Local.xcconfig"
+
+JAR_GROUP = group.$(JAR_BUNDLE_ID)
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+TARGETED_DEVICE_FAMILY = 1,2
+SWIFT_VERSION = 5.0
+CODE_SIGN_STYLE = Automatic
+GENERATE_INFOPLIST_FILE = NO
+SDKROOT = iphoneos

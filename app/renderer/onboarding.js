@@ -1,5 +1,6 @@
 /** First start: account, permissions, microphone, shortcut, languages, first dictation. */
-import { changeShortcut, chooseLanguages, desktopShortcuts, fnNotice, languageSummary, microphonePicker, signInForm } from './settings.js';
+import { chooseLanguages, languageSummary, signInForm } from './settings-parts.js';
+import { changeShortcut, desktopShortcuts, fnNotice, microphonePicker } from './settings.js';
 import { $, h, icon, keycaps, toggle, voice } from './ui.js';
 
 let state = null;

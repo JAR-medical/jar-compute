@@ -1,14 +1,12 @@
-/** Settings window plus the controls that onboarding shares with it. */
+/** Settings window on computers, plus the controls that the setup shares with it. */
 import { Meter, Recorder } from './audio.js';
-import { $, attempt, confirmDialog, h, icon, iconButton, keycaps, openDialog, toast, toggle, voice } from './ui.js';
+import { accountSettings, chooseLanguages, group, languageSummary, privacySettings, save, setting, switchFor, textSettings } from './settings-parts.js';
+import { $, attempt, h, icon, iconButton, keycaps, openDialog, voice } from './ui.js';
 
 let state = null;
 let section = 'general';
 let drawn = '';
 
-const setting = (title, text, ...end) => h('div', { class: 'setting' }, h('div', {}, h('strong', {}, title), text && h('small', {}, text)), h('div', { class: 'end' }, end));
-const group = (...rows) => h('div', { class: 'group' }, rows);
-const save = (patch) => attempt('settings', patch);
 /** macOS opens emoji or switches the keyboard with fn unless told otherwise. */
 export const fnNotice = (from) => from.permissions.fnConflict && h('div', { class: 'notice' }, icon('alert', 20),
   h('div', {}, h('strong', {}, 'The fn key also has a macOS function'), h('span', { class: 'soft' }, 'Set “Press 🌐 key to” to “Do Nothing”.')),
@@ -24,7 +22,6 @@ export function desktopShortcuts(from) {
         : `${configure ? 'Change them in its settings.' : 'To change them, look for J.A.R. Compute in its keyboard or app settings.'} Leave out Alt, because some apps open their menu with it.`)),
     !none && configure && h('button', { type: 'button', class: 'btn', onclick: () => voice.permission({ kind: 'configure' }) }, 'Open settings'));
 }
-const switchFor = (key, title, text) => setting(title, text, toggle(title, state.settings[key], (on) => save({ [key]: on })));
 
 // ---- Shortcuts -------------------------------------------------------------------------
 
@@ -122,65 +119,6 @@ export function microphonePicker(from, { onLevel = () => {}, onError = () => {} 
   return { bars, select, close() { closed = true; meter.stop(); recorder.close(); } };
 }
 
-// ---- Languages ---------------------------------------------------------------------------------
-
-const CODES = ('en de fr es it pt nl pl tr uk ru ar hr sr bs sl sk cs hu ro bg el sv da no fi et lv lt is ga cy ca gl eu ' +
-  'he fa ur hi bn mr ne ta te kn ml pa gu th vi id ms tl zh ja ko hy ka az kk uz mn sw af mk be sq so am').split(' ');
-const names = new Intl.DisplayNames(['en'], { type: 'language' });
-export const languageName = (code) => names.of(code) || code;
-
-export function chooseLanguages(from, done = () => {}) {
-  const chosen = new Set(from.settings.languages);
-  const list = h('div', { class: 'langs' });
-  let q = '';
-  const draw = () => list.replaceChildren(...CODES.filter((c) => languageName(c).toLowerCase().includes(q)).map((c) => h('button', {
-    type: 'button', 'aria-pressed': String(chosen.has(c)), onclick: () => { if (!chosen.delete(c)) chosen.add(c); draw(); },
-  }, languageName(c), chosen.has(c) && icon('check', 16))));
-  draw();
-  openDialog((close) => h('div', { class: 'dialog-body', }, h('h2', {}, 'Languages you speak'),
-    h('p', { class: 'soft' }, 'Choose only the ones you dictate in. With none selected, the language is detected each time.'),
-    h('input', { type: 'search', class: 'input', placeholder: 'Search', 'aria-label': 'Search languages', oninput: (e) => { q = e.target.value.toLowerCase(); draw(); } }),
-    list,
-    h('div', { class: 'dialog-actions' },
-      h('button', { type: 'button', class: 'btn', onclick: () => { chosen.clear(); draw(); } }, 'Clear'),
-      h('button', { type: 'button', class: 'btn btn-dark', onclick: async () => { await save({ languages: [...chosen] }); close(); done(); } }, 'Save'))));
-}
-export const languageSummary = (codes) => (codes.length ? codes.map(languageName).join(', ') : 'Detected automatically');
-
-// ---- Sign-in --------------------------------------------------------------------------------------
-
-export function signInForm(done = () => {}) {
-  const error = h('p', { class: 'error', role: 'alert' });
-  let byKey = false;
-  const root = h('div');
-  const submit = (action, values) => async (e) => {
-    e.preventDefault();
-    const button = e.currentTarget.querySelector('[type=submit]');
-    const data = values(new FormData(e.currentTarget));
-    button.disabled = true;
-    error.textContent = '';
-    const ok = await attempt(action, data, { onError: (m) => { error.textContent = m; } });
-    button.disabled = false;
-    if (ok) done();
-  };
-  const portal = (hash, text) => h('button', { type: 'button', class: 'btn btn-text', onclick: () => window.jarCompute.openPortal(hash) }, text);
-  function draw() {
-    const swap = h('button', { type: 'button', class: 'btn btn-text', onclick: () => { byKey = !byKey; error.textContent = ''; draw(); } }, byKey ? 'Sign in with email' : 'Use an API key');
-    const links = (...items) => h('div', { class: 'links' }, items);
-    root.replaceChildren(byKey
-      ? h('form', { onsubmit: submit('useKey', (f) => ({ key: f.get('key') })) },
-        h('label', { class: 'field' }, h('span', {}, 'API key'), h('input', { class: 'input', name: 'key', type: 'password', autocomplete: 'off', required: true, placeholder: 'jar_sk_…' }),
-          h('small', {}, 'Create one on jar-medical.tech, for example if you sign in there with Google.')),
-        error, h('button', { type: 'submit', class: 'btn btn-dark' }, 'Use this key'), links(swap, portal('signin', 'Open jar-medical.tech')))
-      : h('form', { onsubmit: submit('signIn', (f) => ({ email: f.get('email'), password: f.get('password') })) },
-        h('label', { class: 'field' }, h('span', {}, 'Email'), h('input', { class: 'input', name: 'email', type: 'email', autocomplete: 'email', required: true })),
-        h('label', { class: 'field' }, h('span', {}, 'Password'), h('input', { class: 'input', name: 'password', type: 'password', autocomplete: 'current-password', required: true })),
-        error, h('button', { type: 'submit', class: 'btn btn-dark' }, 'Sign in'), links(portal('register', 'Create account'), portal('forgot', 'Forgot password?'), swap)));
-  }
-  draw();
-  return root;
-}
-
 // ---- Sections --------------------------------------------------------------------------------------
 
 const SECTIONS = {
@@ -204,76 +142,35 @@ const SECTIONS = {
   system: ['System', 'system', () => [
     h('h4', {}, 'App'),
     group(
-      switchFor('launchAtLogin', 'Open at login', 'Starts quietly in the menu bar or system tray.'),
-      switchFor('showBar', 'Always show the dictation bar', 'Otherwise it only appears while you dictate.'),
-      state.platform === 'darwin' && switchFor('showInDock', 'Show in Dock'),
-      switchFor('sounds', 'Dictation sounds', 'A short tone at the start and end.'),
-      switchFor('muteWhileDictating', 'Mute other sound while dictating', 'Keeps music and videos out of the recording.')),
-    h('h4', {}, 'Text'),
-    group(
-      switchFor('removeFillers', 'Remove filler words', 'Such as um, uh, äh and ähm.'),
-      switchFor('layoutCommands', 'Spoken line breaks', 'Say “new line” or “new paragraph”.'),
-      switchFor('pressEnterCommand', 'Spoken Enter key', 'End with “press enter” to send a message.'),
-      switchFor('trailingSpace', 'Add a space at the end', 'So the next dictation doesn’t stick to the last word.'),
-      switchFor('autoLearn', 'Learn from corrections', 'Names you correct on Home are added to your dictionary.'),
-      state.sharedClipboard && switchFor('restoreClipboard', 'Keep my clipboard', 'Puts back what you had copied after inserting text.')),
+      switchFor(state, 'launchAtLogin', 'Open at login', 'Starts quietly in the menu bar or system tray.'),
+      switchFor(state, 'showBar', 'Always show the dictation bar', 'Otherwise it only appears while you dictate.'),
+      state.platform === 'darwin' && switchFor(state, 'showInDock', 'Show in Dock'),
+      switchFor(state, 'sounds', 'Dictation sounds', 'A short tone at the start and end.'),
+      switchFor(state, 'muteWhileDictating', 'Mute other sound while dictating', 'Keeps music and videos out of the recording.')),
+    ...textSettings(state),
     h('h4', {}, 'Remove'),
     group(setting('Uninstall J.A.R. Compute', 'Deletes the app, its settings and your history from this computer.',
       h('button', { type: 'button', class: 'btn btn-text danger', onclick: () => window.jarCompute.uninstallApp() }, 'Uninstall…'))),
   ]],
-  account: ['Account', 'account', () => {
-    const { account } = state;
-    if (!account) return [h('p', { class: 'soft' }, 'Sign in with your jar-medical.tech account. The app creates its own API key and doesn’t keep your password.'), signInForm(() => toast('Signed in'))];
-    const password = h('input', { type: 'password', class: 'input', placeholder: 'Password', autocomplete: 'current-password', required: true });
-    const verify = h('button', { type: 'submit', class: 'btn' }, 'Verify account');
-    const form = h('form', { class: 'row', onsubmit: async event => {
-      event.preventDefault();
-      verify.disabled = true;
-      const value = password.value;
-      password.value = '';
-      try { await attempt('verify', { password: value }); } finally { verify.disabled = false; }
-    } }, password, verify);
-    const status = h('small', {}, 'Checking the connection…');
-    void voice.status().then((s) => { status.textContent = s.online ? `Service reachable (${s.pingMs} ms)` : 'Service not reachable right now'; });
-    return [
-      group(
-        setting(account.email || 'Connected with an API key', `Key ${account.prefix}…, ${state.keySaved ? 'stored in your system’s keychain' : 'kept until you quit, because this system has no keychain'}`,
-          h('button', { type: 'button', class: 'btn', onclick: () => voice.signOut() }, 'Sign out')),
-        h('div', { class: 'setting' }, h('div', {}, h('strong', {}, 'Transcription service'), status))),
-      account.source === 'sign-in' && state.access === 'offline' &&
-        h('div', {}, h('p', { class: 'soft' }, 'Verify your account to check for additional access on this device.'), form),
-      state.access === 'pending' && h('p', { class: 'muted small' }, 'Additional features require administrator approval.'),
-      h('p', { class: 'muted small footnote' }, 'You can see and revoke your keys on jar-medical.tech.'),
-    ];
-  }],
-  privacy: ['Data and privacy', 'lock', () => {
-    const keep = h('select', { class: 'select', 'aria-label': 'Keep history', onchange: (e) => changeRetention(e.target), value: state.settings.retention },
-      h('option', { value: 'forever' }, 'Until I delete it'), h('option', { value: '24h' }, 'For 24 hours'), h('option', { value: 'never' }, 'Don’t keep it'));
-    return [
-      h('h4', {}, 'On this computer'),
-      group(
-        setting('Keep dictation history', 'Text only. Recordings are kept only until a failed dictation has worked.', keep),
-        setting('Export history', 'Saves your dictations as a CSV file.', h('button', { type: 'button', class: 'btn', onclick: async () => {
-          const name = await attempt('export');
-          if (typeof name === 'string') toast(`Saved ${name}`);
-        } }, 'Export…')),
-        setting('Delete history', 'Your statistics stay.', h('button', { type: 'button', class: 'btn btn-text danger', onclick: async () => {
-          if (await confirmDialog({ title: 'Delete all dictations?', text: 'This removes the whole history from this computer. It can’t be undone.', confirm: 'Delete all', danger: true })) { await voice.clearHistory(); toast('History deleted'); }
-        } }, 'Delete…'))),
-      h('h4', {}, 'What is sent'),
-      h('p', { class: 'soft' }, 'Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. The service can store the audio and the text, and the J.A.R. team decides how long. The name of the app you dictate into stays on this computer.'),
-      h('p', { class: 'soft footnote' }, 'Don’t dictate confidential information such as patient data.'),
-    ];
-  }],
+  account: ['Account', 'account', () => accountSettings(state, ...accessSettings())],
+  privacy: ['Data and privacy', 'lock', () => privacySettings(state)],
 };
 
-async function changeRetention(select) {
-  const value = select.value;
-  if (value !== 'forever' && !await confirmDialog({
-    title: value === 'never' ? 'Turn history off?' : 'Keep only 24 hours?',
-    text: value === 'never' ? 'Your existing history is deleted now, and new dictations are not kept.' : 'Older dictations are deleted now.', confirm: 'Change and delete', danger: true,
-  })) { select.value = state.settings.retention; return; }
-  await save({ retention: value });
+/** Compute is only for accounts that an administrator approved. */
+function accessSettings() {
+  if (state.account?.source !== 'sign-in') return [];
+  if (state.access === 'pending') return [h('p', { class: 'muted small' }, 'Additional features require administrator approval.')];
+  if (state.access !== 'offline') return [];
+  const password = h('input', { type: 'password', class: 'input', placeholder: 'Password', 'aria-label': 'Password', autocomplete: 'current-password', required: true });
+  const verify = h('button', { type: 'submit', class: 'btn' }, 'Verify account');
+  const form = h('form', { class: 'row', onsubmit: async (event) => {
+    event.preventDefault();
+    verify.disabled = true;
+    const { value } = password;
+    password.value = '';
+    try { await attempt('verify', { password: value }); } finally { verify.disabled = false; }
+  } }, password, verify);
+  return [h('div', {}, h('p', { class: 'soft' }, 'Verify your account to check for additional access on this device.'), form)];
 }
 
 function chooseMicrophone() {

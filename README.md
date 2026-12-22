@@ -27,6 +27,27 @@ macOS asks for access to the microphone and to Accessibility, which the shortcut
 On Wayland, your desktop asks once about the shortcuts and about using the keyboard. If it has no shortcuts for apps,
 create one in its keyboard settings with the command `jar-compute --dictate`, which starts and stops a dictation.
 
+## iPhone and Android
+
+J.A.R. Voice is the dictation part as a phone app, without compute: the same history, dictionary, snippets, styles,
+notes and insights, and dictation in other apps.
+
+- **iPhone (iOS 17 or later):** a keyboard with a dictation key. Add it in the settings of iOS and allow full access,
+  which it needs for the microphone and to reach the transcription service. If iOS doesn't let the keyboard record,
+  the app opens and records instead, and the keyboard inserts the text when you come back.
+- **Android (13 or later):** a floating button that appears while you are in a text field. Tap it, or hold it while
+  you speak. Drag it to another place, or to the bottom to hide it for 10 minutes. It is an accessibility service,
+  because only those can write into other apps, and it leaves password and number fields alone.
+
+There is no store release yet. To install the apps yourself:
+
+- **iPhone:** you need a Mac with a recent Xcode (tested with 27.3). Create `mobile/ios/Support/Local.xcconfig` as described in
+  `Config.xcconfig` next to it, open `mobile/ios/JARVoice.xcodeproj`, connect the iPhone and press Run.
+- **Android:** download `JAR-Voice-Android` from the latest successful run of the
+  [Phones workflow](https://github.com/JAR-medical/jar-compute/actions/workflows/mobile.yml) (GitHub asks you to sign in) and open the APK on the
+  phone. If Android refuses to switch the service on, open the app info of J.A.R. Voice, tap the menu at the top right
+  and choose “Allow restricted settings”. Each build is signed with a new test key, so uninstall the old one first.
+
 ## Compute
 
 The installer opens JAR Voice in preview. An API key only connects dictation.
@@ -47,5 +68,10 @@ Use Node.js 22, run `npm ci`, then `npm run build:voice` and `npm start`.
 `build:voice` compiles the native dictation helper. It needs the Xcode command line tools on macOS, a Visual Studio
 developer prompt on Windows, and the libx11, libxi, libxtst and glib 2 development packages on Linux.
 The release workflow builds the native helpers for each target before testing.
+
+The phone apps are in `mobile/`: `core` runs the same dictation code as the desktop app, `ui` has the pages, and `ios`
+and `android` are the native parts. Run `npm run build:mobile` after changing any of the shared code, because the phone
+projects use the bundled files in `mobile/www`. For Android, run `gradle :app:assembleDebug` in `mobile/android`.
+
 Development builds without a pinned update public key have automatic updates disabled.
 Never commit credentials, server code, model files, clinical data or private keys.

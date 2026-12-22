@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <title>J.A.R. Voice</title>
+  <link rel="stylesheet" href="phone.css">
+</head>
+<body>
+  <main id="sheet">
+    <section class="page" id="page-home" hidden></section>
+    <section class="page" id="page-dictionary" hidden></section>
+    <section class="page" id="page-snippets" hidden></section>
+    <section class="page" id="page-style" hidden></section>
+    <section class="page page--notes" id="page-notes" hidden></section>
+    <section class="page" id="page-insights" hidden></section>
+    <section class="page" id="page-settings" hidden></section>
+  </main>
+  <section id="session" hidden>
+    <h1 class="serif">Speak now, and go back to your app</h1>
+    <p class="soft">Tap ◀ at the top left, or swipe right along the bottom edge. When you are done, tap ✓ on the keyboard. Your words appear at the cursor.</p>
+  </section>
+  <div id="notice" role="status" hidden></div>
+  <div id="recorder" data-phase="idle" hidden></div>
+  <nav id="tabs" aria-label="Pages"></nav>
+  <section id="setup" hidden></section>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="phone.js"></script>
+</body>
+</html>

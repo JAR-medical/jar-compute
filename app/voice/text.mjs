@@ -8,17 +8,27 @@ const R = '(?![\\p{L}\\p{N}])';
 
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const upperFirst = (s) => s.replace(/^(\P{L}*)(\p{Ll})/u, (_, a, b) => a + b.toUpperCase());
+/** Ends in a script that is written without spaces, such as Chinese or Thai. */
+export const isUnspaced = (s) => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}。、！？]$/u.test(s);
 export const countWords = (s) => (String(s || '').match(/[\p{L}\p{N}][\p{L}\p{N}'’.-]*/gu) || []).length;
 
-const LANGUAGE_CODES = {
-  english: 'en', german: 'de', french: 'fr', spanish: 'es', italian: 'it', turkish: 'tr', polish: 'pl',
-  portuguese: 'pt', dutch: 'nl', russian: 'ru', ukrainian: 'uk', arabic: 'ar', croatian: 'hr', romanian: 'ro',
-};
-/** Whisper backends report either "de" or "german". */
+// Every language Whisper knows.
+const LANGUAGE_CODES = Object.fromEntries((
+  'en english,zh chinese,de german,es spanish,ru russian,ko korean,fr french,ja japanese,pt portuguese,tr turkish,pl polish,ca catalan,' +
+  'nl dutch,ar arabic,sv swedish,it italian,id indonesian,hi hindi,fi finnish,vi vietnamese,he hebrew,uk ukrainian,el greek,ms malay,' +
+  'cs czech,ro romanian,da danish,hu hungarian,ta tamil,no norwegian,th thai,ur urdu,hr croatian,bg bulgarian,lt lithuanian,la latin,' +
+  'mi maori,ml malayalam,cy welsh,sk slovak,te telugu,fa persian,lv latvian,bn bengali,sr serbian,az azerbaijani,sl slovenian,kn kannada,' +
+  'et estonian,mk macedonian,br breton,eu basque,is icelandic,hy armenian,ne nepali,mn mongolian,bs bosnian,kk kazakh,sq albanian,' +
+  'sw swahili,gl galician,mr marathi,pa punjabi,si sinhala,km khmer,sn shona,yo yoruba,so somali,af afrikaans,oc occitan,ka georgian,' +
+  'be belarusian,tg tajik,sd sindhi,gu gujarati,am amharic,yi yiddish,lo lao,uz uzbek,fo faroese,ht haitian creole,ps pashto,tk turkmen,' +
+  'nn nynorsk,mt maltese,sa sanskrit,lb luxembourgish,my myanmar,bo tibetan,tl tagalog,mg malagasy,as assamese,tt tatar,haw hawaiian,' +
+  'ln lingala,ha hausa,ba bashkir,jw javanese,su sundanese,yue cantonese'
+).split(',').map((l) => [l.slice(l.indexOf(' ') + 1), l.slice(0, l.indexOf(' '))]));
+
+/** Whisper backends report "de", "de-DE" or "german". */
 export function languageCode(value) {
   const v = String(value || '').trim().toLowerCase();
-  if (!v || v === 'unknown' || v === 'auto') return '';
-  return LANGUAGE_CODES[v] || v.slice(0, 2);
+  return LANGUAGE_CODES[v] || /^[a-z]{2,3}(?=$|[-_])/.exec(v)?.[0] || '';
 }
 
 // ---- Non-speech output ----------------------------------------------------
@@ -30,19 +40,25 @@ const SOUND_TAG = new RegExp(
 
 // Phrases speech models invent when the clip is silent. Only dropped when they are the whole transcript.
 const PHANTOMS = [
-  /^untertitel(ung)?( im auftrag)?( des| der| von)? .{0,60}$/iu,
-  /^(vielen dank|danke) (für'?s?|fürs) zuschauen\W*$/iu,
-  /^thanks? (you )?(so much )?for watching\W*$/iu,
-  /^(please )?subscribe( to (my|the) channel)?\W*$/iu,
-  /^subtitles by .{0,60}$/iu,
-  /^sous-titr.{0,80}$/iu,
-  /^\W*$/u,
+  // Subtitle credits of the videos the models learned from
+  /^(untertitel|subtitle|sous-titr|subt[ií]tulo|sottotitol|legenda|napisy|ondertitel|субтитр|字幕).{0,60}amara\.org.{0,30}$/iu,
+  /^untertitel(ung)? .{0,30}\b(ard|zdf|wdr|swr|br|ndr|mdr|rbb|orf|srf|funk)\b.{0,20}$/iu,
+  /^untertitel von stephanie geiges[.!]*$/iu,
+  /^sous-titrage (société radio-canada|st' ?501)[.!]*$/iu,
+  /^субтитры .{0,20}dimatorzok[.!]*$/iu,
+  /^(vielen dank|danke) (für'?s?|fürs) zuschauen[.!]*$/iu,
+  /^thanks? (you )?(so much )?for watching[.!]*$/iu,
+  /^(please )?subscribe( to (my|the) channel)?[.!]*$/iu,
+  /^¡?(gracias por ver (el|este) v[ií]deo|merci d['’]avoir regardé (cette|la) vidéo|grazie per la visione|bedankt voor het kijken|продолжение следует|ご視聴ありがとうございました|谢谢观看)[\s.!…。！]*$/iu,
+  /^[^\p{L}\p{N}]*$/u,
 ];
+const lettersOf = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 function dropNonSpeech(text, prompt) {
   const out = text.replace(SOUND_TAG, ' ').replace(/[ \t]+/g, ' ').trim();
   if (PHANTOMS.some((re) => re.test(out))) return '';
-  if (prompt && out.replace(/\W/gu, '').toLowerCase() === prompt.replace(/\W/gu, '').toLowerCase()) return '';
+  // Silence can also echo the prompt. A single word is more likely what the user said.
+  if (prompt.includes(',') && lettersOf(out) === lettersOf(prompt)) return '';
   return out;
 }
 
@@ -236,7 +252,6 @@ export function learnCorrections(before, after) {
       lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
     }
   }
-  const letters = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const found = [];
   let i = 0, j = 0, from = [], to = [];
   const flush = () => {
@@ -245,7 +260,7 @@ export function learnCorrections(before, after) {
     to = [];
     if (!f || t.length < 3 || f.split(' ').length > 3 || t.split(' ').length > 3) return;
     if (!/[\p{Lu}\p{N}]/u.test(t) || CALENDAR.test(t)) return; // everyday words
-    const x = letters(f), y = letters(t);
+    const x = lettersOf(f), y = lettersOf(t);
     if (x === y) {
       // A pure change of the first capital is sentence casing, not a spelling.
       if (f.slice(1) !== t.slice(1)) found.push({ word: t, from: sameForm(f) === sameForm(t) ? [] : [f] });

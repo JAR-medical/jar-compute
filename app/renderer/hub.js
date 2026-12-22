@@ -1,111 +1,28 @@
-/** Main window: sidebar, Home, Dictionary, Snippets, Style, Scratchpad, Help. */
-import { processTranscript } from '../voice/text.mjs';
-import { renderInsights } from './insights.js';
-import { createNotes } from './notes.js';
+/** Main window on computers: sidebar, shortcuts, permissions and help around the shared pages. */
 import { startOnboarding } from './onboarding.js';
+import { dictionary, home, insights, notes, pageHead, setUpPages, snippets, style, updatePages } from './pages.js';
 import { desktopShortcuts, openSettings, updateSettings } from './settings.js';
-import {
-  $, attempt, confirmDialog, dayLabel, field, formDialog, h, icon, iconButton, keycaps, plural, time, toast, voice,
-} from './ui.js';
+import { $, h, icon, keycaps, toast, voice } from './ui.js';
 
 let state = null;
 
-const pageHead = (title, ...actions) => h('header', { class: 'page-head' }, h('h1', {}, title), h('div', { class: 'row' }, actions));
-const searchBox = (label, oninput) => h('div', { class: 'search' }, icon('search', 16),
-  h('input', { type: 'search', class: 'input', placeholder: label, 'aria-label': label, oninput: (e) => oninput(e.target.value) }));
-const empty = (title, text) => h('div', { class: 'empty' }, h('strong', {}, title), text);
 const shortcutLabels = (id) => state.shortcuts[id].labels;
 
-// ---- Home --------------------------------------------------------------------------
+// ---- Home, the parts that are about this computer ----------------------------------
 
-const home = {
-  q: '', limit: 60, editing: null,
-  build(root) {
-    this.head = h('header', { class: 'page-head' });
-    this.notices = h('div');
-    this.banner = h('div', { class: 'banner' });
-    this.list = h('div');
-    root.append(this.head, this.notices, this.banner,
-      h('div', { class: 'toolbar' }, h('h2', {}, 'Recent dictations'), searchBox('Search', (q) => { this.q = q; void this.load(); })), this.list);
-    void this.load();
-  },
-  update() {
-    const hour = new Date().getHours();
-    const greeting = hour < 5 ? 'Good evening' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-    const i = state.insights;
-    this.head.replaceChildren(h('h1', {}, greeting), h('div', { class: 'stats' },
-      h('span', { title: 'Days in a row with a dictation' }, icon('flame', 16), plural(i.streak, 'day')),
-      h('span', { title: 'Words dictated' }, icon('words', 16), plural(i.words, 'word')),
-      h('span', { title: 'Average speaking speed' }, icon('speed', 16), i.wpm ? `${i.wpm} wpm` : '– wpm')));
-
-    this.notices.replaceChildren(...problems());
-    const hold = state.shortcuts.ptt.keys;
-    const none = !shortcutLabels('hands').length; // a Wayland desktop without shortcuts for apps
-    this.banner.replaceChildren(
-      h('h2', { class: 'serif' }, none ? 'Dictate' : [hold ? 'Hold ' : 'Press ', keycaps(shortcutLabels(hold ? 'ptt' : 'hands')), ' to dictate'], ' in any app'),
-      h('p', {}, none ? 'Click the small bar at the bottom of the screen, speak, then click it again. Settings shows how to set up a shortcut.' : hold
-        ? ['Speak, then let go. Your words appear where the cursor is. For longer texts, press ', keycaps(shortcutLabels('hands')), ' or tap twice to go hands-free.']
-        : 'Speak, then press it again. Your words appear where the cursor is.'),
-      h('div', { class: 'row' },
-        h('button', { type: 'button', class: 'btn btn-dark', onclick: () => voice.dictate({ action: 'scratchpad' }) }, 'Try it in the Scratchpad'),
-        h('button', { type: 'button', class: 'btn', onclick: () => openSettings(state, 'general') }, none ? 'Set up a shortcut' : 'Change shortcut')));
-  },
-  async load() {
-    if (!this.list || this.editing) return;
-    const { total, items } = await voice.history({ q: this.q, limit: this.limit });
-    if (this.editing) return;
-    if (!total) {
-      const off = state.settings.retention === 'never';
-      this.list.replaceChildren(this.q ? empty('No matches', 'Try another word.')
-        : off ? empty('History is off', 'Dictations aren’t kept on this computer. You can change this in Settings, Data and privacy.')
-          : empty('Nothing here yet', 'Your dictations will show up here, so nothing gets lost.'));
-      return;
-    }
-    const days = Map.groupBy(items, (e) => dayLabel(e.at));
-    this.list.replaceChildren(...[...days].flatMap(([label, entries]) => [
-      h('div', { class: 'day' }, label), h('div', { class: 'card' }, entries.map((e) => this.row(e))),
-    ]), total > items.length
-      ? h('p', {}, h('button', { type: 'button', class: 'btn btn-text', onclick: () => { this.limit += 100; void this.load(); } }, 'Show more'))
-      : '');
-  },
-  row(e) {
-    const act = (action, extra) => attempt('entry', { id: e.id, action, ...extra });
-    const remove = async () => {
-      if (await confirmDialog({ title: 'Delete this dictation?', text: 'It is removed from this computer.', confirm: 'Delete', danger: true })) act('delete');
-    };
-    if (e.status === 'failed') {
-      return h('div', { class: 'entry' }, h('time', {}, time(e.at)),
-        h('div', {}, h('p', { class: 'failed' }, icon('alert', 16), e.error || 'Not transcribed.'),
-          h('p', { class: 'meta' }, `The recording (${Math.max(1, Math.round(e.ms / 1000))} s) is kept on this computer until it works.`)),
-        h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', onclick: () => act('retry') }, icon('retry', 15), 'Retry'), iconButton('trash', 'Delete', remove)));
-    }
-    const row = h('div', { class: 'entry' }, h('time', {}, time(e.at)),
-      h('div', {}, h('p', { class: 'said' }, e.text), e.app?.name && h('p', { class: 'meta' }, e.app.name)),
-      h('div', { class: 'acts' },
-        iconButton('copy', 'Copy', async () => { if (await act('copy')) toast('Copied'); }),
-        iconButton('edit', 'Correct', () => this.edit(row, e)),
-        e.raw && e.raw !== e.text && iconButton('original', 'Copy the unedited transcript', async () => { if (await act('copy-raw')) toast('Unedited transcript copied'); }),
-        iconButton('trash', 'Delete', remove)));
-    return row;
-  },
-  edit(row, e) {
-    this.editing = e.id;
-    const area = h('textarea', { class: 'area', 'aria-label': 'Correct the text', value: e.text });
-    const finish = () => { this.editing = null; void this.load(); };
-    row.children[1].replaceChildren(area, h('div', { class: 'row' },
-      h('button', {
-        type: 'button', class: 'btn btn-dark',
-        onclick: async () => {
-          const r = await attempt('entry', { id: e.id, action: 'edit', text: area.value });
-          if (r?.learned?.length) toast(`Added to your dictionary: ${r.learned.join(', ')}`);
-          finish();
-        },
-      }, 'Save'),
-      h('button', { type: 'button', class: 'btn', onclick: finish }, 'Cancel'),
-      state.settings.autoLearn && h('span', { class: 'muted small' }, 'Corrected names are added to your dictionary.')));
-    area.focus();
-  },
-};
+function banner() {
+  const hold = state.shortcuts.ptt.keys;
+  const none = !shortcutLabels('hands').length; // a Wayland desktop without shortcuts for apps
+  return [
+    h('h2', { class: 'serif' }, none ? 'Dictate' : [hold ? 'Hold ' : 'Press ', keycaps(shortcutLabels(hold ? 'ptt' : 'hands')), ' to dictate'], ' in any app'),
+    h('p', {}, none ? 'Click the small bar at the bottom of the screen, speak, then click it again. Settings shows how to set up a shortcut.' : hold
+      ? ['Speak, then let go. Your words appear where the cursor is. For longer texts, press ', keycaps(shortcutLabels('hands')), ' or tap twice to go hands-free.']
+      : 'Speak, then press it again. Your words appear where the cursor is.'),
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'btn btn-dark', onclick: () => voice.dictate({ action: 'scratchpad' }) }, 'Try it in the Scratchpad'),
+      h('button', { type: 'button', class: 'btn', onclick: () => openSettings(state, 'general') }, none ? 'Set up a shortcut' : 'Change shortcut')),
+  ];
+}
 
 /** Things that stop dictation from working, with a button that fixes them. */
 function problems() {
@@ -122,110 +39,6 @@ function problems() {
   if (p.missing) add('The shortcut helper is missing', 'Install the app again to use shortcuts.', 'Help', () => go('help'));
   return list;
 }
-
-// ---- Dictionary and Snippets ----------------------------------------------------------
-
-const dictionary = {
-  q: '',
-  build(root) {
-    this.list = h('div');
-    root.append(pageHead('Dictionary', h('button', { type: 'button', class: 'btn btn-dark', onclick: () => this.edit() }, 'Add word')),
-      h('div', { class: 'banner' }, h('h2', { class: 'serif' }, 'Teach it the words you use'),
-        h('p', {}, 'Names, abbreviations and technical terms. They are sent along with your recording so they are recognised, and corrected afterwards if needed.'),
-        h('div', { class: 'row' }, ['J.A.R. Medical', 'TriARge', 'Suprarenin', 'MANV'].map((w) => h('span', { class: 'chip' }, w)))),
-      h('div', { class: 'toolbar' }, searchBox('Search words', (q) => { this.q = q.toLowerCase(); this.update(); })), this.list);
-  },
-  update() {
-    const words = state.dictionary.filter((e) => `${e.word} ${e.from.join(' ')}`.toLowerCase().includes(this.q));
-    this.list.replaceChildren(words.length ? h('div', { class: 'card' }, words.map((e) => h('div', { class: 'line' },
-      h('div', {}, e.word, e.from.length > 0 && h('span', { class: 'muted' }, ` · replaces ${e.from.join(', ')}`)),
-      e.source === 'learned' && h('span', { class: 'tag', title: 'Added from one of your corrections' }, 'Learned'),
-      h('div', { class: 'acts' }, iconButton('edit', `Edit ${e.word}`, () => this.edit(e)), iconButton('trash', `Delete ${e.word}`, () => voice.remove({ kind: 'dictionary', id: e.id }))))))
-      : this.q ? empty('No matches', 'Try another word.') : empty('No words yet', 'Add a word, or correct a dictation on Home and it is added for you.'));
-  },
-  edit(entry) {
-    formDialog({
-      title: entry ? 'Edit word' : 'Add word', submit: entry ? 'Save' : 'Add',
-      fields: [
-        field('Word or name', h('input', { class: 'input', name: 'word', maxlength: 80, required: true, autofocus: true, value: entry?.word || '' })),
-        field('Often misheard as', h('input', { class: 'input', name: 'from', placeholder: 'tri arge, try arch', value: entry?.from.join(', ') || '' }), 'Optional. Separate several with commas. These are always replaced.'),
-      ],
-      save: async (v) => Boolean(await attempt('save', { kind: 'dictionary', entry: { id: entry?.id, ...v } })),
-    });
-  },
-};
-
-const snippets = {
-  q: '',
-  build(root) {
-    this.list = h('div');
-    root.append(pageHead('Snippets', h('button', { type: 'button', class: 'btn btn-dark', onclick: () => this.edit() }, 'Add snippet')),
-      h('div', { class: 'banner' }, h('h2', { class: 'serif' }, 'Say a few words, get the whole text'),
-        h('p', {}, 'For everything you type again and again: addresses, links, standard replies.'),
-        h('div', { class: 'row' },
-          h('span', { class: 'chip' }, h('b', {}, 'my office address'), ' → street, postcode, city'),
-          h('span', { class: 'chip' }, h('b', {}, 'meeting link'), ' → https://…'))),
-      h('div', { class: 'toolbar' }, searchBox('Search snippets', (q) => { this.q = q.toLowerCase(); this.update(); })), this.list);
-  },
-  update() {
-    const items = state.snippets.filter((s) => `${s.trigger} ${s.text}`.toLowerCase().includes(this.q));
-    this.list.replaceChildren(items.length ? h('div', { class: 'card' }, items.map((s) => h('div', { class: 'line' },
-      h('div', {}, h('strong', {}, s.trigger), h('span', { class: 'full' }, s.text)),
-      h('div', { class: 'acts' }, iconButton('edit', `Edit ${s.trigger}`, () => this.edit(s)), iconButton('trash', `Delete ${s.trigger}`, () => this.remove(s))))))
-      : this.q ? empty('No matches', 'Try another word.') : empty('No snippets yet', 'Add a phrase and the text it stands for.'));
-  },
-  async remove(entry) {
-    if (await confirmDialog({ title: `Delete “${entry.trigger}”?`, text: 'The phrase and its text are removed.', confirm: 'Delete', danger: true })) void voice.remove({ kind: 'snippets', id: entry.id });
-  },
-  edit(entry) {
-    formDialog({
-      title: entry ? 'Edit snippet' : 'Add snippet', submit: entry ? 'Save' : 'Add',
-      fields: [
-        field('When I say', h('input', { class: 'input', name: 'trigger', maxlength: 80, required: true, autofocus: true, placeholder: 'my office address', value: entry?.trigger || '' })),
-        field('Insert', h('textarea', { class: 'area', name: 'text', required: true, maxlength: 10000, value: entry?.text || '' })),
-      ],
-      save: async (v) => Boolean(await attempt('save', { kind: 'snippets', entry: { id: entry?.id, ...v } })),
-    });
-  },
-};
-
-// ---- Style ---------------------------------------------------------------------------------
-
-const STYLES = {
-  formal: ['Formal', 'Capitals and full punctuation'],
-  casual: ['Casual', 'Capitals, less punctuation'],
-  very_casual: ['very casual', 'No capitals, less punctuation'],
-  excited: ['Excited!', 'Ends with an exclamation mark'],
-};
-const CONTEXTS = {
-  personal: ['Personal messages', ['formal', 'casual', 'very_casual'], 'WhatsApp, Signal, Telegram, Messages, Discord and similar apps.', 'Hey, are you free for lunch tomorrow? Let’s do twelve if that works for you.'],
-  work: ['Work messages', ['formal', 'casual', 'excited'], 'Slack, Teams, Mattermost, Element, Nextcloud Talk and similar apps.', 'Hi, the exercise footage is uploaded. The second camera worked too.'],
-  email: ['Email', ['formal', 'casual', 'excited'], 'Mail, Outlook, Thunderbird, Spark and similar apps.', 'Hello, thank you for the call today. I will send the updated plan by Friday.'],
-  other: ['Everything else', ['formal', 'casual', 'excited'], 'Documents, browsers, notes, code editors and all other apps.', 'So, the test went well. We still need to compare the two microphones.'],
-};
-
-const style = {
-  context: 'personal',
-  build(root) {
-    this.tabs = h('div', { class: 'tabs', role: 'tablist' });
-    this.where = h('p', { class: 'soft' });
-    this.cards = h('div', { class: 'styles', role: 'radiogroup', 'aria-label': 'Style' });
-    root.append(pageHead('Style'), this.tabs, h('div', { class: 'banner' }, h('h2', { class: 'serif' }, 'Sound right in every app'), this.where), this.cards,
-      h('p', { class: 'muted small footnote' }, 'Style only changes capitals and punctuation. Your words stay as you said them.'));
-  },
-  update() {
-    this.tabs.replaceChildren(...Object.entries(CONTEXTS).map(([id, [label]]) => h('button', {
-      type: 'button', role: 'tab', 'aria-selected': String(id === this.context), onclick: () => { this.context = id; this.update(); },
-    }, label)));
-    const [, styles, apps, sample] = CONTEXTS[this.context];
-    this.where.textContent = `Used in: ${apps}`;
-    const current = state.settings.styles[this.context];
-    this.cards.replaceChildren(...styles.map((id) => h('button', {
-      type: 'button', role: 'radio', class: 'style-card', 'aria-checked': String(id === current),
-      onclick: () => attempt('settings', { styles: { [this.context]: id } }),
-    }, h('strong', {}, STYLES[id][0]), h('small', {}, STYLES[id][1]), h('span', { class: 'sample' }, processTranscript(sample, { language: 'en', style: id }).text))));
-  },
-};
 
 // ---- Help ------------------------------------------------------------------------------------
 
@@ -259,14 +72,6 @@ const help = {
 
 // ---- Navigation ----------------------------------------------------------------------------------
 
-const notes = {
-  build(root) { this.view = createNotes(root); },
-  update() { this.view.update(state.notes); },
-};
-const insights = {
-  build(root) { this.root = root; },
-  update() { renderInsights(this.root, state.insights); },
-};
 
 const PAGES = {
   home: ['Home', home], insights: ['Insights', insights], dictionary: ['Dictionary', dictionary], snippets: ['Snippets', snippets],
@@ -312,6 +117,7 @@ function syncAccess() {
 
 function setState(next) {
   state = next;
+  updatePages(state);
   syncAccess();
   updateSettings(state);
   if (current) PAGES[current][1].update();
@@ -324,7 +130,8 @@ window.addEventListener('hashchange', () => go(window.location.hash.slice(1)));
 // Permissions are changed outside the app, so look again when the user comes back.
 window.addEventListener('focus', () => voice.refresh());
 
-state = await voice.state();
+setUpPages({ banner, problems });
+setState(await voice.state());
 document.body.dataset.platform = state.platform;
 buildNav();
 $('app').hidden = false;

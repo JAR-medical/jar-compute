@@ -1,0 +1,51 @@
+<!doctype html>
+<script>
+// Records in a hidden page, see WebMicrophone.swift. Sends 16 kHz, mono, 16 bit pieces.
+const send = (message) => webkit.messageHandlers.microphone.postMessage(message);
+let stop = () => {};
+let heard = 0;
+const alive = () => { heard = Date.now(); };
+
+async function start(id) {
+  stop();
+  let on = true, stream, context, node, watch;
+  const end = (reason) => {
+    if (!on) return;
+    on = false;
+    clearInterval(watch);
+    if (node) node.onaudioprocess = null;
+    for (const track of stream?.getTracks() ?? []) track.stop();
+    context?.close().catch(() => {});
+    if (navigator.audioSession) navigator.audioSession.type = 'auto';
+    if (reason) send({ id, ended: reason });
+  };
+  stop = () => end();
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
+    if (!on) { for (const track of stream.getTracks()) track.stop(); return; }
+    stream.getAudioTracks()[0].onended = () => end('The microphone was turned off.');
+    context = new AudioContext();
+    await context.resume();
+    const silent = context.createGain();
+    silent.gain.value = 0;
+    node = context.createScriptProcessor(2048, 1, 1);
+    context.createMediaStreamSource(stream).connect(node).connect(silent).connect(context.destination);
+    context.onstatechange = () => { if (context.state !== 'running') end('The recording was interrupted.'); };
+    alive();
+    watch = setInterval(() => { if (Date.now() - heard > 4000) end('The keyboard was closed.'); }, 500);
+    const step = context.sampleRate / 16000;
+    let at = 0, sum = 0, n = 0;
+    node.onaudioprocess = ({ inputBuffer }) => {
+      const out = [];
+      for (const v of inputBuffer.getChannelData(0)) {
+        sum += v; n++; at++;
+        if (at >= step) { out.push(Math.max(-1, Math.min(1, sum / n)) * 32767); at -= step; sum = n = 0; }
+      }
+      send({ id, audio: btoa(String.fromCharCode(...new Uint8Array(new Int16Array(out).buffer))) });
+    };
+    send({ id, started: true });
+  } catch (err) { end(err.message || err.name); }
+}
+send({ ready: true });
+</script>

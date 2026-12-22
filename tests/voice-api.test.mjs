@@ -92,5 +92,10 @@ test('apps are sorted into writing styles', () => {
   assert.equal(of('org.gnome.TextEditor', 'gedit'), 'documents');
   assert.equal(of('com.google.Chrome', 'Google Chrome'), 'other');
   assert.equal(of('io.elementary.files', 'Files'), 'other');
+  // Phones report bundle ids and package names.
+  assert.equal(of('com.google.android.gm', 'Gmail'), 'email');
+  assert.equal(of('com.whatsapp', 'WhatsApp'), 'personal');
+  assert.equal(of('com.google.android.apps.docs.editors.docs', 'Docs'), 'documents');
+  assert.equal(of('com.android.chrome', 'Chrome'), 'other');
   assert.equal(categorizeApp(null), 'other');
 });

@@ -1,10 +1,10 @@
 /** Maps the app that has focus to a writing category (for Style and Insights). */
 
 const RULES = [
-  ['personal', /whatsapp|telegram|signal|discord|messenger|mobilesms|com\.apple\.messages|viber|threema|wire\b/i],
-  ['work', /slack|teams|zoom|webex|mattermost|\belement\b|rocket\.?chat|nextcloud.?talk/i],
-  ['email', /com\.apple\.mail|outlook|thunderbird|spark|superhuman|mailspring|airmail|evolution|geary|\bmail\b/i],
-  ['documents', /winword|microsoft\.word|word\b|pages|notion|obsidian|onenote|libreoffice|soffice|notes\b|textedit|notepad|gedit|bear\b|craft\b|typora|scratchpad/i],
+  ['personal', /whatsapp|telegram|signal|discord|messenger|mobilesms|com\.apple\.messages|\bmessaging\b|facebook\.orca|instagram|snapchat|viber|threema|wire\b/i],
+  ['work', /slack|teams|zoom|webex|mattermost|\belement\b|rocket\.?chat|nextcloud.?talk|apps\.dynamite|linkedin/i],
+  ['email', /com\.apple\.mail|gmail|android\.gm\b|outlook|thunderbird|spark|superhuman|mailspring|airmail|evolution|geary|\be?-?mail\b/i],
+  ['documents', /winword|microsoft\.word|word\b|docs\.editors|pages|notion|obsidian|onenote|android\.keep|libreoffice|soffice|notes\b|textedit|notepad|gedit|bear\b|craft\b|typora|scratchpad/i],
 ];
 
 export const CATEGORIES = ['personal', 'work', 'email', 'documents', 'other'];

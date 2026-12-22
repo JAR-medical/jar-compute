@@ -54,11 +54,13 @@ function dailyColumns(days) {
   return [chart, h('div', { class: 'x-axis' }, [0, 10, 20, 29].map((i) => h('span', {}, i === 29 ? 'Today' : short(range[i]))))];
 }
 
+const weeksShown = () => (innerWidth < 600 ? 20 : 40);
+
 function calendar(days) {
   const today = new Date();
   today.setHours(12, 0, 0, 0);
   const weekday = (today.getDay() + 6) % 7; // Monday first
-  const weeks = 40;
+  const weeks = weeksShown();
   const range = daysBack((weeks - 1) * 7 + weekday + 1);
   const top = Math.max(1, ...range.map((d) => days[key(d)]?.words || 0));
   const cells = [];
@@ -80,7 +82,7 @@ function calendar(days) {
     cell.style.gridRow = (i % 7) + 2;
     cells.push(hover(cell, plural(words, 'word'), d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })));
   });
-  return [h('div', { class: 'calendar', role: 'img', 'aria-label': 'Activity over the last 40 weeks' }, cells),
+  return [h('div', { class: 'calendar', role: 'img', 'aria-label': `Activity over the last ${weeks} weeks` }, cells),
     h('div', { class: 'scale' }, 'Less', ['', 'lvl1', 'lvl2', 'lvl3', 'lvl4'].map((c) => h('i', { class: c })), 'More')];
 }
 
@@ -102,7 +104,8 @@ const table = (days) => h('div', { class: 'table-scroll' }, h('table', {},
 
 let asTable = false;
 
-export function renderInsights(root, s) {
+/** where: { device: 'this computer', apps: whether the app is known, head: optional heading } */
+export function renderInsights(root, s, where) {
   tip?.remove();
   const saved = Math.max(0, (s.words / TYPING_WPM) * 60000 - s.ms);
   const jar = s.backends['jar-compute'] || 0;
@@ -110,10 +113,10 @@ export function renderInsights(root, s) {
   const block = (title, ...content) => h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', {}, title)), content);
   const daily = h('section', { class: 'block' },
     h('div', { class: 'block-head' }, h('h2', {}, 'Words per day'),
-      h('button', { type: 'button', class: 'btn btn-text small', onclick: () => { asTable = !asTable; renderInsights(root, s); } }, asTable ? 'Show chart' : 'Show table')),
+      h('button', { type: 'button', class: 'btn btn-text small', onclick: () => { asTable = !asTable; renderInsights(root, s, where); } }, asTable ? 'Show chart' : 'Show table')),
     asTable ? table(s.days) : dailyColumns(s.days));
   root.replaceChildren(
-    h('header', { class: 'page-head' }, h('h1', {}, 'Insights')),
+    where.head || h('header', { class: 'page-head' }, h('h1', {}, 'Insights')),
     h('div', { class: 'tiles' },
       tile('Words dictated', number(s.words), `${plural(s.fixes, 'automatic correction')}`),
       tile('Speaking speed', s.wpm ? number(s.wpm) : '–', 'average, pauses included', 'words/min'),
@@ -121,11 +124,11 @@ export function renderInsights(root, s) {
       tile('Time saved', duration(saved), `compared with typing ${TYPING_WPM} words/min`)),
     daily,
     block('Activity', calendar(s.days)),
-    h('div', { class: 'two' },
+    where.apps ? h('div', { class: 'two' },
       block('Where you dictate', ranked(Object.entries(s.categories).map(([k, v]) => [CATEGORY[k] || k, v]))),
-      block('Most used apps', ranked(Object.entries(s.apps)))),
+      block('Most used apps', ranked(Object.entries(s.apps)))) : '',
     block('J.A.R. API usage', h('div', { class: 'tiles' },
-      tile('Requests', number(s.requests), 'from this computer'),
+      tile('Requests', number(s.requests), `from ${where.device}`),
       tile('Audio sent', duration(s.audioMs), 'transcribed speech'),
       tile('Average response', s.requests ? (s.latencyMs / s.requests / 1000).toFixed(1) : '–', 'from sending to text', s.requests ? 's' : ''),
       tile('Transcribed by', s.requests ? `${Math.round((jar / s.requests) * 100)}%` : '–', `J.A.R. computers ${number(jar)}, cloud ${number(cloud)}`, s.requests ? 'J.A.R.' : ''))));

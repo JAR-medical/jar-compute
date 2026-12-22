@@ -5,15 +5,15 @@ import { fileURLToPath } from 'node:url';
 import {
   BrowserWindow, ClipboardItem, app, clipboard, dialog, ipcMain, safeStorage, screen, session, shell, systemPreferences,
 } from 'electron';
-import { createAccountApiKey, signInWithSupabasePassword, signOutSupabaseSession } from '../../shared/supabase-auth.mjs';
+import { signInWithSupabasePassword, signOutSupabaseSession } from '../../shared/supabase-auth.mjs';
 import { VoiceApi } from './api.mjs';
+import { createCalls } from './calls.mjs';
 import { DictationController } from './controller.mjs';
 import { VoiceHelper, helperBinary } from './helper.mjs';
 import { createInserter, createMuter, sharesClipboard } from './insert.mjs';
 import { SecretFile } from './secret.mjs';
 import { LINUX_APP_ID, SHORTCUT_IDS, chordLabels, defaultShortcuts, normalizeChord, triggerLabels, validateChord } from './shortcuts.mjs';
 import { VoiceStore } from './store.mjs';
-import { learnCorrections } from './text.mjs';
 
 const rendererDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'renderer');
 const platform = process.platform;
@@ -139,7 +139,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
     updateBar();
     onChange();
   });
-  controller.on('history', () => { toPages('voice:history-changed'); pushState(); });
+  controller.on('history', () => { historyChanged(); pushState(); });
   controller.on('notice', (notice) => {
     noticeUntil = Date.now() + notice.ttl;
     updateBar();
@@ -273,14 +273,13 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
     const all = shortcuts();
     const defaults = defaultShortcuts(platform, wayland);
     const { shortcuts: _overrides, ...settings } = store.settings;
-    const { account } = store.data;
     return {
       version: app.getVersion(), platform, wayland, settings, sharedClipboard: sharesClipboard(wayland, process.env.XDG_CURRENT_DESKTOP),
       command: `${process.env.APPIMAGE ? `"${process.env.APPIMAGE}"` : 'jar-compute'} --dictate`,
       shortcuts: Object.fromEntries(SHORTCUT_IDS.map((id) => [id, { keys: all[id], labels: labels(id), changed: all[id] !== defaults[id] }])),
-      account: secret.get() ? { email: account?.email || null, prefix: account?.prefix || '', source: account?.source || 'key' } : null,
-      access: secret.get() && account?.source === 'sign-in' &&
-        account.email === access.session?.accountEmail ? access.status : 'offline',
+      account: calls.account(),
+      access: secret.get() && store.data.account?.source === 'sign-in' &&
+        store.data.account.email === access.session?.accountEmail ? access.status : 'offline',
       keySaved: secret.persistent,
       permissions: { microphone: micStatus(), ...helper.status, fnConflict: isMac && fnConflict && /Fn/.test(`${all.ptt} ${all.hands}`) },
       dictionary: store.data.dictionary, snippets: store.data.snippets, notes: store.data.notes,
@@ -314,20 +313,20 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
     if (store.settings.showInDock) app.dock.show(); else app.dock.hide();
   }
 
-  async function signIn({ email, password }) {
-    const label = { darwin: 'Mac', win32: 'Windows', linux: 'Linux' }[platform];
-    access.clear();
-    const generation = access.generation;
-    const r = await createAccountApiKey({ email, password,
-      onAuthenticated: session => {
-        if (access.generation === generation) return access.exchange(session.accessToken, session.email);
-      }, name: `J.A.R. Compute (${label})`, replaceKeyId: store.data.account?.keyId || null });
-    if (access.generation !== generation) return;
-    await secret.set(r.key);
-    if (access.generation !== generation) return;
-    store.setAccount({ email: r.email, keyId: r.keyId, prefix: r.prefix, source: 'sign-in' });
-    pushState();
-  }
+  const historyChanged = () => toPages('voice:history-changed');
+  const calls = createCalls({
+    store, api, controller, secret, access, changed: pushState, historyChanged,
+    deviceName: `J.A.R. Compute (${{ darwin: 'Mac', win32: 'Windows', linux: 'Linux' }[platform]})`,
+    copyText: (text) => clipboard.writeText(text),
+    saveFile: async (name, text) => {
+      const { canceled, filePath } = await dialog.showSaveDialog(getHub(), {
+        title: 'Export history', defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'CSV', extensions: ['csv'] }],
+      });
+      if (canceled || !filePath) return null;
+      fs.writeFileSync(filePath, text, { mode: 0o600 });
+      return path.basename(filePath);
+    },
+  });
 
   // ---- IPC -----------------------------------------------------------------------------------------
 
@@ -346,15 +345,15 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
     await Promise.race([keyLoaded, new Promise((r) => setTimeout(r, 1500))]);
     return snapshot();
   });
-  handle('voice:history', (q) => store.queryHistory(q));
-  handle('voice:status', () => api.status());
+  handle('voice:history', calls.history);
+  handle('voice:status', calls.status);
   attempt('voice:settings', (patch) => {
     const before = { ...store.settings };
     store.updateSettings(patch);
     if ('launchAtLogin' in patch && store.settings.launchAtLogin !== before.launchAtLogin) applyAutostart(store.settings.launchAtLogin);
     if ('showInDock' in patch) applyDock();
     if (wayland && 'onboarded' in patch) applyShortcuts();
-    if ('retention' in patch) toPages('voice:history-changed');
+    if ('retention' in patch) historyChanged();
     updateBar();
     pushState();
   });
@@ -375,7 +374,14 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
   });
   handle('voice:capture', ({ on }) => { capturing = Boolean(on); helper.capture(capturing); });
   handle('voice:practice', ({ on }) => { practice = Boolean(on); updateBar(); });
-  attempt('voice:sign-in', signIn);
+  attempt('voice:sign-in', calls.signIn);
+  attempt('voice:use-key', calls.useKey);
+  handle('voice:sign-out', calls.signOut);
+  attempt('voice:save', calls.save);
+  handle('voice:remove', calls.remove);
+  attempt('voice:entry', calls.entry);
+  handle('voice:clear-history', calls.clearHistory);
+  attempt('voice:export', calls.export);
   attempt('voice:verify', async ({ password }) => {
     const { account } = store.data;
     if (!secret.get() || account?.source !== 'sign-in') throw new Error('Sign in first.');
@@ -389,64 +395,6 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
     } finally {
       await signOutSupabaseSession(session);
     }
-  });
-  attempt('voice:use-key', async ({ key }) => {
-    const clean = String(key || '').trim();
-    if (!/^\S{16,200}$/.test(clean)) throw new Error('That doesn’t look like an API key.');
-    await api.checkKey(clean);
-    access.clear();
-    await secret.set(clean);
-    store.setAccount({ email: null, keyId: null, prefix: clean.slice(0, 10), source: 'key' });
-    pushState();
-  });
-  handle('voice:sign-out', async () => {
-    access.clear();
-    await secret.set('');
-    // Remember which key to revoke when this device signs in again.
-    store.setAccount(store.data.account?.keyId ? { keyId: store.data.account.keyId } : null);
-    pushState();
-  });
-  attempt('voice:save', ({ kind, entry }) => {
-    const save = { dictionary: 'saveWord', snippets: 'saveSnippet', notes: 'saveNote' }[kind];
-    if (!save) throw new Error('Unknown list');
-    const { id, word, from, trigger, text } = entry || {};
-    const saved = store[save]({ id, word, from, trigger, text });
-    pushState();
-    return saved;
-  });
-  handle('voice:remove', ({ kind, id }) => { store.remove(kind, id); pushState(); });
-  attempt('voice:entry', async ({ id, action, text }) => {
-    const entry = store.find(id);
-    if (!entry) throw new Error('That entry no longer exists.');
-    let learned = [];
-    if (action === 'copy') await clipboard.writeText(entry.text);
-    else if (action === 'copy-raw') await clipboard.writeText(entry.raw || entry.text);
-    else if (action === 'delete') store.deleteEntry(id);
-    else if (action === 'retry') controller.retry(id);
-    else if (action === 'edit') {
-      const next = String(text || '').slice(0, 100000);
-      if (store.settings.autoLearn) {
-        learned = learnCorrections(entry.text, next).map((c) => store.saveWord({ ...c, source: 'learned' }).word);
-        if (learned.length) store.countFixes(learned.length);
-      }
-      store.record({ ...entry, text: next });
-    }
-    toPages('voice:history-changed');
-    pushState();
-    return { learned };
-  });
-  handle('voice:clear-history', () => { store.clearHistory(); toPages('voice:history-changed'); pushState(); });
-  attempt('voice:export', async () => {
-    const { canceled, filePath } = await dialog.showSaveDialog(getHub(), {
-      title: 'Export history', defaultPath: path.join(app.getPath('documents'), 'dictation-history.csv'), filters: [{ name: 'CSV', extensions: ['csv'] }],
-    });
-    if (canceled || !filePath) return null;
-    // A leading =, +, - or @ would run as a formula in a spreadsheet.
-    const cell = (v) => `"${String(v ?? '').replace(/^([=+\-@\t])/, "'$1").replace(/"/g, '""')}"`;
-    const rows = store.history.filter((e) => e.status === 'ok')
-      .map((e) => [new Date(e.at).toISOString(), e.app?.name, e.language, e.words, e.text].map(cell).join(','));
-    fs.writeFileSync(filePath, `\uFEFFtime,app,language,words,text\r\n${rows.join('\r\n')}\r\n`, { mode: 0o600 });
-    return path.basename(filePath);
   });
   attempt('voice:permission', async ({ kind, open }) => {
     if (kind === 'microphone' && !open && isMac && micStatus() === 'not-determined') await systemPreferences.askForMediaAccess('microphone');
@@ -473,7 +421,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
     (!wc || isOurs(wc)) && permission === 'media' && details?.mediaType !== 'video');
 
   const followTimer = setInterval(() => { if (bar?.isVisible()) placeBar(); }, 1000);
-  const pruneTimer = setInterval(() => { store.prune(); toPages('voice:history-changed'); }, 60 * 60 * 1000);
+  const pruneTimer = setInterval(() => { store.prune(); historyChanged(); }, 60 * 60 * 1000);
   screen.on('display-metrics-changed', placeBar);
 
   return {
