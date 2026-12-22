@@ -1,71 +1,268 @@
-name: Stage v1.7.1 with verified Mac fallback
+name: Build & Release JAR Auris
+
 on:
   push:
-    branches: [release/1.7.1-stage]
-permissions: {}
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+# The first tag prepares a Linux draft. A manual run on the same tag builds
+# the complete signed set once Apple and Windows identities are available.
+# v1.7.1 ships without publisher certificates and still requires the signed update manifest.
+env:
+  RELEASE_TARGETS: ${{ github.ref == 'refs/tags/v1.5.0' && github.event_name == 'push' && 'linux' || 'all' }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
-  stage:
-    if: github.repository == 'JAR-medical/jar-compute' && github.ref == 'refs/heads/release/1.7.1-stage'
-    permissions:
-      contents: write
-      actions: read
-    runs-on: ubuntu-24.04
+  test-and-build:
+    name: Build (${{ matrix.platform }} ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: mac
+            arch: arm64
+            dist_cmd: npx electron-builder --mac dmg zip --arm64
+          - os: macos-15-intel
+            platform: mac
+            arch: x64
+            dist_cmd: npx electron-builder --mac dmg zip --x64
+          - os: windows-latest
+            platform: win
+            arch: x64
+            dist_cmd: npx electron-builder --win nsis --x64
+          - os: ubuntu-24.04
+            platform: linux
+            arch: x64
+            dist_cmd: npx electron-builder --linux AppImage deb --x64
+          - os: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            dist_cmd: npx electron-builder --linux AppImage deb --arm64
+
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: refs/tags/v1.7.1
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - name: Verify client and production
-        run: |
-          test "$(git rev-parse HEAD)" = fd041cfc864359ab2b49ae0e2775aaaf4bb7e461
-          node scripts/check-client.mjs
-          node scripts/check-coordinator.mjs
-          status=$(curl --silent --show-error --max-time 15 -o /dev/null -w '%{http_code}' https://jar-compute.34.185.152.115.sslip.io/v1/compute/controls)
-          test "$status" = 401
-      - name: Verify hosted builds and locally built Apple Silicon packages
+
+      - name: Require client-only source
+        run: node scripts/check-client.mjs
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Ensure Electron binary is present
+        run: node node_modules/electron/install.js
+
+      - name: Bundle signed update client
         env:
-          GH_TOKEN: ${{ github.token }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+        run: npm run build:updater
+
+      - name: Compile native dictation helper
+        if: matrix.platform != 'win'
         run: |
-          set -euo pipefail
-          repo="repos/$GITHUB_REPOSITORY"
-          run="$repo/actions/runs/51086618250"
-          gh api "$run" | jq -e '.head_sha=="fd041cfc864359ab2b49ae0e2775aaaf4bb7e461" and .status=="completed" and .head_branch=="v1.7.1"'
-          gh api "$run/jobs" | jq -e '[.jobs[]|select(.conclusion=="success" and (.name|IN("Build (linux arm64)","Build (linux x64)","Build (win x64)")))|.name]|sort == ["Build (linux arm64)","Build (linux x64)","Build (win x64)"]'
-          mkdir artifacts
-          gh api "$run/artifacts" > artifacts.json
-          for name in linux-x64 linux-arm64 win-x64; do
-            read -r id digest < <(jq -er --arg name "installers-$name" '.artifacts[] | select(.name==$name and (.expired|not)) | [.id, (.digest | sub("^sha256:";""))] | @tsv' artifacts.json)
-            gh api "$repo/actions/artifacts/$id/zip" > "$id.zip"
-            echo "$digest  $id.zip" | sha256sum --strict -c -
-            unzip -qn "$id.zip" -d artifacts
-          done
-          gh api "$repo/releases/493022062" > draft.json
-          jq -e '.draft and .tag_name=="v1.7.1"' draft.json
-          for arch in arm64 x64; do
-            for type in dmg zip; do
-            name="JAR-Compute-macOS-$arch.$type"
-            id=$(jq -er --arg name "$name" '.assets[]|select(.name==$name)|.id' draft.json)
-            gh api "$repo/releases/assets/$id" -H 'Accept: application/octet-stream' > "artifacts/$name"
-          done
-          done
-          sha256sum --strict -c - <<'MAC'
-          4d21aba61c9bac952abc6f5bdef1fed72e278fb5565dd9425e8d51fde0c6472c  artifacts/JAR-Compute-macOS-arm64.dmg
-          a716fcbfe8975439ab15ab7d9ecadec83987c4a0374454ecdccdcea4315df88b  artifacts/JAR-Compute-macOS-arm64.zip
-          1f830ea748e11f76e2a065e1c111580f50fbe946c84fa609bbeb0a32e435edd6  artifacts/JAR-Compute-macOS-x64.dmg
-          72cd75e46494441d508e6bb52adf2d3563a6a79e576857938341fbc0e5e48f7d  artifacts/JAR-Compute-macOS-x64.zip
-          MAC
+          if [ "${{ matrix.platform }}" = linux ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq gcc ffmpeg libx11-dev libxi-dev libxtst-dev libglib2.0-dev xvfb xclip dbus python3-gi
+          fi
+          npm run build:voice
+
+      - name: Compile Windows dictation helper (x64)
+        if: matrix.platform == 'win'
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSDIR=%%i
+          echo Found Visual Studio at %VSDIR%
+          call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat"
+          call npm run build:voice
+
+      - name: Test application and dictation helper
+        run: ${{ matrix.platform == 'linux' && 'xvfb-run -a npm test' || 'npm test' }}
+
+      - name: Package development and v1.7.1 preview installers
+        if: github.ref_type != 'tag' || github.ref == 'refs/tags/v1.7.1' || (env.RELEASE_TARGETS == 'linux' && matrix.platform != 'linux')
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          build_flags=(--publish never)
+          if [ "${{ matrix.platform }}" = "mac" ]; then
+            build_flags+=(-c.mac.identity=null)
+          fi
+          ${{ matrix.dist_cmd }} "${build_flags[@]}"
+
+      - name: Package Apple Developer ID release
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'mac'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          : "${CSC_LINK:?Apple Developer ID Application certificate required}"
+          : "${APPLE_ID:?Apple notarization account required}"
+          : "${APPLE_APP_SPECIFIC_PASSWORD:?Apple notarization password required}"
+          : "${APPLE_TEAM_ID:?Apple Developer Team ID required}"
+          ${{ matrix.dist_cmd }} --publish never -c.forceCodeSigning=true -c.dmg.sign=true
+
+          dmg="build/release/JAR-Compute-macOS-${{ matrix.arch }}.dmg"
+          zip="build/release/JAR-Compute-macOS-${{ matrix.arch }}.zip"
+          codesign --verify --strict "$dmg"
+          xcrun notarytool submit "$dmg" --wait --output-format json \
+            --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" |
+            jq -e '.status == "Accepted"'
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+
+          verify_dir=$(mktemp -d)
+          trap 'rm -rf -- "$verify_dir"' EXIT
+          ditto -x -k "$zip" "$verify_dir"
+          app="$verify_dir/J.A.R. Compute.app"
+          codesign --verify --deep --strict "$app"
+          codesign --display --verbose=4 "$app" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+
+      - name: Package signed Windows release
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && env.RELEASE_TARGETS == 'all' && matrix.platform == 'win'
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          SIGNING_ENDPOINT: ${{ vars.SIGNING_ENDPOINT }}
+          SIGNING_ACCOUNT: ${{ vars.SIGNING_ACCOUNT }}
+          SIGNING_PROFILE: ${{ vars.SIGNING_PROFILE }}
+          SIGNING_PUBLISHER: ${{ vars.SIGNING_PUBLISHER }}
+        run: |
+          if ($env:SIGNING_ENDPOINT) {
+            if ($env:WIN_CSC_LINK) { throw 'Configure only one Windows signer' }
+            foreach ($name in 'AZURE_TENANT_ID','AZURE_CLIENT_ID','AZURE_CLIENT_SECRET','SIGNING_ACCOUNT','SIGNING_PROFILE','SIGNING_PUBLISHER') {
+              if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing $name" }
+            }
+            if ($env:SIGNING_ENDPOINT -notmatch '^https://[a-z0-9-]+[.]codesigning[.]azure[.]net/?$') {
+              throw 'Invalid regional Azure Artifact Signing endpoint'
+            }
+            $pkg = Get-Content -Raw package.json | ConvertFrom-Json -AsHashtable
+            $pkg.build.win.Remove('signtoolOptions')
+            $pkg.build.win.azureSignOptions = @{
+              endpoint = $env:SIGNING_ENDPOINT
+              codeSigningAccountName = $env:SIGNING_ACCOUNT
+              certificateProfileName = $env:SIGNING_PROFILE
+              publisherName = $env:SIGNING_PUBLISHER
+            }
+            $pkg | ConvertTo-Json -Depth 50 | Set-Content -Encoding utf8NoBOM package.json
+          } elseif (-not $env:WIN_CSC_LINK) { throw 'Trusted Windows code-signing credential required' }
+          ${{ matrix.dist_cmd }} --publish never -c.forceCodeSigning=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $paths = @(
+            'build/release/JAR-Compute-Windows-${{ matrix.arch }}.exe',
+            'build/release/win-unpacked/J.A.R. Compute.exe',
+            'build/release/win-unpacked/resources/voice-helper/jar-voice-win-${{ matrix.arch }}.exe'
+          )
+          $signature = Get-AuthenticodeSignature -LiteralPath $paths[0]
+          if ($signature.Status -ne 'Valid') { throw 'Windows installer has no trusted signature' }
+          if ($env:SIGNING_ENDPOINT -and $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne $env:SIGNING_PUBLISHER) {
+            throw 'Unexpected publisher on the Windows installer'
+          }
+          foreach ($file in $paths) {
+            $signedFile = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signedFile.Status -ne 'Valid' -or -not $signedFile.TimeStamperCertificate -or
+                $signedFile.SignerCertificate.Thumbprint -ne $signature.SignerCertificate.Thumbprint) {
+              throw "Trusted, timestamped publisher signature required for $file"
+            }
+          }
+          Write-Host "Verified Windows publisher $($signature.SignerCertificate.Subject)"
+
+      - name: Package Linux release
+        if: github.ref_type == 'tag' && github.ref != 'refs/tags/v1.7.1' && matrix.platform == 'linux'
+        run: ${{ matrix.dist_cmd }} --publish never
+
+      - name: Smoke-test packaged Voice client
+        shell: bash
+        run: node scripts/smoke-test-packaged.mjs
+
+      - name: List built artifacts
+        shell: bash
+        run: ls -lh build/release/
+
+      - name: Upload release installers
+        if: github.ref_type == 'tag' && (env.RELEASE_TARGETS == 'all' || matrix.platform == 'linux')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: installers-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            build/release/*.dmg
+            build/release/*.zip
+            build/release/*.exe
+            build/release/*.AppImage
+            build/release/*.deb
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release + SHA-256 Checksums
+    permissions:
+      contents: write
+    needs: test-and-build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Verify the production login protocol
+        run: node scripts/check-coordinator.mjs
+
       - name: Sign release manifest
         env:
           UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: GITHUB_REF_NAME=v1.7.1 RELEASE_TARGETS=all node scripts/sign-updates.mjs
-      - name: Stage draft assets
-        env:
-          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sign-updates.mjs
+
+      - name: Generate SHA256SUMS.txt
         working-directory: artifacts
-        run: |
-          sha256sum * > SHA256SUMS.txt
-          gh release upload v1.7.1 --repo "$GITHUB_REPOSITORY" JAR-Compute-Linux-* JAR-Compute-Windows-* updates.json SHA256SUMS.txt
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          name: JAR Auris ${{ github.ref_name }}
+          files: artifacts/*
+          draft: ${{ env.RELEASE_TARGETS == 'linux' || github.ref == 'refs/tags/v1.7.1' }}
+          generate_release_notes: false
+          make_latest: true
+          body: |
+            Hold a key, speak, and the text appears in the app you are using. Dictation needs a J.A.R. Medical account or an API key.
+            JAR Auris opens by default. Compute requires account sign-in and administrator approval. Private models stay on managed infrastructure.
+            Install manually once if upgrading from a version before 1.5.0.
+            Version 1.7.1 checks for signed updates at launch and every 30 minutes. Use Settings → System → Check for updates to check immediately.
+            Versions 1.6.0 and 1.7.0 can receive this release through the stable update channel. Windows and Linux apply the verified update on quit. Debian packages may ask for administrator approval. Macs download a verified disk image and prompt you to finish installation in Finder.
+            The v1.7.1 Windows and Mac builds ship without publisher certificates or Apple notarization. System protections may warn or block installation.
+          fail_on_unmatched_files: true
