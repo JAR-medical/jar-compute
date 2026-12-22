@@ -178,12 +178,13 @@ export async function createAccountApiKey({
   name,
   replaceKeyId = null,
   onAuthenticated,
+  authenticate,
   supabaseUrl = DEFAULT_SUPABASE_URL,
   publishableKey = DEFAULT_SUPABASE_PUBLISHABLE_KEY,
   fetchImpl = globalThis.fetch,
 }) {
   const opts = { supabaseUrl, publishableKey, fetchImpl };
-  const session = await signInWithSupabasePassword({ email, password, ...opts });
+  const session = authenticate ? await authenticate() : await signInWithSupabasePassword({ email, password, ...opts });
   const auth = { ...opts, accessToken: session.accessToken };
   try {
     if (replaceKeyId) await callAccountRpc('revoke_api_key', { p_key_id: replaceKeyId }, auth).catch(() => {});

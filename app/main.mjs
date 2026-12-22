@@ -148,6 +148,7 @@ function refreshTray() {
 // The approved page has a separate, memory-only Chromium session. No preload,
 // filesystem bridge, cookies, external navigation, network or device permissions.
 async function openModule() {
+  if (moduleWindow && !moduleWindow.isDestroyed()) return moduleWindow.focus();
   const html = await access.download();
   if (moduleWindow && !moduleWindow.isDestroyed()) return moduleWindow.focus();
   const isolated = session.fromPartition('jar-research', { cache: false });
@@ -297,10 +298,19 @@ app.whenReady().then(() => {
   });
   tray.on('double-click', () => showWindow());
 
-  ipcMain.handle('jar:open-module', async event => {
-    if (event.sender !== mainWindow?.webContents || !voice.canOpenModule()) return false;
-    try { await openModule(); return true; } catch { return false; }
-  });
+  async function launch(event, activate) {
+    if (event.sender !== mainWindow?.webContents || !voice.canOpenModule() || (!activate && !access.active)) return false;
+    const session = access.session;
+    try {
+      await openModule();
+      if (session !== access.session || !voice.canOpenModule()) return false;
+      access.active = true;
+      voice.pushState();
+      return true;
+    } catch { return false; }
+  }
+  ipcMain.handle('jar:activate', event => launch(event, true));
+  ipcMain.handle('jar:open-module', event => launch(event, false));
   ipcMain.handle('jar:open-portal', async (_e, section) => {
     const allowedHashes = new Set(['', 'signin', 'register', 'forgot']);
     const clean = String(section || '').replace(/^#/, '');

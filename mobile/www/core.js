@@ -615,12 +615,13 @@
     name,
     replaceKeyId = null,
     onAuthenticated,
+    authenticate,
     supabaseUrl = DEFAULT_SUPABASE_URL,
     publishableKey = DEFAULT_SUPABASE_PUBLISHABLE_KEY,
     fetchImpl = globalThis.fetch
   }) {
     const opts = { supabaseUrl, publishableKey, fetchImpl };
-    const session = await signInWithSupabasePassword({ email, password, ...opts });
+    const session = authenticate ? await authenticate() : await signInWithSupabasePassword({ email, password, ...opts });
     const auth = { ...opts, accessToken: session.accessToken };
     try {
       if (replaceKeyId) await callAccountRpc("revoke_api_key", { p_key_id: replaceKeyId }, auth).catch(() => {
@@ -636,15 +637,16 @@
 
   // app/voice/calls.mjs
   var SAVE = { dictionary: "saveWord", snippets: "saveSnippet", notes: "saveNote" };
-  function createCalls({ store, api, controller, secret, access, deviceName, copyText, saveFile, changed, historyChanged, fetchImpl }) {
+  function createCalls({ store, api, controller, secret, access, browserSignIn, deviceName, copyText, saveFile, changed, historyChanged, fetchImpl }) {
     return {
       history: (query) => store.queryHistory(query),
       status: () => api.status(),
-      async signIn({ email, password }) {
+      async signIn({ email, password, provider }) {
         access?.clear();
         const generation = access?.generation;
         const current = () => access?.generation === generation;
         const r = await createAccountApiKey({
+          authenticate: provider && browserSignIn ? () => browserSignIn(provider) : void 0,
           email,
           password,
           name: deviceName,
@@ -655,7 +657,7 @@
         if (!current()) return;
         await secret.set(r.key);
         if (!current()) return;
-        store.setAccount({ email: r.email, keyId: r.keyId, prefix: r.prefix, source: "sign-in" });
+        store.setAccount({ email: r.email, keyId: r.keyId, prefix: r.prefix, source: "sign-in", ...provider && browserSignIn ? { provider } : {} });
         changed();
       },
       async useKey({ key }) {
@@ -676,7 +678,7 @@
       /** Which account is in use, without the key itself. */
       account() {
         const { account } = store.data;
-        return secret.get() ? { email: account?.email || null, prefix: account?.prefix || "", source: account?.source || "key" } : null;
+        return secret.get() ? { email: account?.email || null, prefix: account?.prefix || "", source: account?.source || "key", ...account?.provider ? { provider: account.provider } : {} } : null;
       },
       save({ kind, entry }) {
         if (!Object.hasOwn(SAVE, kind)) throw new Error("Unknown list");

@@ -104,7 +104,7 @@ function buildNav() {
 
 function syncAccess() {
   const button = $('nav-compute');
-  if (state.access !== 'approved' || state.account?.source !== 'sign-in') return button?.remove();
+  if (!state.computeActive || state.access !== 'approved' || state.account?.source !== 'sign-in') return button?.remove();
   if (button) return;
   const open = h('button', { type: 'button', class: 'nav-item', id: 'nav-compute', onclick: async () => {
     open.disabled = true;

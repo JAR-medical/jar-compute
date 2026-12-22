@@ -152,15 +152,38 @@ const SECTIONS = {
     group(setting('Uninstall J.A.R. Compute', 'Deletes the app, its settings and your history from this computer.',
       h('button', { type: 'button', class: 'btn btn-text danger', onclick: () => window.jarCompute.uninstallApp() }, 'Uninstall…'))),
   ]],
-  account: ['Account', 'account', () => accountSettings(state, ...accessSettings())],
+  account: ['Account', 'account', () => accountSettings(state)],
+  compute: ['JAR Compute', 'compute', accessSettings],
   privacy: ['Data and privacy', 'lock', () => privacySettings(state)],
 };
 
 /** Compute is only for accounts that an administrator approved. */
 function accessSettings() {
-  if (state.account?.source !== 'sign-in') return [];
-  if (state.access === 'pending') return [h('p', { class: 'muted small' }, 'Additional features require administrator approval.')];
-  if (state.access !== 'offline') return [];
+  const note = text => h('p', { class: 'soft' }, text);
+  const intro = note('Activation downloads the signed Compute dashboard and diagnostic for this session. Private models stay on JAR servers.');
+  if (state.account?.source !== 'sign-in') return [intro, group(setting('Sign in required',
+    'Use your JAR account and wait for administrator approval. API keys only enable Voice.',
+    h('button', { type: 'button', class: 'btn', onclick: () => openSettings(state, 'account') }, 'Account')))];
+  if (state.access === 'pending') return [intro, group(setting('Awaiting approval',
+    'An administrator must approve ' + state.account.email + '. Access is checked automatically.'))];
+  if (state.access === 'approved') {
+    const error = h('p', { class: 'error', role: 'alert' });
+    const label = state.computeActive ? 'Open Compute' : 'Activate';
+    const button = h('button', { type: 'button', class: 'btn btn-dark', onclick: async () => {
+      button.disabled = true;
+      button.textContent = 'Opening…';
+      error.textContent = '';
+      try {
+        if (!await window.jarCompute.activate()) error.textContent = 'Could not open Compute. Check your connection and account access.';
+      } finally { button.disabled = false; button.textContent = label; }
+    } }, label);
+    return [intro, group(setting(state.computeActive ? 'Active' : 'Approved', state.account.email, button)), error];
+  }
+  if (state.account.provider) {
+    const name = state.account.provider === 'google' ? 'Google' : 'GitHub';
+    return [intro, group(setting('Verify your account', state.account.email,
+      h('button', { type: 'button', class: 'btn', onclick: () => attempt('verify', {}) }, 'Continue with ' + name)))];
+  }
   const password = h('input', { type: 'password', class: 'input', placeholder: 'Password', 'aria-label': 'Password', autocomplete: 'current-password', required: true });
   const verify = h('button', { type: 'submit', class: 'btn' }, 'Verify account');
   const form = h('form', { class: 'row', onsubmit: async (event) => {
@@ -170,7 +193,7 @@ function accessSettings() {
     password.value = '';
     try { await attempt('verify', { password: value }); } finally { verify.disabled = false; }
   } }, password, verify);
-  return [h('div', {}, h('p', { class: 'soft' }, 'Verify your account to check for additional access on this device.'), form)];
+  return [intro, note('Verify your JAR account to check approval.'), form];
 }
 
 function chooseMicrophone() {
@@ -186,7 +209,7 @@ function draw(force = false) {
   const dialog = $('settings');
   if (!dialog) return;
   // Don't rebuild while nothing visible changed, so an open menu or a half-typed password survives.
-  const key = JSON.stringify([section, state.settings, state.shortcuts, state.account, state.access, state.permissions.fnConflict, state.permissions.keys, state.permissions.configure]);
+  const key = JSON.stringify([section, state.settings, state.shortcuts, state.account, state.access, state.computeActive, state.permissions.fnConflict, state.permissions.keys, state.permissions.configure]);
   if (key === drawn && !force) return;
   drawn = key;
   const [title, , build] = SECTIONS[section];
@@ -205,7 +228,7 @@ export function openSettings(from, name = 'general') {
   if (!$('settings')) {
     const item = (id) => h('button', { type: 'button', class: 'nav-item', 'data-id': id, onclick: () => { section = id; draw(true); } }, icon(SECTIONS[id][1]), SECTIONS[id][0]);
     const dialog = openDialog(() => h('div', { class: 'settings-grid' },
-      h('div', { class: 'settings-nav' }, h('h3', {}, 'Settings'), item('general'), item('system'), h('h3', {}, 'Account'), item('account'), item('privacy'),
+      h('div', { class: 'settings-nav' }, h('h3', {}, 'Settings'), item('general'), item('system'), h('h3', {}, 'Account'), item('account'), item('compute'), item('privacy'),
         h('footer', {}, `Version ${state.version}`)),
       h('div', { class: 'settings-pane' })), { className: 'settings' });
     dialog.id = 'settings';

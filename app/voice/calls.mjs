@@ -11,23 +11,24 @@ const SAVE = { dictionary: 'saveWord', snippets: 'saveSnippet', notes: 'saveNote
  * access:   what the account may use besides dictation, only on computers
  * saveFile: async (name, text) => the saved name, or null if the user changed their mind
  */
-export function createCalls({ store, api, controller, secret, access, deviceName, copyText, saveFile, changed, historyChanged, fetchImpl }) {
+export function createCalls({ store, api, controller, secret, access, browserSignIn, deviceName, copyText, saveFile, changed, historyChanged, fetchImpl }) {
   return {
     history: (query) => store.queryHistory(query),
     status: () => api.status(),
 
-    async signIn({ email, password }) {
+    async signIn({ email, password, provider }) {
       access?.clear();
       const generation = access?.generation;
       const current = () => access?.generation === generation; // not signed out in the meantime
       const r = await createAccountApiKey({
+        authenticate: provider && browserSignIn ? () => browserSignIn(provider) : undefined,
         email, password, name: deviceName, replaceKeyId: store.data.account?.keyId || null, fetchImpl,
         onAuthenticated: (session) => (access && current() ? access.exchange(session.accessToken, session.email) : undefined),
       });
       if (!current()) return;
       await secret.set(r.key);
       if (!current()) return;
-      store.setAccount({ email: r.email, keyId: r.keyId, prefix: r.prefix, source: 'sign-in' });
+      store.setAccount({ email: r.email, keyId: r.keyId, prefix: r.prefix, source: 'sign-in', ...(provider && browserSignIn ? { provider } : {}) });
       changed();
     },
     async useKey({ key }) {
@@ -49,7 +50,7 @@ export function createCalls({ store, api, controller, secret, access, deviceName
     /** Which account is in use, without the key itself. */
     account() {
       const { account } = store.data;
-      return secret.get() ? { email: account?.email || null, prefix: account?.prefix || '', source: account?.source || 'key' } : null;
+      return secret.get() ? { email: account?.email || null, prefix: account?.prefix || '', source: account?.source || 'key', ...(account?.provider ? { provider: account.provider } : {}) } : null;
     },
 
     save({ kind, entry }) {

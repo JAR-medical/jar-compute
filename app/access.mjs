@@ -22,6 +22,7 @@ export class AccountAccess {
     this.fetch = fetchImpl;
     this.onChange = onChange;
     this.close = close;
+    this.active = false;
     this.status = 'offline';
     this.generation = 0;
   }
@@ -35,7 +36,7 @@ export class AccountAccess {
     });
   }
   update(status) {
-    if (status !== 'approved') this.close();
+    if (status !== 'approved') { this.active = false; this.close(); }
     if (this.status === status) return;
     this.status = status;
     this.onChange();

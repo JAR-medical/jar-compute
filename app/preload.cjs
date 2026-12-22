@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const VOICE_CALLS = {
   state: 'state', history: 'history', status: 'status', settings: 'settings', shortcut: 'shortcut', capture: 'capture', practice: 'practice',
-  verify: 'verify', signIn: 'sign-in', useKey: 'use-key', signOut: 'sign-out', save: 'save', remove: 'remove', entry: 'entry', clearHistory: 'clear-history',
+  cancelLogin: 'cancel-login', verify: 'verify', signIn: 'sign-in', useKey: 'use-key', signOut: 'sign-out', save: 'save', remove: 'remove', entry: 'entry', clearHistory: 'clear-history',
   export: 'export', permission: 'permission', refresh: 'refresh', dictate: 'dictate',
 };
 const VOICE_EVENTS = ['state', 'history-changed', 'key', 'capture', 'open'];
@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('jarVoice', {
 });
 
 contextBridge.exposeInMainWorld('jarCompute', {
+  activate: () => ipcRenderer.invoke('jar:activate'),
   openModule: () => ipcRenderer.invoke('jar:open-module'),
   openPortal: (section) => ipcRenderer.invoke('jar:open-portal', section),
   uninstallApp: () => ipcRenderer.invoke('jar:uninstall'),

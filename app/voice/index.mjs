@@ -6,6 +6,7 @@ import {
   BrowserWindow, ClipboardItem, app, clipboard, dialog, ipcMain, safeStorage, screen, session, shell, systemPreferences,
 } from 'electron';
 import { signInWithSupabasePassword, signOutSupabaseSession } from '../../shared/supabase-auth.mjs';
+import { browserLogin } from '../browser-login.mjs';
 import { VoiceApi } from './api.mjs';
 import { createCalls } from './calls.mjs';
 import { DictationController } from './controller.mjs';
@@ -278,6 +279,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
       command: `${process.env.APPIMAGE ? `"${process.env.APPIMAGE}"` : 'jar-compute'} --dictate`,
       shortcuts: Object.fromEntries(SHORTCUT_IDS.map((id) => [id, { keys: all[id], labels: labels(id), changed: all[id] !== defaults[id] }])),
       account: calls.account(),
+      computeActive: access.active,
       access: secret.get() && store.data.account?.source === 'sign-in' &&
         store.data.account.email === access.session?.accountEmail ? access.status : 'offline',
       keySaved: secret.persistent,
@@ -314,7 +316,16 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
   }
 
   const historyChanged = () => toPages('voice:history-changed');
+  let login;
+  async function browserSignIn(provider) {
+    login?.abort();
+    login = new AbortController();
+    const result = await browserLogin(provider, url => shell.openExternal(url), login.signal);
+    showHub();
+    return result;
+  }
   const calls = createCalls({
+    browserSignIn,
     store, api, controller, secret, access, changed: pushState, historyChanged,
     deviceName: `J.A.R. Compute (${{ darwin: 'Mac', win32: 'Windows', linux: 'Linux' }[platform]})`,
     copyText: (text) => clipboard.writeText(text),
@@ -374,9 +385,10 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
   });
   handle('voice:capture', ({ on }) => { capturing = Boolean(on); helper.capture(capturing); });
   handle('voice:practice', ({ on }) => { practice = Boolean(on); updateBar(); });
-  attempt('voice:sign-in', calls.signIn);
+  attempt('voice:sign-in', args => { login?.abort(); return calls.signIn(args); });
+  handle('voice:cancel-login', () => login?.abort());
   attempt('voice:use-key', calls.useKey);
-  handle('voice:sign-out', calls.signOut);
+  handle('voice:sign-out', () => { login?.abort(); return calls.signOut(); });
   attempt('voice:save', calls.save);
   handle('voice:remove', calls.remove);
   attempt('voice:entry', calls.entry);
@@ -387,9 +399,11 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
     if (!secret.get() || account?.source !== 'sign-in') throw new Error('Sign in first.');
     access.clear();
     const generation = access.generation;
-    const session = await signInWithSupabasePassword({ email: account.email, password });
+    const session = account.provider ? await browserSignIn(account.provider)
+      : await signInWithSupabasePassword({ email: account.email, password });
     try {
-      if (access.generation !== generation || session.email !== account.email) return;
+      if (access.generation !== generation) return;
+      if (session.email !== account.email) throw new Error('Sign in with the same account you use for Voice.');
       await access.exchange(session.accessToken, session.email);
       if (!access.session) throw new Error('Could not verify access. Try again later.');
     } finally {
@@ -435,6 +449,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, wayland 
       applyDock();
     },
     async destroy() {
+      login?.abort();
       quitting = true;
       clearInterval(followTimer);
       clearInterval(pruneTimer);

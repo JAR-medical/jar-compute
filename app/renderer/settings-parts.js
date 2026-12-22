@@ -66,12 +66,20 @@ export function signInForm(done = () => {}) {
   function draw() {
     const swap = h('button', { type: 'button', class: 'btn btn-text', onclick: () => { byKey = !byKey; error.textContent = ''; draw(); } }, byKey ? 'Sign in with email' : 'Use an API key');
     const links = (...items) => h('div', { class: 'links' }, items);
+    const social = (label) => h('button', { type: 'button', class: 'btn', onclick: async () => {
+      error.textContent = '';
+      root.replaceChildren(h('p', {}, 'Finish signing in with ' + label + ' in your browser.'),
+        h('button', { type: 'button', class: 'btn', onclick: () => voice.cancelLogin() }, 'Cancel'));
+      const ok = await attempt('signIn', { provider: label.toLowerCase() }, { onError: m => { error.textContent = m; } });
+      if (ok) done(); else draw();
+    } }, 'Continue with ' + label);
     root.replaceChildren(byKey
       ? h('form', { onsubmit: submit('useKey', (f) => ({ key: f.get('key') })) },
         h('label', { class: 'field' }, h('span', {}, 'API key'), h('input', { class: 'input', name: 'key', type: 'password', autocomplete: 'off', required: true, placeholder: 'jar_sk_…' }),
           h('small', {}, 'Create one on jar-medical.tech, for example if you sign in there with Google.')),
         error, h('button', { type: 'submit', class: 'btn btn-dark' }, 'Use this key'), links(swap, portal('signin', 'Open jar-medical.tech')))
       : h('form', { onsubmit: submit('signIn', (f) => ({ email: f.get('email'), password: f.get('password') })) },
+        voice.cancelLogin && h('div', { class: 'row' }, social('Google'), social('GitHub')),
         h('label', { class: 'field' }, h('span', {}, 'Email'), h('input', { class: 'input', name: 'email', type: 'email', autocomplete: 'email', required: true })),
         h('label', { class: 'field' }, h('span', {}, 'Password'), h('input', { class: 'input', name: 'password', type: 'password', autocomplete: 'current-password', required: true })),
         error, h('button', { type: 'submit', class: 'btn btn-dark' }, 'Sign in'), links(portal('register', 'Create account'), portal('forgot', 'Forgot password?'), swap)));

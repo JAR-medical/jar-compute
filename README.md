@@ -52,9 +52,9 @@ There is no store release yet. To install the apps yourself:
 
 The installer opens JAR Voice in preview. An API key only connects dictation.
 Signing in with a confirmed JAR Medical account requests administrator review.
-When approved, select Compute in the sidebar to download a signed dashboard and run a local
+When approved, choose Settings → JAR Compute → Activate to download a signed dashboard and run a local
 diagnostic on synthetic data. Private models stay on managed infrastructure.
-After restarting, use Settings → Account → Verify account to check your access again.
+After restarting, use Settings → JAR Compute to check your access again.
 
 ## Updates
 

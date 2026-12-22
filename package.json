@@ -35,7 +35,10 @@
       "output": "build/release",
       "buildResources": "app/assets"
     },
+    "compression": "maximum",
+    "electronLanguages": ["en", "de"],
     "files": [
+      "app/browser-login.mjs",
       "app/access.mjs",
       "app/main.mjs",
       "app/updates.bundle.cjs",
