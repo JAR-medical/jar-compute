@@ -163,7 +163,7 @@ function accessSettings() {
   const intro = note('Activation downloads the signed Compute dashboard and diagnostic for this session. Private models stay on JAR servers.');
   if (state.account?.source !== 'sign-in') return [intro, group(setting('Sign in required',
     'Use your JAR account and wait for administrator approval. API keys only enable Voice.',
-    h('button', { type: 'button', class: 'btn', onclick: () => openSettings(state, 'account') }, 'Account')))];
+    h('button', { type: 'button', class: 'btn btn-dark', onclick: () => openSettings(state, 'account') }, 'Compute beantragen')))];
   if (state.access === 'pending') return [intro, group(setting('Awaiting approval',
     'An administrator must approve ' + state.account.email + '. Access is checked automatically.'))];
   if (state.access === 'approved') {
@@ -181,11 +181,14 @@ function accessSettings() {
   }
   if (state.account.provider) {
     const name = state.account.provider === 'google' ? 'Google' : 'GitHub';
-    return [intro, group(setting('Verify your account', state.account.email,
-      h('button', { type: 'button', class: 'btn', onclick: () => attempt('verify', {}) }, 'Continue with ' + name)))];
+    const request = h('button', { type: 'button', class: 'btn btn-dark', onclick: async () => {
+      request.disabled = true;
+      try { await attempt('verify', {}); } finally { request.disabled = false; }
+    } }, 'Compute beantragen');
+    return [intro, group(setting('Verify your account', `${state.account.email} (${name})`, request))];
   }
   const password = h('input', { type: 'password', class: 'input', placeholder: 'Password', 'aria-label': 'Password', autocomplete: 'current-password', required: true });
-  const verify = h('button', { type: 'submit', class: 'btn' }, 'Verify account');
+  const verify = h('button', { type: 'submit', class: 'btn btn-dark' }, 'Compute beantragen');
   const form = h('form', { class: 'row', onsubmit: async (event) => {
     event.preventDefault();
     verify.disabled = true;
