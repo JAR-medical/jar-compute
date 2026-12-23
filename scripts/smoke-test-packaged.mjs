@@ -5,13 +5,15 @@
  *   1. Verifies all extraResources & unpacked official J.A.R. Medical assets exist.
  *   2. Verifies ESM imports from inside app.asar resolve cleanly (prevents ERR_MODULE_NOT_FOUND).
  *   3. Starts the native dictation helper from the package.
- *   4. Rejects bundled Compute resources.
+ *   4. Runs the self-test of JAR Compute with the packaged speech program and a small model from the internet.
+ *   5. Rejects bundled Compute resources.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { helperBinary } from '../app/voice/helper.mjs';
+import { bundledWhisper } from '../app/host-engine.mjs';
 import { releasePublicKey } from '../shared/update-feed.mjs';
 import { packagedApp, rootDir } from './packaged-app.mjs';
 
@@ -26,7 +28,8 @@ if (process.env.GITHUB_REF_TYPE === 'tag' && !fs.existsSync(path.join(resourcesD
 const assets = build.files.filter((file) => file.startsWith('app/assets/'));
 const extraFiles = [];
 const voiceHelper = path.basename(helperBinary({ rootDir }));
-extraFiles.push(`voice-helper/${voiceHelper}`);
+const whisperFiles = [...Object.values(bundledWhisper({ rootDir })).map((file) => path.basename(file)), 'LICENSE.txt'];
+extraFiles.push(`voice-helper/${voiceHelper}`, ...whisperFiles.map((file) => `whisper/${file}`));
 for (const name of ['sandbox', 'wasm-trainer', 'coordinator', 'models']) {
   if (fs.existsSync(path.join(resourcesDir, name))) throw new Error('Unexpected packaged resource ' + name);
 }
@@ -70,6 +73,7 @@ if (process.env.GITHUB_REF_TYPE === 'tag' &&
 }
 verifyTree(path.join(resDir, 'app.asar.unpacked'), ${JSON.stringify(assets)});
 verifyTree(path.join(resDir, 'voice-helper'), [${JSON.stringify(voiceHelper)}]);
+verifyTree(path.join(resDir, 'whisper'), ${JSON.stringify(whisperFiles)});
 const imp = (rel) => import(pathToFileURL(path.join(asarDir, rel)).href);
 
 const { AccountAccess } = await imp('app/access.mjs');
@@ -89,7 +93,27 @@ const helperStatus = await new Promise((resolve, reject) => {
 helper.stop();
 if (!helperStatus.running) throw new Error('Voice helper is not usable: ' + JSON.stringify(helperStatus));
 
-console.log(JSON.stringify({ok:true, voice:true}));
+// JAR Compute: activates like after an approval. The coordinator is made up and has no jobs, the model is real but small.
+const { HostEngine, bundledWhisper } = await imp('app/host-engine.mjs');
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-smoke-host-'));
+const engine = new HostEngine({
+  access: { status: 'approved', session: { token: 'smoke', expiresAt: Date.now() + 600000 }, hostConfig: async () => ({ whisperModel: {
+    id: 'ggml-tiny.en-q5_1',
+    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin',
+    sha256: 'c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b',
+  } }) },
+  userDataDir: dataDir,
+  whisper: bundledWhisper({ resourcesPath: resDir, packaged: true }),
+  fetchImpl: async (url, options) => (String(url).startsWith('https://huggingface.co/') ? fetch(url, options) : new Response(null, { status: 204 })),
+});
+const { selfTest, transcription } = await engine.activate();
+engine.stop();
+fs.rmSync(dataDir, { recursive: true, force: true });
+if (!selfTest?.passed || !selfTest.transcriptionOk) {
+  throw new Error('JAR Compute self-test failed: ' + JSON.stringify({ selfTest, transcription, log: engine.logs }));
+}
+
+console.log(JSON.stringify({ok:true, voice:true, selfTest:selfTest.note}));
 `;
 
 fs.writeFileSync(probeScript, probeCode, 'utf8');
@@ -102,7 +126,7 @@ try {
       JAR_SMOKE_ARCH: process.arch,
     },
     encoding: 'utf8',
-    timeout: 60000,
+    timeout: 300000,
   });
   console.log('[smoke] Packaged Voice client PASS:', out.trim());
 } finally {

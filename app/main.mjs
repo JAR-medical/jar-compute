@@ -15,7 +15,7 @@ import {
   shell,
 } from 'electron';
 import { AccountAccess, DEFAULT_COORDINATOR_URL, PRODUCTION_COORDINATOR } from './access.mjs';
-import { HostEngine } from './host-engine.mjs';
+import { HostEngine, bundledWhisper } from './host-engine.mjs';
 import { registerAppImage, setAutostart } from './autostart.mjs';
 import { performCleanUninstall } from './uninstall.mjs';
 import { createVoice, windowColor } from './voice/index.mjs';
@@ -332,6 +332,7 @@ app.whenReady().then(() => {
     userDataDir,
     appVersion: app.getVersion(),
     baseUrl: PRODUCTION_COORDINATOR,
+    whisper: bundledWhisper({ rootDir, resourcesPath: process.resourcesPath, packaged: app.isPackaged }),
     onChange: (status) => {
       if (moduleWindow && !moduleWindow.isDestroyed()) {
         moduleWindow.webContents.send('jar:host-status', status);
@@ -397,7 +398,7 @@ app.whenReady().then(() => {
     voice.pushState();
     return res;
   });
-  ipcMain.handle('jar:host-retest', (event) => (isModuleSender(event) ? hostEngine.runSelfTest() : null));
+  ipcMain.handle('jar:host-retest', (event) => (isModuleSender(event) ? hostEngine.retest() : null));
   ipcMain.handle('jar:host-options', (event, patch) => (isModuleSender(event) ? hostEngine.setOptions(patch) : null));
   ipcMain.handle('jar:open-portal', async (_e, section) => { await shell.openExternal(portalUrl(section)); });
   ipcMain.handle('jar:update', async (event, install) => {

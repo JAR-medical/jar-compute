@@ -30,6 +30,7 @@ models/
 secrets/
 app/updates.bundle.cjs
 voice-helper/bin/
+whisper/bin/
 
 # iPhone and Android builds
 mobile/ios/Support/Local.xcconfig

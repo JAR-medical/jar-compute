@@ -2,6 +2,8 @@ import { randomBytes, verify } from 'node:crypto';
 import { PINNED_PUBLIC_KEY_PEM } from '../shared/trusted-public-key.mjs';
 
 export const PRODUCTION_COORDINATOR = 'https://jar-compute.34.185.152.115.sslip.io';
+/** Checks in a row without an answer that end an approval. A large download can delay one, and a server update takes a moment. */
+const MISSED_CHECKS = 3;
 export const DEFAULT_COORDINATOR_URL = process.env.JAR_COMPUTE_URL || PRODUCTION_COORDINATOR;
 
 function verifiedDocument({ payload, signature }, nonce, key) {
@@ -55,6 +57,7 @@ export class AccountAccess {
     this.active = false;
     this.status = 'offline';
     this.generation = 0;
+    this.missed = 0;
   }
   request(path, { method = 'GET', body, token } = {}) {
     return this.fetch(PRODUCTION_COORDINATOR + path, {
@@ -106,12 +109,14 @@ export class AccountAccess {
     if (session.expiresAt <= Date.now()) return this.clear();
     try {
       const res = await this.request('/v1/compute/access', { token: session.token });
+      if (res.status >= 500) throw new Error('No answer');
       const approved = res.ok && (await res.json()).approved === true;
       if (this.session !== session) return;
+      this.missed = 0;
       if (res.status === 401 || session.expiresAt <= Date.now()) return this.clear();
       this.update(approved ? 'approved' : 'pending');
     } catch {
-      if (session === this.session) this.update('pending');
+      if (session === this.session && ++this.missed >= MISSED_CHECKS) this.update('pending');
     }
   }
   controls() { return this.#fetchApproved('controls', verifyControls); }

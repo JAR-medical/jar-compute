@@ -15,12 +15,14 @@ const fs = require('node:fs');
  */
 exports.default = async function afterPack(context) {
   // electron-builder signs the main executable and app.asar.unpacked. Our
-  // helper is in extraResources, so sign it before NSIS embeds the app.
+  // helper and the speech program are in extraResources, so sign them before NSIS embeds the app.
   if (context.electronPlatformName === 'win32' && context.packager.forceCodeSigning) {
-    const dir = path.join(context.appOutDir, 'resources', 'voice-helper');
-    const files = fs.readdirSync(dir);
-    if (files.length !== 1 || files[0] !== 'jar-auris-win-x64.exe') throw new Error('Invalid Windows helper');
-    if (!await context.packager.signIf(path.join(dir, files[0]))) throw new Error('Windows helper signing failed');
+    for (const [folder, program] of [['voice-helper', 'jar-auris-win-x64.exe'], ['whisper', 'whisper-cli-win-x64.exe']]) {
+      const dir = path.join(context.appOutDir, 'resources', folder);
+      const programs = fs.readdirSync(dir).filter((file) => /\.(exe|dll)$/i.test(file));
+      if (programs.length !== 1 || programs[0] !== program) throw new Error(`Invalid Windows program in ${folder}`);
+      if (!await context.packager.signIf(path.join(dir, program))) throw new Error(`Signing ${program} failed`);
+    }
     return;
   }
   if (context.electronPlatformName !== 'darwin') return;
@@ -34,13 +36,10 @@ exports.default = async function afterPack(context) {
 
   console.log(`[afterPack] Applying valid ad-hoc code signature to ${appPath}`);
   // codesign --deep skips Mach-O helpers under Contents/Resources/, so sign them explicitly first.
-  const helperDir = path.join(appPath, 'Contents', 'Resources', 'voice-helper');
-  if (fs.existsSync(helperDir)) {
-    for (const file of fs.readdirSync(helperDir)) {
-      const helperPath = path.join(helperDir, file);
-      if (fs.statSync(helperPath).isFile()) {
-        execFileSync('codesign', ['--force', '--sign', '-', helperPath], { stdio: 'inherit' });
-      }
+  for (const folder of ['voice-helper', 'whisper']) {
+    const dir = path.join(appPath, 'Contents', 'Resources', folder);
+    for (const file of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+      if (!path.extname(file)) execFileSync('codesign', ['--force', '--sign', '-', path.join(dir, file)], { stdio: 'inherit' });
     }
   }
   // Sign nested helpers/frameworks first, then the top-level .app bundle with entitlements

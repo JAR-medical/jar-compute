@@ -68,8 +68,16 @@ The apps aren’t in the stores. To install them yourself:
 Compute is separate from dictation and stays off until you activate it. An API key only connects dictation.
 Signing in with a confirmed JAR Medical account requests administrator review.
 The JAR Compute tab appears only after account sign-in. Opening it after approval downloads signed control
-labels for this session. Choose Activate to download the separate signed dashboard and run a local
-diagnostic on synthetic data. Private models stay on managed infrastructure.
+labels for this session. Choose Activate to download the separate signed dashboard and the speech model.
+Private models stay on managed infrastructure.
+
+A job can be a transcription, a training step or a script. Every job is signed. A script runs with the rights of your
+user account and can therefore reach your files, unless it asks for Ubuntu and Docker is installed. The app says so before
+you activate Compute, and you can pause and stop it at any time.
+
+Transcriptions use whisper-cli, which comes with the app. If your computer has its own whisper-cli in the `PATH`, for example
+one for NVIDIA graphics cards, that one is tried first. The self-test lets the program transcribe an 11-second recording.
+Your computer only gets recordings if it understands the words and needs less than 11 seconds.
 After restarting, use Settings → JAR Compute to check your access again.
 
 ## Updates
@@ -79,13 +87,14 @@ Choose Settings → System → Check for updates or use the tray menu. Windows a
 install from Settings, or install on full quit. On Mac, show the verified disk image in Finder and install it manually.
 Linux package installation may request system authorization. Versions before 1.5.0 need a one-time manual upgrade.
 
-People see “Version 1”. The number behind it (1.9.0) goes up with every update, because installed apps only accept a
+People see “Version 1”. The number behind it (1.9.1) goes up with every update, because installed apps only accept a
 higher one. To publish, raise it in `package.json`, `package-lock.json` and `mobile/ios/Support/Config.xcconfig`, and push the tag
 `v` + number. Until there are Apple and Windows certificates, add the tag to `UNSIGNED_TAGS` in the release workflow.
 
 ## Development
 
 Use Node.js 22, run `npm ci`, then `npm run build:voice` and `npm start`.
+`npm run build:whisper` builds the speech program of JAR Compute from a fixed whisper.cpp commit. It needs git, CMake and a C++ compiler.
 `build:voice` compiles the native dictation helper. It needs the Xcode command line tools on macOS, a Visual Studio
 developer prompt on Windows, and the libx11, libxi, libxtst and glib 2 development packages on Linux.
 The release workflow builds the native helpers for each target before testing.

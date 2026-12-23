@@ -9,6 +9,22 @@ import { PRODUCTION_COORDINATOR } from './access.mjs';
 
 const execFileAsync = promisify(execFile);
 const BINARY_JOB_MIME = 'application/vnd.jar-job+bin';
+const OS_NAMES = { darwin: 'mac', win32: 'win', linux: 'linux' };
+
+/** The speech program that comes with the app, and the recording it is tested with. Built by whisper/build.mjs. */
+export function bundledWhisper({ rootDir, resourcesPath = '', packaged = false, platform = process.platform, arch = process.arch }) {
+  const dir = packaged ? path.join(resourcesPath, 'whisper') : path.join(rootDir, 'whisper', 'bin');
+  return {
+    bin: path.join(dir, `whisper-cli-${OS_NAMES[platform]}-${arch}${platform === 'win32' ? '.exe' : ''}`),
+    clip: path.join(dir, 'self-test.wav'),
+  };
+}
+
+/** The clip has to be done sooner than it takes to listen to it. Slower computers would keep people waiting. */
+const SELF_TEST_CLIP_MS = 11_000;
+const SELF_TEST_TIMEOUT_MS = 120_000;
+const heardClip = (text) => text.toLowerCase().replace(/[^a-z]+/g, ' ').includes('ask not what your country can do for you');
+const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
 
 export function canonicalJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -94,25 +110,6 @@ export function verifyLeasedJob(bundle, publicKeyPem = PINNED_PUBLIC_KEY_PEM) {
   return { ok: false, reason: `Unsupported jobType: ${manifest.jobType}` };
 }
 
-export function buildSilentWav(durationSec = 0.5, sampleRate = 16000) {
-  const numSamples = Math.max(1600, Math.round(sampleRate * durationSec));
-  const pcmBytes = numSamples * 2;
-  const buf = Buffer.alloc(44 + pcmBytes);
-  buf.write('RIFF', 0, 'ascii');
-  buf.writeUInt32LE(36 + pcmBytes, 4);
-  buf.write('WAVEfmt ', 8, 'ascii');
-  buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(1, 20);
-  buf.writeUInt16LE(1, 22);
-  buf.writeUInt32LE(sampleRate, 24);
-  buf.writeUInt32LE(sampleRate * 2, 28);
-  buf.writeUInt16LE(2, 32);
-  buf.writeUInt16LE(16, 34);
-  buf.write('data', 36, 'ascii');
-  buf.writeUInt32LE(pcmBytes, 40);
-  return buf;
-}
-
 /** Length of a PCM WAV file in seconds, 0 for anything else. */
 export function wavDurationSec(buf) {
   if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') return 0;
@@ -137,7 +134,9 @@ export async function hashFileSha256(filePath) {
   });
 }
 
-export async function downloadVerifiedFile({ url, destPath, expectedSha256, fetchImpl = globalThis.fetch, signal, onProgress }) {
+const DOWNLOAD_ATTEMPTS = 5;
+
+export async function downloadVerifiedFile({ url, destPath, expectedSha256, fetchImpl = globalThis.fetch, signal, onProgress, retryDelayMs = 3000 }) {
   if (!url || !url.startsWith('https://')) {
     throw new Error('Only HTTPS URLs are permitted for verified downloads');
   }
@@ -161,45 +160,56 @@ export async function downloadVerifiedFile({ url, destPath, expectedSha256, fetc
     }
   }
 
-  const tmpPath = `${destPath}.${crypto.randomUUID()}.tmp`;
-  const res = await fetchImpl(url, { method: 'GET', redirect: 'follow', credentials: 'omit', signal });
-  if (!res.ok || !res.body) {
-    throw new Error(`Download failed (HTTP ${res.status})`);
+  // An unfinished download stays on disk, so the next attempt goes on where it stopped.
+  const partPath = `${destPath}.part`;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await downloadRest({ url, partPath, fetchImpl, signal, onProgress });
+      break;
+    } catch (err) {
+      if (signal?.aborted) throw new Error('Download aborted');
+      if (err.final || attempt === DOWNLOAD_ATTEMPTS) throw err;
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attempt));
+      if (signal?.aborted) throw new Error('Download aborted');
+    }
   }
-  const totalBytes = Number(res.headers.get('content-length')) || 0;
-  const hash = crypto.createHash('sha256');
-  const out = fs.createWriteStream(tmpPath, { mode: 0o600 });
-  let downloaded = 0;
+  const actualHash = await hashFileSha256(partPath);
+  if (actualHash !== cleanExpected) {
+    fs.rmSync(partPath, { force: true });
+    throw new Error(`SHA-256 mismatch (expected ${cleanExpected.slice(0, 12)}…, got ${actualHash.slice(0, 12)}…)`);
+  }
+  fs.renameSync(partPath, destPath);
+  onProgress?.(100);
+  return { path: destPath, cached: false, sha256: actualHash };
+}
 
+async function downloadRest({ url, partPath, fetchImpl, signal, onProgress }) {
+  let done = fs.existsSync(partPath) ? fs.statSync(partPath).size : 0;
+  const res = await fetchImpl(url, {
+    method: 'GET', redirect: 'follow', credentials: 'omit', signal, headers: done ? { Range: `bytes=${done}-` } : {},
+  });
+  if (signal?.aborted) throw new Error('Download aborted'); // keeps the part
+  const range = /^bytes (\d+)-\d+\/(\d+)$/.exec(res.headers.get('content-range') || '');
+  if (done && (res.status !== 206 || Number(range?.[1]) !== done)) {
+    if (res.status !== 200) fs.rmSync(partPath, { force: true }); // 416: the part doesn't fit the file, so start again
+    done = 0;
+  }
+  if (!res.ok || !res.body || (res.status === 206 && !done)) {
+    throw Object.assign(new Error(`Download failed (HTTP ${res.status})`), { final: [401, 403, 404, 410].includes(res.status) });
+  }
+  const totalBytes = done ? Number(range[2]) : Number(res.headers.get('content-length')) || 0;
+  const out = await fs.promises.open(partPath, done ? 'a' : 'w', 0o600);
   try {
     for await (const chunk of res.body) {
       if (signal?.aborted) throw new Error('Download aborted');
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      hash.update(buf);
-      if (!out.write(buf)) {
-        await new Promise((r) => out.once('drain', r));
-      }
-      downloaded += buf.length;
-      if (totalBytes > 0) {
-        onProgress?.(Math.min(99, Math.round((downloaded / totalBytes) * 100)));
-      }
+      await out.writeFile(chunk);
+      done += chunk.length;
+      if (totalBytes > 0) onProgress?.(Math.min(99, Math.round((done / totalBytes) * 100)));
     }
-    await new Promise((resolve, reject) => {
-      out.once('error', reject);
-      out.end(resolve);
-    });
-    const actualHash = hash.digest('hex');
-    if (actualHash !== cleanExpected) {
-      throw new Error(`SHA-256 mismatch (expected ${cleanExpected.slice(0, 12)}…, got ${actualHash.slice(0, 12)}…)`);
-    }
-    fs.renameSync(tmpPath, destPath);
-    onProgress?.(100);
-    return { path: destPath, cached: false, sha256: actualHash };
-  } catch (err) {
-    try { out.destroy(); } catch {}
-    try { fs.rmSync(tmpPath, { force: true }); } catch {}
-    throw err;
+  } finally {
+    await out.close();
   }
+  if (totalBytes && done < totalBytes) throw new Error('The connection broke off');
 }
 
 function findBinary(names, extraDirs = []) {
@@ -265,7 +275,7 @@ export async function detectHostEnvironment(runtimeDir) {
 
   const binDir = runtimeDir ? path.join(runtimeDir, 'bin') : '';
   const whisperCandidates = process.platform === 'win32'
-    ? ['whisper-cli.exe', 'main.exe']
+    ? ['whisper-cli.exe']
     : ['whisper-cli', 'whisper-cpp'];
   const envBin = process.env.JAR_WHISPER_BIN && fs.existsSync(process.env.JAR_WHISPER_BIN)
     ? process.env.JAR_WHISPER_BIN
@@ -308,6 +318,7 @@ function spawnManaged(cmd, args, { cwd, env, timeoutMs, signal, lowPriority = fa
     let stdout = '';
     let stderr = '';
     let killed = false;
+    let timedOut = false;
     const cap = 512 * 1024;
     child.stdout?.on('data', (d) => { if (stdout.length < cap) stdout += d.toString('utf8'); });
     child.stderr?.on('data', (d) => { if (stderr.length < cap) stderr += d.toString('utf8'); });
@@ -328,6 +339,7 @@ function spawnManaged(cmd, args, { cwd, env, timeoutMs, signal, lowPriority = fa
     else signal?.addEventListener('abort', onAbort, { once: true });
 
     const timer = setTimeout(() => {
+      timedOut = true;
       stderr += '\nJob timed out';
       killTree();
     }, timeoutMs);
@@ -340,9 +352,15 @@ function spawnManaged(cmd, args, { cwd, env, timeoutMs, signal, lowPriority = fa
     child.on('close', (code) => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
-      resolve({ exitCode: code ?? (killed ? 137 : 1), stdout, stderr, killed });
+      resolve({ exitCode: code ?? (killed ? 137 : 1), stdout, stderr, killed, timedOut });
     });
   });
+}
+
+/** What whisper-cli really used, from its messages. */
+function acceleration(messages) {
+  const device = /whisper_backend_init_gpu: using (\S+) backend/.exec(messages)?.[1] || '';
+  return /^(MTL|Metal)/i.test(device) ? 'metal' : device.replace(/\d+$/, '').toLowerCase() || 'cpu';
 }
 
 async function runTrainingWasm(wasmBytes, inputBytes) {
@@ -399,7 +417,7 @@ async function runTrainingWasm(wasmBytes, inputBytes) {
  * Activates ONLY after Nextcloud admin approval + explicit user activation:
  *  1. Fetches Ed25519-signed host configuration from the coordinator.
  *  2. Cryptographically downloads & verifies the transcription stack (SHA-256).
- *  3. Runs an automatic small self-test (transcription + compute/Ubuntu probe).
+ *  3. Runs a self-test: the speech program has to understand a recording, and fast enough.
  *  4. Enters ultra-low-resource long-poll standby (0 resident models, 0 idle VMs)
  *     and executes signed transcription, training, and remote Ubuntu/host jobs
  *     delegated via jar-medical.tech.
@@ -413,17 +431,20 @@ export class HostEngine {
     publicKeyPem = PINNED_PUBLIC_KEY_PEM,
     fetchImpl = globalThis.fetch,
     detectEnv = detectHostEnvironment,
+    whisper = null, // { bin, clip } from bundledWhisper
     onChange = () => {},
   }) {
     this.access = access;
     this.runtimeDir = path.join(userDataDir, 'host-runtime');
     this.modelsDir = path.join(this.runtimeDir, 'models');
     this.jobsDir = path.join(this.runtimeDir, 'jobs');
+    this.optionsFile = path.join(this.runtimeDir, 'options.json');
     this.appVersion = appVersion;
     this.baseUrl = String(baseUrl || PRODUCTION_COORDINATOR).replace(/\/+$/, '');
     this.publicKeyPem = publicKeyPem;
     this.fetch = fetchImpl;
     this.detectEnv = detectEnv;
+    this.whisper = whisper;
     this.onChange = onChange;
 
     this.phase = 'stopped'; // stopped | provisioning | downloading | testing | idle | busy | paused | error
@@ -431,11 +452,13 @@ export class HostEngine {
     this.downloadProgress = null;
     this.running = false;
     this.paused = false;
+    this.ready = false; // set up completely, so it can take jobs
     this.generation = 0;
-    this.options = { fullHostAccess: true, preferUbuntu: true };
+    this.options = { fullHostAccess: true, preferUbuntu: true, ...this._savedOptions() };
     this.env = null;
     this.hostConfig = null;
     this.modelPath = null;
+    this.whisperBin = null; // the speech program that passed the self-test
     this.transcription = { ready: false, modelId: null, accel: 'cpu', status: 'Not provisioned' };
     this.selfTest = null;
     this.stats = { transcriptions: 0, compute: 0, training: 0 };
@@ -472,9 +495,22 @@ export class HostEngine {
     };
   }
 
+  _savedOptions() {
+    try {
+      const { fullHostAccess, preferUbuntu } = JSON.parse(fs.readFileSync(this.optionsFile, 'utf8'));
+      return { ...(typeof fullHostAccess === 'boolean' && { fullHostAccess }), ...(typeof preferUbuntu === 'boolean' && { preferUbuntu }) };
+    } catch { return {}; }
+  }
+
   setOptions(patch = {}) {
     if (typeof patch.fullHostAccess === 'boolean') this.options.fullHostAccess = patch.fullHostAccess;
     if (typeof patch.preferUbuntu === 'boolean') this.options.preferUbuntu = patch.preferUbuntu;
+    try {
+      fs.mkdirSync(this.runtimeDir, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(this.optionsFile, JSON.stringify(this.options), { mode: 0o600 });
+    } catch (err) {
+      this._log(`Could not save the host options: ${err.message}`);
+    }
     this._log(`Updated host options: fullHostAccess=${this.options.fullHostAccess}, preferUbuntu=${this.options.preferUbuntu}`);
     return this.getStatus();
   }
@@ -488,17 +524,27 @@ export class HostEngine {
       throw new Error('Admin approval required');
     }
 
+    this._log('Activating JAR Compute Host…');
+    return this._setUp();
+  }
+
+  async _setUp() {
     const gen = ++this.generation;
     this.running = true;
     this.paused = false;
+    this.ready = false;
     this._idleBackoff = 0;
     this.phase = 'provisioning';
     this.detail = 'Verifying signed host configuration…';
     this._abort = new AbortController();
-    this._log('Activating JAR Compute Host…');
+    this._emit();
 
     try {
       fs.mkdirSync(this.modelsDir, { recursive: true, mode: 0o700 });
+      for (const name of fs.readdirSync(this.modelsDir)) { // unfinished downloads of versions before 1.9.1
+        if (name.endsWith('.tmp')) fs.rmSync(path.join(this.modelsDir, name), { force: true });
+      }
+      fs.rmSync(this.jobsDir, { recursive: true, force: true }); // jobs that were running when the app was killed
       fs.mkdirSync(this.jobsDir, { recursive: true, mode: 0o700 });
 
       this.hostConfig = await this.access.hostConfig();
@@ -516,25 +562,43 @@ export class HostEngine {
       await this.runSelfTest(gen);
       if (gen !== this.generation) return this.getStatus();
 
-      this.phase = 'idle';
-      this.detail = 'Ready · Low-power standby waiting for signed jobs.';
+      this.ready = true;
       this._log('Host ready. Entering ultra-low-resource standby.');
-      this._schedulePoll(100, gen);
+      this._standBy(gen);
       return this.getStatus();
     } catch (err) {
       if (gen !== this.generation) return this.getStatus();
       this.phase = 'error';
       this.detail = err?.message || 'Host activation failed';
       this.running = false;
+      this.downloadProgress = null;
       this._log(`Activation error: ${this.detail}`);
       return this.getStatus();
     }
   }
 
+  _standBy(gen) {
+    this.phase = 'idle';
+    this.detail = 'Ready · Low-power standby waiting for signed jobs.';
+    this._emit();
+    this._schedulePoll(100, gen);
+  }
+
+  /** Speech programs to try: one the user has installed can use a graphics card that ours can't. */
+  _whisperPrograms() {
+    return [this.env?.whisperBin, this.whisper?.bin].filter((bin, i, all) => bin && all.indexOf(bin) === i && fs.existsSync(bin));
+  }
+
   async _provisionTranscription(gen) {
     const model = this.hostConfig?.whisperModel;
+    this.modelPath = null;
     if (!model) {
       this.transcription = { ready: false, modelId: null, accel: 'cpu', status: 'No model configured' };
+      return;
+    }
+    if (!this._whisperPrograms().length) { // the model would be of no use
+      this.transcription = { ready: false, modelId: null, accel: 'cpu', status: 'Speech program missing' };
+      this._log('The speech program is missing, so this computer can’t transcribe. Install JAR Auris again.');
       return;
     }
 
@@ -564,82 +628,106 @@ export class HostEngine {
     this.downloadProgress = null;
     this._log(`Verified ${model.id} (SHA-256 ${dl.sha256.slice(0, 12)}…, ${dl.cached ? 'cached' : 'fresh download'}).`);
 
-    if (!this.env.whisperBin) {
-      this.transcription = {
-        ready: false,
-        modelId: model.id,
-        accel: this.env.whisperAccel,
-        status: 'Model verified (install whisper-cli for local ASR)',
-      };
-      this._log('Model verified on disk; whisper-cli binary not found in PATH yet — compute & Ubuntu jobs remain ready.');
-      return;
-    }
-
-    this.transcription = {
-      ready: true,
-      modelId: model.id,
-      accel: this.env.whisperAccel,
-      status: 'Verified & ready',
-    };
+    this.transcription.status = 'Verified, not tested yet';
   }
 
+  /** Lets the speech programs transcribe a recording. The first one that understands it fast enough does the jobs. */
   async runSelfTest(gen = this.generation) {
     this.phase = 'testing';
-    this.detail = 'Running small self-test…';
-    this._log('Starting small self-test…');
+    this.detail = 'Running the self-test…';
+    this._log('Starting the self-test…');
     const t0 = Date.now();
-    let transcriptionOk = false;
-    let note = 'Compute ready';
+    const programs = this.modelPath ? this._whisperPrograms() : [];
+    let works = null;
+    let slow = null;
+    let problem = this.hostConfig?.whisperModel && !programs.length ? 'Speech program missing' : null;
 
-    if (this.transcription.ready && this.modelPath && this.env?.whisperBin) {
-      const testDir = path.join(this.jobsDir, `selftest-${crypto.randomUUID()}`);
-      fs.mkdirSync(testDir, { recursive: true, mode: 0o700 });
-      try {
-        const wavPath = path.join(testDir, 'test.wav');
-        fs.writeFileSync(wavPath, buildSilentWav(0.5, 16000), { mode: 0o600 });
-        const threads = String(Math.max(1, this.env.hardware.cpus));
-        const res = await spawnManaged(
-          this.env.whisperBin,
-          ['-m', this.modelPath, '-f', wavPath, '-nt', '-t', threads],
-          { cwd: testDir, env: process.env, timeoutMs: 30000, signal: this._abort?.signal }
-        );
-        transcriptionOk = res.exitCode === 0;
-        note = transcriptionOk ? 'Transcription & compute verified' : `whisper-cli exited ${res.exitCode}`;
-        if (!transcriptionOk) {
-          this.transcription.ready = false;
-          this.transcription.status = `Self-test failed (code ${res.exitCode})`;
-        }
-      } catch (err) {
-        transcriptionOk = false;
-        this.transcription.ready = false;
-        this.transcription.status = 'Self-test error';
-        note = err?.message || 'Self-test failed';
-      } finally {
-        try { fs.rmSync(testDir, { recursive: true, force: true }); } catch {}
+    for (const bin of programs) {
+      const result = await this._tryWhisper(bin);
+      if (gen !== this.generation) return this.selfTest;
+      if (result.problem) {
+        problem = result.problem;
+        this._log(`Self-test of ${path.basename(bin)}: ${problem}.`);
+      } else if (result.ms > SELF_TEST_CLIP_MS) {
+        if (!slow || result.ms < slow.ms) slow = result;
+      } else {
+        works = result;
+        break;
       }
     }
 
-    if (gen !== this.generation) return this.selfTest;
-    const durationMs = Date.now() - t0;
+    const tested = works || slow;
+    const speed = tested && `${seconds(tested.ms)} for ${seconds(SELF_TEST_CLIP_MS)} of speech`;
+    this.whisperBin = works?.bin || null;
+    this.transcription.ready = Boolean(works);
+    if (tested) this.transcription.accel = tested.accel;
+    if (this.modelPath || problem) {
+      this.transcription.status = works ? 'Verified & ready' : slow ? `Too slow on this computer (${speed})` : problem;
+    }
+    // A slow computer is not a broken one: it only gets no recordings.
+    const note = works ? `Transcription works (${speed}, ${works.accel})`
+      : slow ? `This computer is too slow for transcription (${speed})` : problem || 'No speech model to test';
     this.selfTest = {
-      passed: this.env?.whisperBin ? transcriptionOk : true,
-      transcriptionOk,
-      durationMs,
+      passed: Boolean(tested) || !problem,
+      transcriptionOk: Boolean(works),
+      durationMs: Date.now() - t0,
       note,
       testedAt: new Date().toISOString(),
     };
-    this._log(`Self-test finished in ${durationMs} ms: ${note}.`);
-    if (this.running && !this.paused) {
-      this.phase = 'idle';
-      this.detail = 'Ready · Low-power standby waiting for signed jobs.';
-      this._emit();
-    }
+    this._log(`Self-test finished: ${note}.`);
     return this.selfTest;
+  }
+
+  async _tryWhisper(bin) {
+    const testDir = path.join(this.jobsDir, `selftest-${crypto.randomUUID()}`);
+    let best = null;
+    try {
+      fs.mkdirSync(testDir, { recursive: true, mode: 0o700 });
+      // The first run can take much longer, because the system prepares the graphics chip. Then the second one counts.
+      for (let run = 0; run < 2 && (!best || best.ms > SELF_TEST_CLIP_MS / 4); run++) {
+        const t0 = Date.now();
+        const res = await spawnManaged(
+          bin,
+          ['-m', this.modelPath, '-f', this.whisper?.clip || '', '-nt', '-t', String(Math.max(1, this.env.hardware.cpus)), '-l', 'en'],
+          { cwd: testDir, env: process.env, timeoutMs: SELF_TEST_TIMEOUT_MS, signal: this._abort?.signal }
+        );
+        const ms = Date.now() - t0;
+        if (res.timedOut) return best || { bin, ms, accel: acceleration(res.stderr) }; // far too slow
+        if (res.exitCode !== 0) return { bin, problem: `The speech program stopped with code ${res.exitCode}` };
+        if (!heardClip(res.stdout)) return { bin, problem: 'The speech program understood the recording wrong' };
+        if (!best || ms < best.ms) best = { bin, ms, accel: acceleration(res.stderr) };
+      }
+      return best;
+    } catch (err) {
+      return { bin, problem: `The speech program doesn’t start (${err?.code || err?.message})` };
+    } finally {
+      try { fs.rmSync(testDir, { recursive: true, force: true }); } catch {}
+    }
+  }
+
+  /** "Run Self-Test" in the dashboard. Takes no jobs meanwhile. After an error it sets everything up again. */
+  async retest() {
+    if (this.phase === 'error') return this.activate();
+    if (this.phase !== 'idle') {
+      this._log(this.phase === 'busy' ? 'The self-test can run when the current job is done.'
+        : this.phase === 'paused' ? 'Resume hosting to run the self-test.'
+          : this.phase === 'stopped' ? 'Activate JAR Compute to run the self-test.' : 'The self-test is already on its way.');
+      return this.getStatus();
+    }
+    const gen = ++this.generation;
+    clearTimeout(this._pollTimer);
+    this._abort?.abort();
+    this._abort = new AbortController();
+    await this.runSelfTest(gen);
+    if (gen === this.generation) this._standBy(gen);
+    return this.getStatus();
   }
 
   pause() {
     if (!this.running || this.paused) return this.getStatus();
     this.paused = true;
+    if (['provisioning', 'downloading', 'testing'].includes(this.phase)) this.generation++; // Resume does this step again
+    this.downloadProgress = null;
     clearTimeout(this._pollTimer);
     this._pollTimer = null;
     this._abort?.abort();
@@ -654,10 +742,9 @@ export class HostEngine {
     if (!this.running || !this.paused) return this.getStatus();
     this.paused = false;
     this._idleBackoff = 0;
-    this.phase = 'idle';
-    this.detail = 'Ready · Low-power standby waiting for signed jobs.';
     this._log('Hosting resumed.');
-    this._schedulePoll(100, this.generation);
+    if (this.ready) this._standBy(this.generation);
+    else void this._setUp();
     return this.getStatus();
   }
 
@@ -669,6 +756,7 @@ export class HostEngine {
     this.generation++;
     this.running = false;
     this.paused = false;
+    this.ready = false;
     clearTimeout(this._pollTimer);
     this._pollTimer = null;
     try { this._abort?.abort(); } catch {}
@@ -837,7 +925,7 @@ export class HostEngine {
   }
 
   async _runTranscriptionJob(manifest, audioBytes) {
-    if (!this.transcription.ready || !this.modelPath || !this.env?.whisperBin) {
+    if (!this.transcription.ready || !this.modelPath || !this.whisperBin) {
       throw new Error('Local transcription runtime not ready');
     }
     const jobDir = path.join(this.jobsDir, `tx-${crypto.randomUUID()}`);
@@ -863,7 +951,7 @@ export class HostEngine {
       args.push('-l', String(manifest.language || 'auto').slice(0, 16)); // whisper-cli assumes English otherwise
       if (manifest.prompt) args.push('--prompt', String(manifest.prompt).slice(0, 512));
 
-      const run = await spawnManaged(this.env.whisperBin, args, {
+      const run = await spawnManaged(this.whisperBin, args, {
         cwd: jobDir,
         env: process.env,
         timeoutMs: Math.max(10000, Number(manifest.timeoutMs) || 45000),
@@ -895,14 +983,16 @@ export class HostEngine {
 
     const timeoutMs = Math.max(2000, Math.min(30 * 60 * 1000, Number(manifest.timeoutMs) || 120000));
     const useUbuntu = manifest.mode === 'ubuntu' && this.options.preferUbuntu && this.env?.ubuntu?.available;
-    const jobEnv = { ...process.env, ...(manifest.env || {}) };
 
     try {
       let cmd;
       let args;
       let runtime = 'host';
+      let env = process.env; // docker, wsl and limactl run on this computer: a job must not set their PATH
 
       if (useUbuntu && this.env.ubuntu.runtime === 'docker') {
+        const image = manifest.image || 'ubuntu:24.04';
+        if (typeof image !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,255}$/.test(image)) throw new Error('Invalid container image'); // "-…" would be an option
         runtime = 'ubuntu-docker';
         cmd = 'docker';
         args = ['run', '--rm', '-i', '-v', `${jobDir}:/work`, '-w', '/work'];
@@ -913,7 +1003,7 @@ export class HostEngine {
         for (const [k, v] of Object.entries(manifest.env || {})) {
           args.push('-e', `${k}=${v}`);
         }
-        args.push(manifest.image || 'ubuntu:24.04', '/bin/bash', '/work/run.sh');
+        args.push(image, '/bin/bash', '/work/run.sh');
       } else if (useUbuntu && this.env.ubuntu.runtime === 'wsl') {
         runtime = 'ubuntu-wsl';
         cmd = 'wsl.exe';
@@ -924,6 +1014,7 @@ export class HostEngine {
         args = ['shell', 'default', '--', 'bash', '-c', script];
       } else if (useUbuntu && this.env.ubuntu.runtime === 'native-linux') {
         runtime = 'ubuntu-native';
+        env = { ...process.env, ...(manifest.env || {}) };
         cmd = '/bin/bash';
         args = [scriptFile];
       } else {
@@ -931,6 +1022,7 @@ export class HostEngine {
           throw new Error('Full host compute access is disabled by user');
         }
         runtime = 'host';
+        env = { ...process.env, ...(manifest.env || {}) };
         if (process.platform === 'win32') {
           cmd = 'powershell.exe';
           args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptFile];
@@ -942,7 +1034,7 @@ export class HostEngine {
 
       const res = await spawnManaged(cmd, args, {
         cwd: jobDir,
-        env: jobEnv,
+        env,
         timeoutMs,
         signal: this._abort?.signal,
         lowPriority: !manifest.fullHostAccess,

@@ -11,7 +11,7 @@ on:
 # the complete signed set once Apple and Windows identities are available.
 # UNSIGNED_TAGS ship without publisher certificates and still require the signed update manifest.
 env:
-  UNSIGNED_TAGS: '["v1.7.1", "v1.8.1", "v1.9.0"]'
+  UNSIGNED_TAGS: '["v1.7.1", "v1.8.1", "v1.9.0", "v1.9.1"]'
   RELEASE_TARGETS: ${{ github.ref == 'refs/tags/v1.5.0' && github.event_name == 'push' && 'linux' || 'all' }}
 
 permissions:
@@ -93,6 +93,9 @@ jobs:
           echo Found Visual Studio at %VSDIR%
           call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat"
           call npm run build:voice
+
+      - name: Build the speech program of JAR Compute
+        run: node whisper/build.mjs ${{ matrix.arch }}
 
       - name: Test application and dictation helper
         run: ${{ matrix.platform == 'linux' && 'xvfb-run -a npm test' || 'npm test' }}
@@ -181,7 +184,8 @@ jobs:
           $paths = @(
             'build/release/JAR-Auris-Windows-${{ matrix.arch }}.exe',
             'build/release/win-unpacked/JAR Auris.exe',
-            'build/release/win-unpacked/resources/voice-helper/jar-auris-win-${{ matrix.arch }}.exe'
+            'build/release/win-unpacked/resources/voice-helper/jar-auris-win-${{ matrix.arch }}.exe',
+            'build/release/win-unpacked/resources/whisper/whisper-cli-win-${{ matrix.arch }}.exe'
           )
           $signature = Get-AuthenticodeSignature -LiteralPath $paths[0]
           if ($signature.Status -ne 'Valid') { throw 'Windows installer has no trusted signature' }
@@ -206,7 +210,7 @@ jobs:
         shell: bash
         run: |
           app="build/release/mac-arm64/JAR Auris.app"
-          for file in "$app/Contents/MacOS/JAR Auris" "$app/Contents/Resources/voice-helper/jar-auris-mac-arm64"; do
+          for file in "$app/Contents/MacOS/JAR Auris" "$app/Contents/Resources/voice-helper/jar-auris-mac-arm64" "$app/Contents/Resources/whisper/whisper-cli-mac-arm64"; do
             [ "$(lipo -archs "$file")" = arm64 ] || { echo "Not built for Apple chips: $file"; exit 1; }
           done
           codesign --verify --deep --strict "$app"
@@ -318,6 +322,13 @@ jobs:
           make_latest: true
           body: |
             JAR Auris 1 turns speech into text in every app: hold a key, speak, let go. It needs a J.A.R. Medical account or an API key.
+
+            **New in 1.9.1**
+
+            - JAR Compute brings its own speech program, so approved computers can transcribe without installing anything else.
+            - Its self-test transcribes a real recording and measures the speed. Computers that are too slow get no recordings.
+            - An interrupted model download goes on where it stopped, and a short connection problem no longer ends Compute.
+            - Before you activate Compute, the app says what a job may do on your computer.
 
             **New in version 1**
 

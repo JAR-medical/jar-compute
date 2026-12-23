@@ -10,9 +10,10 @@ function registration(approved) {
     expiresAt:Date.now()+60000, approved }, { status:201 });
 }
 
-test('Voice installer contains no Compute page, worker, trainer, sandbox or models', () => {
+test('the installer contains the speech program, but no Compute page, worker, trainer, sandbox or models', () => {
   const { build } = JSON.parse(readFileSync('package.json'));
-  assert.deepEqual(build.extraResources.map(x => x.to), ['voice-helper']);
+  assert.deepEqual(build.extraResources.map(x => x.to), ['voice-helper', 'whisper']);
+  assert.doesNotMatch(build.extraResources[1].filter.join(' '), /model|\.bin/i);
   for (const file of build.files) assert.doesNotMatch(file, /compute\.|worker|supervisor|sandbox|wasm|model/i);
   assert.doesNotMatch(readFileSync('app/renderer/index.html','utf8'), /compute/i);
 });
@@ -46,8 +47,31 @@ test('only explicit launch after approval downloads anything, and network loss c
   const before = closed;
   online = false;
   await access.refresh();
+  await access.refresh();
+  assert.equal(closed, before, 'a short problem must not stop a download or a job');
+  assert.equal(access.status, 'approved');
+  online = true;
+  await access.refresh(); // an answer starts the count again
+  online = false;
+  await access.refresh();
+  await access.refresh();
+  assert.equal(closed, before);
+  await access.refresh();
   assert.ok(closed > before);
   await assert.rejects(access.download());
+});
+
+test('a server that restarts does not end the approval, but a withdrawn approval does at once', async t => {
+  let answer = () => Response.json({ approved: true });
+  const access = new AccountAccess({ onChange() {}, close() {}, fetchImpl: async (url) => (url.endsWith('register') ? registration(true) : answer()) });
+  t.after(() => access.clear());
+  await access.exchange('fixture', email);
+  answer = () => new Response(null, { status: 502 });
+  await access.refresh();
+  assert.equal(access.status, 'approved');
+  answer = () => Response.json({ approved: false });
+  await access.refresh();
+  assert.equal(access.status, 'pending');
 });
 
 test('sign out while login is in flight discards and revokes a late approval', async () => {

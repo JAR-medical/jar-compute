@@ -207,7 +207,11 @@ function accessSettings() {
           if (!await window.jarCompute.activate()) error.textContent = 'Check your connection and account access.';
         } finally { button.disabled = false; }
       } }, state.computeActive ? controls.open : controls.activate);
-      pane.replaceChildren(group(setting(controls.title, controls.description, button)), error);
+      pane.replaceChildren(group(setting(controls.title, controls.description, button)),
+        ...(state.computeActive ? [] : [group(
+          setting('What a job may do', 'A job can be a script. It runs with the rights of your user account and can therefore reach your files. Only activate Compute if you agree to that. You can pause and stop it at any time.'),
+          setting('What your computer does', 'It also transcribes recordings of other people if it is fast enough. The first start downloads a speech model of several hundred megabytes.'),
+        )]), error);
     }
     void load();
     return [pane];

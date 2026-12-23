@@ -165,5 +165,6 @@
   "voice-helper/mac.m",
   "voice-helper/offer.h",
   "voice-helper/portal.h",
-  "voice-helper/win.c"
+  "voice-helper/win.c",
+  "whisper/build.mjs"
 ]
