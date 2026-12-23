@@ -215,6 +215,19 @@ jobs:
             node scripts/smoke-test-pages.mjs
           fi
 
+      # Windows Server keeps the microphone off for all apps. The check uses a made-up one.
+      - name: Allow the microphone on Windows
+        if: matrix.platform == 'win'
+        shell: pwsh
+        run: |
+          foreach ($root in 'HKCU:', 'HKLM:') {
+            foreach ($key in 'microphone', 'microphone\NonPackaged') {
+              $path = "$root\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$key"
+              if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+              Set-ItemProperty -Path $path -Name Value -Value Allow
+            }
+          }
+
       - name: Sign in, dictate and open the dashboard
         shell: bash
         run: ${{ matrix.platform == 'linux' && 'xvfb-run -a -s "-screen 0 1440x900x24" ' || '' }}node scripts/smoke-test-pages.mjs --source build/pictures/account

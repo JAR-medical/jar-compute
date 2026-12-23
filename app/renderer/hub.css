@@ -132,6 +132,8 @@ button { cursor: pointer; }
 .app { display: flex; height: 100%; }
 .side { width: 212px; flex: none; display: flex; flex-direction: column; padding: 14px 10px 12px; -webkit-app-region: drag; }
 [data-platform="darwin"] .side { padding-top: 48px; }
+/* macOS hides its scrollbars by itself. */
+body[data-platform=win32] *, body[data-platform=linux] * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent; }
 .brand { display: flex; align-items: center; gap: 9px; padding: 2px 8px 16px; font-size: 15px; letter-spacing: -0.01em; }
 .brand img { border-radius: 7px; box-shadow: 0 0 0 1px var(--line); }
 #nav { display: grid; gap: 2px; }
