@@ -1,7 +1,7 @@
 {
   "name": "jar-auris",
   "productName": "JAR Auris",
-  "version": "1.9.1",
+  "version": "1.9.2",
   "description": "Voice dictation and notes for every app",
   "author": "J.A.R. Medical <kontakt@jar-medical.tech>",
   "license": "MIT",
@@ -49,6 +49,7 @@
       "app/bar-preload.cjs",
       "app/autostart.mjs",
       "app/uninstall.mjs",
+      "app/update-restart.mjs",
       "app/renderer/audio.js",
       "app/renderer/bar.css",
       "app/renderer/bar.html",
@@ -108,7 +109,8 @@
         "to": "voice-helper",
         "filter": [
           "jar-auris-${os}-${arch}",
-          "jar-auris-${os}-${arch}.exe"
+          "jar-auris-${os}-${arch}.exe",
+          "panel-${os}-${arch}.node"
         ]
       },
       {

@@ -46,6 +46,7 @@
   "app/renderer/settings.js",
   "app/renderer/ui.js",
   "app/uninstall.mjs",
+  "app/update-restart.mjs",
   "app/updates.mjs",
   "app/voice/account.mjs",
   "app/voice/api.mjs",
@@ -164,6 +165,7 @@
   "voice-helper/linux.c",
   "voice-helper/mac.m",
   "voice-helper/offer.h",
+  "voice-helper/panel.m",
   "voice-helper/portal.h",
   "voice-helper/win.c",
   "whisper/build.mjs"

@@ -124,7 +124,7 @@ test('bundled updater checks the public feed without credentials and rejects uns
   assert.match(statuses.at(-1), /Update failed/);
 });
 
-test('Mac preview verifies an upgrade before offering it, reuses it and rejects corrupted downloads', async t => {
+test('Mac app that can’t replace itself verifies an upgrade before offering it, reuses it and rejects corrupted downloads', async t => {
   const { EventEmitter } = await import('node:events');
   const { startMacUpdates } = await import('../app/mac-update.mjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-mac-preview-'));
@@ -147,12 +147,12 @@ test('Mac preview verifies an upgrade before offering it, reuses it and rejects 
   }};
   const statuses = [];
   const updater = startMacUpdates(s => statuses.push(s), async () => ({version,files:[file]}), {
-    app: { getVersion: () => '1.6.0', getPath: () => dir, quit: () => { quit=true; } },
-    session, shell: { showItemInFolder: path => { revealed=path; } },
+    app: { getVersion: () => '1.6.0', getPath: () => dir, quit: () => { quit=true; }, once() {} },
+    bundle: path.join(dir, 'missing', 'JAR Auris.app'), session, shell: { showItemInFolder: path => { revealed=path; } },
     dialog: { showMessageBox: async () => ({response: ++prompts === 1 ? 1 : 0}) },
   });
   t.after(() => updater.stop());
-  await new Promise(resolve => setImmediate(resolve));
+  for (let i = 0; i < 100 && statuses.at(-1) !== 'Up to date'; i++) await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(statuses.at(-1),'Up to date');
   version = '1.5.0';
   await updater.check();
@@ -170,4 +170,130 @@ test('Mac preview verifies an upgrade before offering it, reuses it and rejects 
   assert.equal(downloads,2);
   assert.equal(quit,true);
   assert.equal(fs.readFileSync(revealed,'utf8'),'ok');
+});
+
+/** A stand-in for the app and a folder it may change. */
+async function macFixture(t, options = {}) {
+  const { EventEmitter } = await import('node:events');
+  const { startMacUpdates } = await import('../app/mac-update.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-mac-replace-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bundle = path.join(dir, 'Applications', 'JAR Auris.app');
+  fs.mkdirSync(bundle, { recursive: true });
+  const app = Object.assign(new EventEmitter(), {
+    getVersion: () => '1.6.0', getPath: () => path.join(dir, 'data'), quit() { this.emit('quit'); },
+  });
+  const seen = { statuses: [], swaps: [], downloads: 0, prompts: 0, staged: [], body: 'ok', version: '1.7.0' };
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => { seen.downloads++; return new Response(seen.body); };
+  t.after(() => { globalThis.fetch = original; });
+  const updater = startMacUpdates((s) => seen.statuses.push(s), async (diskImage) => {
+    if (diskImage) throw new Error('no disk image here');
+    return { version: seen.version, files: [{ url: 'https://example.invalid/x.zip', size: 2, sha512: createHash('sha512').update('ok').digest('base64') }] };
+  }, {
+    app, bundle, session: {}, shell: {}, dialog: { showMessageBox: async () => { seen.prompts++; return { response: 1 }; } },
+    stage: async (_archive, _bundle, version) => {
+      const stage = path.join(dir, 'Applications', 'stage-' + version);
+      fs.mkdirSync(stage);
+      seen.staged.push(version);
+      return stage;
+    },
+    swap: (request) => seen.swaps.push(request), ...options,
+  });
+  t.after(() => updater.stop());
+  for (let i = 0; i < 100 && !/^(Up to|Update)/.test(seen.statuses.at(-1)); i++) await new Promise((r) => setTimeout(r, 20));
+  return { app, bundle, updater, seen, dir };
+}
+
+test('Mac app downloads and installs an update without asking', async (t) => {
+  const { app, bundle, updater, seen, dir } = await macFixture(t);
+  assert.match(seen.statuses.at(-1), /installs by itself/);
+  assert.equal(updater.ready(), '1.7.0');
+  await updater.check();
+  assert.deepEqual([seen.downloads, seen.prompts, seen.staged], [1, 0, ['1.7.0']]);
+  seen.version = '1.8.0'; // a newer one replaces the one that waits
+  await updater.check();
+  assert.equal(updater.ready(), '1.8.0');
+  assert.equal(fs.existsSync(path.join(dir, 'Applications', 'stage-1.7.0')), false);
+  updater.install();
+  assert.deepEqual(seen.swaps, [{ bundle, dir: path.join(dir, 'Applications', 'stage-1.8.0'), relaunch: true }]);
+  assert.equal(app.listenerCount('quit'), 0);
+});
+
+test('Mac app installs on a normal quit without opening again, and not after it was uninstalled', async (t) => {
+  const first = await macFixture(t);
+  first.app.emit('quit');
+  assert.equal(first.seen.swaps[0].relaunch, false);
+  const second = await macFixture(t);
+  second.updater.stop();
+  second.app.emit('quit');
+  assert.equal(second.seen.swaps.length, 0);
+  assert.equal(fs.existsSync(path.join(second.dir, 'Applications', 'stage-1.7.0')), false);
+});
+
+test('Mac app never prepares a corrupted download or a version that already failed', async (t) => {
+  const { updater, seen } = await macFixture(t, { failedVersion: '1.7.0' });
+  assert.equal(updater.ready(), null);
+  assert.equal(seen.downloads, 0);
+  seen.version = '1.8.0';
+  for (const body of ['no', 'too long', '']) {
+    seen.body = body;
+    await updater.check();
+    assert.match(seen.statuses.at(-1), /failed/);
+  }
+  assert.deepEqual([updater.ready(), seen.staged], [null, []]);
+});
+
+test('swapping waits for the app to quit, opens the new one and keeps the old one if there is no new one', { skip: process.platform === 'win32' }, async (t) => {
+  const { spawn } = await import('node:child_process');
+  const { swapApp } = await import('../app/mac-update.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jar swap '));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bundle = path.join(root, 'JAR Auris.app'), dir = path.join(root, 'stage'), opened = path.join(root, 'opened');
+  const opener = path.join(root, 'open.sh');
+  fs.writeFileSync(opener, `#!/bin/sh\nprintf '%s' "$2" > '${opened}'\n`, { mode: 0o755 });
+  const put = (folder, text) => { fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, 'version'), text); };
+  const version = () => fs.readFileSync(path.join(bundle, 'version'), 'utf8');
+  const done = (child) => new Promise((resolve) => child.once('exit', resolve));
+  put(bundle, 'old');
+  put(path.join(dir, 'new.app'), 'new');
+  const running = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
+  t.after(() => running.kill());
+  const swapped = done(swapApp({ pid: running.pid, bundle, dir, relaunch: true, opener }));
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(version(), 'old');
+  running.kill();
+  await swapped;
+  assert.equal(version(), 'new');
+  assert.equal(fs.readFileSync(opened, 'utf8'), bundle);
+  assert.equal(fs.existsSync(dir), false);
+  fs.mkdirSync(dir);
+  await done(swapApp({ pid: running.pid, bundle, dir, relaunch: false, opener }));
+  assert.equal(version(), 'new');
+});
+
+test('the app restarts for an update only while nothing would be interrupted', async () => {
+  const { mayRestart, IDLE_HIDDEN, IDLE_VISIBLE } = await import('../app/update-restart.mjs');
+  const idle = { onboarded: true, busy: false, computing: false, otherWindows: false, visible: false, idleSeconds: IDLE_HIDDEN };
+  assert.equal(mayRestart(idle), true);
+  assert.equal(mayRestart({ ...idle, visible: true, idleSeconds: IDLE_VISIBLE }), true);
+  for (const change of [{ onboarded: false }, { busy: true }, { computing: true }, { otherWindows: true }, { visible: true }, { idleSeconds: IDLE_HIDDEN - 1 }]) {
+    assert.equal(mayRestart({ ...idle, ...change }), false, JSON.stringify(change));
+  }
+});
+
+test('an update that comes back as the old version isn’t tried again by itself', async (t) => {
+  const { readRestart, writeRestart } = await import('../app/update-restart.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-restart-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'restart.json');
+  assert.deepEqual(readRestart(file, '1.6.0'), { restarted: null, failedVersion: null });
+  const saved = { version: '1.7.0', show: false, background: true };
+  writeRestart(file, saved);
+  assert.deepEqual(readRestart(file, '1.6.0'), { restarted: saved, failedVersion: '1.7.0' });
+  assert.deepEqual(readRestart(file, '1.6.0'), { restarted: null, failedVersion: '1.7.0' });
+  assert.deepEqual(readRestart(file, '1.7.0'), { restarted: null, failedVersion: null });
+  writeRestart(file, saved);
+  assert.deepEqual(readRestart(file, '1.7.0'), { restarted: saved, failedVersion: null });
+  assert.equal(fs.existsSync(file), false);
 });

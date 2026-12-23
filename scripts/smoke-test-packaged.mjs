@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { helperBinary } from '../app/voice/helper.mjs';
+import { helperBinary, panelModule } from '../app/voice/helper.mjs';
 import { bundledWhisper } from '../app/host-engine.mjs';
 import { releasePublicKey } from '../shared/update-feed.mjs';
 import { packagedApp, rootDir } from './packaged-app.mjs';
@@ -28,8 +28,9 @@ if (process.env.GITHUB_REF_TYPE === 'tag' && !fs.existsSync(path.join(resourcesD
 const assets = build.files.filter((file) => file.startsWith('app/assets/'));
 const extraFiles = [];
 const voiceHelper = path.basename(helperBinary({ rootDir }));
+const voiceFiles = [voiceHelper, ...(process.platform === 'darwin' ? [path.basename(panelModule({ rootDir }))] : [])];
 const whisperFiles = [...Object.values(bundledWhisper({ rootDir })).map((file) => path.basename(file)), 'LICENSE.txt'];
-extraFiles.push(`voice-helper/${voiceHelper}`, ...whisperFiles.map((file) => `whisper/${file}`));
+extraFiles.push(...voiceFiles.map((file) => `voice-helper/${file}`), ...whisperFiles.map((file) => `whisper/${file}`));
 for (const name of ['sandbox', 'wasm-trainer', 'coordinator', 'models']) {
   if (fs.existsSync(path.join(resourcesDir, name))) throw new Error('Unexpected packaged resource ' + name);
 }
@@ -72,7 +73,7 @@ if (process.env.GITHUB_REF_TYPE === 'tag' &&
   throw new Error('Release updater is missing its pinned public key');
 }
 verifyTree(path.join(resDir, 'app.asar.unpacked'), ${JSON.stringify(assets)});
-verifyTree(path.join(resDir, 'voice-helper'), [${JSON.stringify(voiceHelper)}]);
+verifyTree(path.join(resDir, 'voice-helper'), ${JSON.stringify(voiceFiles)});
 verifyTree(path.join(resDir, 'whisper'), ${JSON.stringify(whisperFiles)});
 const imp = (rel) => import(pathToFileURL(path.join(asarDir, rel)).href);
 

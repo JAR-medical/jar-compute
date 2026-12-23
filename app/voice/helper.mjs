@@ -12,6 +12,9 @@ export function helperBinary({ rootDir, resourcesPath = '', packaged = false, pl
   return packaged ? path.join(resourcesPath, 'voice-helper', name) : path.join(rootDir, 'voice-helper', 'bin', name);
 }
 
+/** The part of the helper that runs inside the app. Only the Mac needs one. */
+export const panelModule = (options) => path.join(path.dirname(helperBinary(options)), `panel-mac-${options.arch ?? process.arch}.node`);
+
 /**
  * Runs the native helper and speaks its line protocol (see voice-helper/chord.h).
  * Emits 'key' for shortcut events and 'status' when permissions or availability change.

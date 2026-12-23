@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -12,7 +13,7 @@ import { AccountSession } from './account.mjs';
 import { VoiceApi } from './api.mjs';
 import { createCalls } from './calls.mjs';
 import { DictationController } from './controller.mjs';
-import { VoiceHelper, helperBinary } from './helper.mjs';
+import { VoiceHelper, helperBinary, panelModule } from './helper.mjs';
 import { createInserter, createMuter, sharesClipboard } from './insert.mjs';
 import { toHtml } from './notes.mjs';
 import { SecretFile } from './secret.mjs';
@@ -199,6 +200,15 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
     else if (!visible && bar.isVisible()) bar.hide();
   }
 
+  /** A click on the bar must leave the user in their app, or the text would go to the wrong place. */
+  function keepBarInBackground() {
+    if (!isMac) return;
+    try {
+      const keepInBackground = createRequire(import.meta.url)(panelModule({ rootDir, resourcesPath: process.resourcesPath, packaged: app.isPackaged }));
+      if (!keepInBackground(bar.getNativeWindowHandle())) throw new Error('not supported by this macOS');
+    } catch (err) { log(`dictation bar can come to the front: ${err.message}`); }
+  }
+
   function createBar() {
     bar = new BrowserWindow({
       width: BAR.width, height: BAR.height,
@@ -212,6 +222,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
         contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false,
       },
     });
+    keepBarInBackground();
     bar.setAlwaysOnTop(true, 'screen-saver');
     if (isMac) bar.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     else if (platform === 'linux') bar.setVisibleOnAllWorkspaces(true);
@@ -387,8 +398,12 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
     return fn(arg ?? {});
   });
   // Errors cross the bridge as data, so the page can show the plain message.
+  let working = 0;
+  let workedAt = 0;
   const attempt = (channel, fn) => handle(channel, async (arg) => {
+    working++;
     try { return { ok: true, value: await fn(arg) }; } catch (err) { return { ok: false, error: err.message }; }
+    finally { working--; workedAt = Date.now(); }
   });
 
   handle('voice:state', async () => {
@@ -503,6 +518,10 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
 
   return {
     pushState, canOpenModule: () => snapshot().access === 'approved',
+    canInsert: () => helper.status.access,
+    scratchpadOpen: () => Boolean(scratchpad && !scratchpad.isDestroyed()),
+    /** A long recording is transcribed in pieces, so a short pause doesn't mean that it is done. */
+    isBusy: () => controller.getState().phase !== 'idle' || capturing || practice || working > 0 || Date.now() - workedAt < 60 * 1000,
     store, controller, openSettings, openScratchpad, signOut: calls.signOut,
     start() {
       createBar();

@@ -11,7 +11,7 @@ on:
 # the complete signed set once Apple and Windows identities are available.
 # UNSIGNED_TAGS ship without publisher certificates and still require the signed update manifest.
 env:
-  UNSIGNED_TAGS: '["v1.7.1", "v1.8.1", "v1.9.0", "v1.9.1"]'
+  UNSIGNED_TAGS: '["v1.7.1", "v1.8.1", "v1.9.0", "v1.9.1", "v1.9.2"]'
   RELEASE_TARGETS: ${{ github.ref == 'refs/tags/v1.5.0' && github.event_name == 'push' && 'linux' || 'all' }}
 
 permissions:
@@ -210,7 +210,7 @@ jobs:
         shell: bash
         run: |
           app="build/release/mac-arm64/JAR Auris.app"
-          for file in "$app/Contents/MacOS/JAR Auris" "$app/Contents/Resources/voice-helper/jar-auris-mac-arm64" "$app/Contents/Resources/whisper/whisper-cli-mac-arm64"; do
+          for file in "$app/Contents/MacOS/JAR Auris" "$app/Contents/Resources/voice-helper/jar-auris-mac-arm64" "$app/Contents/Resources/voice-helper/panel-mac-arm64.node" "$app/Contents/Resources/whisper/whisper-cli-mac-arm64"; do
             [ "$(lipo -archs "$file")" = arm64 ] || { echo "Not built for Apple chips: $file"; exit 1; }
           done
           codesign --verify --deep --strict "$app"
@@ -323,6 +323,11 @@ jobs:
           body: |
             JAR Auris 1 turns speech into text in every app: hold a key, speak, let go. It needs a J.A.R. Medical account or an API key.
 
+            **New in 1.9.2**
+
+            - Updates install by themselves in the background while nobody uses the computer. On a Mac, you no longer open a disk image.
+            - On a Mac, a click on the dictation bar or its messages leaves you in the app you are writing in.
+
             **New in 1.9.1**
 
             - JAR Compute brings its own speech program, so approved computers can transcribe without installing anything else.
@@ -346,7 +351,7 @@ jobs:
 
             These builds have no Apple or Microsoft certificate yet, so your system may warn before the first start. On a Mac, open System Settings, Privacy & Security and choose "Open Anyway". On Windows, choose "More info", then "Run anyway".
 
-            Versions from 1.5.0 on update themselves: Windows and Linux when you quit the app, Macs with a checked disk image that you open. Older versions have to be installed once by hand. The files named JAR-Compute are the same installers for the update of older versions.
+            The app updates itself. Mac versions up to 1.9.1 need this one last update by hand: open the disk image they show and drag the app into Applications. All versions before 1.5.0 have to be installed once by hand. The files named JAR-Compute are the same installers for the update of older versions.
 
             Don't dictate confidential information such as patient data. This is not a medical device.
           fail_on_unmatched_files: true

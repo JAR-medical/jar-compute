@@ -26,7 +26,7 @@ and sign in with your J.A.R. Medical account, or paste an API key.
 
 macOS asks for access to the microphone, and to Accessibility for inserting the text. The shortcuts work without Accessibility,
 and the text is then copied. Until the Mac app has an Apple Developer ID signature, macOS forgets the Accessibility switch with
-each update: press Allow on Home and switch JAR Auris on again.
+each update: press Allow on Home and switch JAR Auris on again. After an update in the background, the window opens to say so.
 On Wayland, your desktop asks once about the shortcuts and about using the keyboard. If it has no shortcuts for apps,
 create one in its keyboard settings with the command `jar-auris --dictate`, which starts and stops a dictation.
 
@@ -83,11 +83,16 @@ After restarting, use Settings → JAR Compute to check your access again.
 ## Updates
 
 The desktop app checks for signed updates at startup and every 30 minutes.
-Choose Settings → System → Check for updates or use the tray menu. Windows and Linux can restart and
-install from Settings, or install on full quit. On Mac, show the verified disk image in Finder and install it manually.
-Linux package installation may request system authorization. Versions before 1.5.0 need a one-time manual upgrade.
+It downloads them in the background and installs them by restarting itself while nobody uses the computer: after 2 minutes
+without keyboard or mouse, or 30 minutes if the window is open. It never does this during a dictation or transcription, or while
+JAR Compute runs. Quitting the app installs an update too, and so does Settings → System → Restart now.
+The Linux package (.deb) only installs on quit, because the system asks for the password. So does the AppImage on Wayland, which
+doesn't tell whether someone uses the computer.
+On a Mac, the app replaces itself after it checked the signed manifest, the checksum and the code signature. If it can't change
+its folder, or an update didn't work, it shows the disk image in Finder instead.
+Mac versions up to 1.9.1 need one last manual update, and all versions before 1.5.0 a one-time manual upgrade.
 
-People see “Version 1”. The number behind it (1.9.1) goes up with every update, because installed apps only accept a
+People see “Version 1”. The number behind it (1.9.2) goes up with every update, because installed apps only accept a
 higher one. To publish, raise it in `package.json`, `package-lock.json` and `mobile/ios/Support/Config.xcconfig`, and push the tag
 `v` + number. Until there are Apple and Windows certificates, add the tag to `UNSIGNED_TAGS` in the release workflow.
 

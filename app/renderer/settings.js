@@ -165,7 +165,7 @@ function updateRow() {
   const { status, enabled } = state.update;
   const ready = status.startsWith('Update ready');
   const busy = status.startsWith('Checking') || status.startsWith('Downloading');
-  const label = ready ? (state.platform === 'darwin' ? 'Show installer' : 'Restart and install') : 'Check for updates';
+  const label = ready ? (status.includes('Finder') ? 'Show installer' : 'Restart now') : 'Check for updates';
   const detail = h('span', { role: 'status' }, status);
   const button = h('button', { type: 'button', class: 'btn btn-dark', disabled: !enabled || busy,
     onclick: async () => {

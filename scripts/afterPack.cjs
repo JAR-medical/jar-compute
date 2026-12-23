@@ -39,7 +39,7 @@ exports.default = async function afterPack(context) {
   for (const folder of ['voice-helper', 'whisper']) {
     const dir = path.join(appPath, 'Contents', 'Resources', folder);
     for (const file of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
-      if (!path.extname(file)) execFileSync('codesign', ['--force', '--sign', '-', path.join(dir, file)], { stdio: 'inherit' });
+      if (['', '.node'].includes(path.extname(file))) execFileSync('codesign', ['--force', '--sign', '-', path.join(dir, file)], { stdio: 'inherit' });
     }
   }
   // Sign nested helpers/frameworks first, then the top-level .app bundle with entitlements

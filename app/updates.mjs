@@ -19,13 +19,14 @@ async function fetchManifest() {
   return JSON.parse(Buffer.concat(chunks).toString());
 }
 
-export function startUpdates(report) {
+/** ready() returns the version that can be installed without asking the user anything, or null. */
+export function startUpdates(report, { failedVersion = null } = {}) {
   if (!JAR_UPDATE_KEY) return null;
   const key = updateKey(JAR_UPDATE_KEY);
   if (process.platform === 'darwin') {
-    return startMacUpdates(report, async () =>
-      readUpdate(await fetchManifest(), key, 'darwin-' + process.arch, true),
-      { app, dialog, session, shell });
+    return startMacUpdates(report, async (diskImage) =>
+      readUpdate(await fetchManifest(), key, 'darwin-' + process.arch, diskImage),
+      { app, dialog, session, shell, failedVersion });
   }
   const autoUpdater = process.platform === 'linux' && process.env.APPIMAGE
     ? new AppImageUpdater() : systemUpdater;
@@ -48,12 +49,14 @@ export function startUpdates(report) {
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.setFeedURL({ provider: 'custom', updateProvider: SignedProvider });
+  // A .deb asks for the password. Wayland doesn't tell for how long nobody used the computer.
+  const onlyOnQuit = platform === 'deb' || (platform === 'linux' && process.env.XDG_SESSION_TYPE === 'wayland');
   let busy = false;
-  let ready = false;
-  autoUpdater.on('error', () => { ready = false; report('Update failed · retry later'); });
-  autoUpdater.on('update-downloaded', () => {
-    ready = true;
-    report('Update ready · installs on quit');
+  let ready = null;
+  autoUpdater.on('error', () => { ready = null; report('Update failed · retry later'); });
+  autoUpdater.on('update-downloaded', ({ version }) => {
+    ready = version;
+    report(onlyOnQuit ? 'Update ready · installs on quit' : 'Update ready · installs by itself');
   });
   async function check() {
     if (busy || ready) return;
@@ -77,9 +80,11 @@ export function startUpdates(report) {
   void check();
   return {
     check,
+    ready: () => (onlyOnQuit || ready === failedVersion ? null : ready),
     install() {
       if (!ready) return false;
-      autoUpdater.quitAndInstall(false, true);
+      app.releaseSingleInstanceLock(); // an AppImage starts the new version before this one is gone
+      autoUpdater.quitAndInstall(true, true);
       return true;
     },
     stop() {

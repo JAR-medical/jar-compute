@@ -242,6 +242,7 @@ await server?.close();
 const log = path.join(profile, 'JARCompute', 'app.log');
 const messages = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
 check(!messages.includes('UNCAUGHT'), 'The app has an uncaught error in its log');
+check(!messages.includes('can come to the front'), 'A click on the dictation bar brings the app to the front');
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 console.log(`[pages] ${fs.readdirSync(folder).length} pictures in ${folder}`);
 if (problems.length) {

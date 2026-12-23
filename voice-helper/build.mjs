@@ -22,6 +22,10 @@ if (process.platform === 'darwin') {
       '-framework', 'Cocoa', '-framework', 'ApplicationServices', '-framework', 'Carbon',
       '-o', path.join(bin, `jar-auris-mac-${arch}`), 'mac.m',
     ]);
+    run('clang', [
+      '-arch', clangArch, '-mmacosx-version-min=12.0', '-O2', '-Wall', '-Wextra', '-fobjc-arc', '-bundle',
+      '-undefined', 'dynamic_lookup', '-framework', 'Cocoa', '-o', path.join(bin, `panel-mac-${arch}.node`), 'panel.m',
+    ]);
   }
 } else if (process.platform === 'win32') {
   run('cl', [

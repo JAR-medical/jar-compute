@@ -11,6 +11,7 @@ import {
   ipcMain,
   nativeImage,
   nativeTheme,
+  powerMonitor,
   session,
   shell,
 } from 'electron';
@@ -18,6 +19,7 @@ import { AccountAccess, DEFAULT_COORDINATOR_URL, PRODUCTION_COORDINATOR } from '
 import { HostEngine, bundledWhisper } from './host-engine.mjs';
 import { registerAppImage, setAutostart } from './autostart.mjs';
 import { performCleanUninstall } from './uninstall.mjs';
+import { mayRestart, readRestart, writeRestart } from './update-restart.mjs';
 import { createVoice, windowColor } from './voice/index.mjs';
 import { portalUrl } from '../shared/supabase-auth.mjs';
 
@@ -219,9 +221,10 @@ function showWindow(open = null) {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  if (process.platform === 'darwin') app.focus({ steal: true }); // the dictation bar doesn't activate the app
 }
 
-function createWindow({ showWhenReady = true, page = null } = {}) {
+function createWindow({ showWhenReady = true, inactive = false, page = null } = {}) {
   const appIcon = nativeImage.createFromPath(path.join(assetsDir, 'icon.png'));
   mainWindow = new BrowserWindow({
     width: 1080,
@@ -244,6 +247,7 @@ function createWindow({ showWhenReady = true, page = null } = {}) {
   if (showWhenReady) {
     mainWindow.once('ready-to-show', () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
+        if (inactive) return mainWindow.showInactive();
         mainWindow.show();
         mainWindow.focus();
       }
@@ -360,7 +364,12 @@ app.whenReady().then(() => {
   if (wayland) registerAppImage(userDataDir, path.join(assetsDir, 'icon.png'));
 
   createAppMenu();
-  createWindow({ showWhenReady: !startedAtLogin || !voice.store.settings.onboarded });
+  const restartFile = path.join(userDataDir, 'update-restart.json');
+  const { restarted, failedVersion } = readRestart(restartFile, app.getVersion());
+  createWindow({
+    showWhenReady: !voice.store.settings.onboarded || (restarted ? restarted.show : !startedAtLogin),
+    inactive: Boolean(restarted?.background),
+  });
   voice.start();
   tray = new Tray(loadTrayIcon());
   tray.on('click', () => {
@@ -401,11 +410,35 @@ app.whenReady().then(() => {
   ipcMain.handle('jar:host-retest', (event) => (isModuleSender(event) ? hostEngine.retest() : null));
   ipcMain.handle('jar:host-options', (event, patch) => (isModuleSender(event) ? hostEngine.setOptions(patch) : null));
   ipcMain.handle('jar:open-portal', async (_e, section) => { await shell.openExternal(portalUrl(section)); });
+  async function restartForUpdate(how) {
+    const version = updates.ready();
+    if (version) writeRestart(restartFile, { version, access: voice.canInsert(), ...how });
+    return (await updates.install()) !== false;
+  }
+  /** Installs a downloaded update while nobody uses the app or the computer. */
+  function restartWhenIdle() {
+    if (isQuitting || !updates?.ready()) return;
+    const visible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible());
+    if (!mayRestart({
+      visible, onboarded: voice.store.settings.onboarded, busy: voice.isBusy(), computing: hostEngine.running,
+      otherWindows: Boolean(moduleWindow && !moduleWindow.isDestroyed()) || voice.scratchpadOpen(),
+      idleSeconds: powerMonitor.getSystemIdleTime(),
+    })) return;
+    appendAppLog(`Restarting for version ${updates.ready()}.`);
+    restartForUpdate({ show: visible, background: true }).catch((err) => appendAppLog(`Could not restart for the update: ${err.message}`));
+  }
+  setInterval(restartWhenIdle, 30 * 1000);
+  // macOS forgets the Accessibility switch with each unsigned build. Nobody saw the update, so Home has to say it.
+  if (restarted?.background && restarted.access) {
+    setTimeout(() => {
+      if (!voice.canInsert() && mainWindow && !mainWindow.isDestroyed()) mainWindow.showInactive();
+    }, 5000);
+  }
   ipcMain.handle('jar:update', async (event, install) => {
     if (event.sender !== mainWindow?.webContents || !updates) return false;
     if (install === true) {
       if (!updateStatus.startsWith('Update ready')) return false;
-      return (await updates.install()) !== false;
+      return restartForUpdate({ show: true, background: false });
     }
     await updates.check();
     return true;
@@ -419,7 +452,7 @@ app.whenReady().then(() => {
       updates = updater.startUpdates(status => {
         updateStatus = status;
         voice.pushState();
-      });
+      }, { failedVersion });
       voice.pushState();
     }).catch(() => {
       updateStatus = 'Updater unavailable';
