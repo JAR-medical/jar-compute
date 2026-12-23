@@ -28,9 +28,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          # GitHub often has no free Mac with an Apple chip. An Intel Mac builds the same package but
+          # can't start it: run smoke-test-packaged.mjs and smoke-test-pages.mjs on an Apple chip Mac.
+          - os: macos-15-intel
             platform: mac
             arch: arm64
+            cross: true
             dist_cmd: npx electron-builder --mac dmg zip --arm64
           - os: macos-15-intel
             platform: mac
@@ -198,12 +201,25 @@ jobs:
         if: github.ref_type == 'tag' && !contains(fromJSON(env.UNSIGNED_TAGS), github.ref_name) && matrix.platform == 'linux'
         run: ${{ matrix.dist_cmd }} --publish never
 
+      - name: Check the package for Macs with an Apple chip
+        if: matrix.cross
+        shell: bash
+        run: |
+          app="build/release/mac-arm64/JAR Auris.app"
+          for file in "$app/Contents/MacOS/JAR Auris" "$app/Contents/Resources/voice-helper/jar-auris-mac-arm64"; do
+            [ "$(lipo -archs "$file")" = arm64 ] || { echo "Not built for Apple chips: $file"; exit 1; }
+          done
+          codesign --verify --deep --strict "$app"
+          hdiutil verify -quiet build/release/JAR-Auris-macOS-arm64.dmg
+
       - name: Smoke-test packaged Voice client
+        if: ${{ !matrix.cross }}
         shell: bash
         run: node scripts/smoke-test-packaged.mjs
 
       # Like a person would: installs the .deb and opens the AppImage as it is.
       - name: Open every page of the packaged app
+        if: ${{ !matrix.cross }}
         shell: bash
         run: |
           if [ "${{ matrix.platform }}" = linux ]; then
@@ -229,6 +245,7 @@ jobs:
           }
 
       - name: Sign in, dictate and open the dashboard
+        if: ${{ !matrix.cross }}
         shell: bash
         run: ${{ matrix.platform == 'linux' && 'xvfb-run -a -s "-screen 0 1440x900x24" ' || '' }}node scripts/smoke-test-pages.mjs --source build/pictures/account
 
