@@ -73,14 +73,14 @@ class Driver : Instrumentation() {
         hear("Um, we meet at nine. New paragraph. Bring the camera.")
         wait("Recent dictations", 40_000)
         pause(800)
-        tap(wait("Notes"))
+        open("Notes", "New note")
         tap(wait("Dictate"))
         pause(1800)
         picture("app recording")
         tap(wait("Finish"))
         check("a note is dictated", until { editable()?.text?.toString() == "We meet at nine.\n\nBring the camera. " })
         picture("app note")
-        tap(wait("Home"))
+        open("Home", "Recent dictations")
         hear("", status = 500)
         tap(wait("Dictate"))
         pause(1500)
@@ -246,6 +246,15 @@ class Driver : Instrumentation() {
         var node: AccessibilityNodeInfo? = null
         if (!until(ms) { node = find(name); node != null }) error("“$name” is missing. Visible: ${all().mapNotNull { it.text ?: it.contentDescription }.take(60).toList()}")
         return node!!
+    }
+
+    /** The tabs move while Android's keyboard opens or closes, so a tap can miss them. */
+    private fun open(tab: String, shows: String) {
+        repeat(4) {
+            tap(wait(tab))
+            if (until(4_000) { find(shows) != null }) return
+        }
+        error("“$tab” doesn’t open")
     }
 
     private fun bounds(node: AccessibilityNodeInfo) = Rect().also(node::getBoundsInScreen)

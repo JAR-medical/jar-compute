@@ -124,7 +124,7 @@ test('on macOS the API key is saved in a private file without touching Apple Key
   await first.load();
   assert.deepEqual([first.get(), first.persistent], ['', true]);
   await first.set('jar_sk_mac_key');
-  assert.equal(fs.statSync(first.file).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(first.file).mode & 0o777, 0o600); // Windows has no such modes
   const reloaded = new SecretFile(dir, forbidden, 'darwin');
   await reloaded.load();
   assert.equal(reloaded.get(), 'jar_sk_mac_key');
