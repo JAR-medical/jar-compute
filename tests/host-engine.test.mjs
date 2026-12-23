@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -412,6 +413,29 @@ test('"Run Self-Test" works again after a failure and never leaves the host stuc
   engine.resume();
   assert.equal(engine.phase, 'idle');
   assert.equal(engine.transcription.ready, true);
+});
+
+test('a server that goes silent is asked again, before the answer and in the middle of it', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-dl-stall-'));
+  const bytes = crypto.randomBytes(100_000);
+  const asked = [];
+  const server = http.createServer((req, res) => {
+    asked.push(req.headers.range || 'all');
+    if (asked.length === 1) return; // no answer at all
+    const from = Number(/bytes=(\d+)-/.exec(req.headers.range || '')?.[1] || 0);
+    res.writeHead(from ? 206 : 200, { 'content-length': bytes.length - from, ...(from && { 'content-range': `bytes ${from}-${bytes.length - 1}/${bytes.length}` }) });
+    if (asked.length === 2) res.write(bytes.subarray(0, 30_000));
+    else res.end(bytes.subarray(from));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const get = (extra) => downloadVerifiedFile({
+    url: 'https://example.com/m.bin', destPath: path.join(dir, 'm.bin'), expectedSha256: sha256Hex(bytes), retryDelayMs: 1, stallMs: 300,
+    fetchImpl: (_url, options) => fetch(`http://127.0.0.1:${server.address().port}/`, options), ...extra,
+  });
+  await get();
+  assert.deepEqual(asked, ['all', 'all', 'bytes=30000-']);
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'm.bin')), bytes);
 });
 
 test('pausing during the download and resuming finishes the set-up, and an error can be repeated', posix, async (t) => {

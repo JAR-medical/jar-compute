@@ -106,6 +106,8 @@ const engine = new HostEngine({
   whisper: bundledWhisper({ resourcesPath: resDir, packaged: true }),
   fetchImpl: async (url, options) => (String(url).startsWith('https://huggingface.co/') ? fetch(url, options) : new Response(null, { status: 204 })),
 });
+let step = ''; // shown when the check fails or takes too long
+engine.onChange = ({ detail }) => { if (detail !== step) console.error('[compute]', step = detail); };
 const { selfTest, transcription } = await engine.activate();
 engine.stop();
 fs.rmSync(dataDir, { recursive: true, force: true });

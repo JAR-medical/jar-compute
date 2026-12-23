@@ -135,8 +135,9 @@ export async function hashFileSha256(filePath) {
 }
 
 const DOWNLOAD_ATTEMPTS = 5;
+const DOWNLOAD_STALL_MS = 30_000; // without this, a silent server would hold the download for five minutes
 
-export async function downloadVerifiedFile({ url, destPath, expectedSha256, fetchImpl = globalThis.fetch, signal, onProgress, retryDelayMs = 3000 }) {
+export async function downloadVerifiedFile({ url, destPath, expectedSha256, fetchImpl = globalThis.fetch, signal, onProgress, retryDelayMs = 3000, stallMs = DOWNLOAD_STALL_MS }) {
   if (!url || !url.startsWith('https://')) {
     throw new Error('Only HTTPS URLs are permitted for verified downloads');
   }
@@ -164,7 +165,7 @@ export async function downloadVerifiedFile({ url, destPath, expectedSha256, fetc
   const partPath = `${destPath}.part`;
   for (let attempt = 1; ; attempt++) {
     try {
-      await downloadRest({ url, partPath, fetchImpl, signal, onProgress });
+      await downloadRest({ url, partPath, fetchImpl, signal, onProgress, stallMs });
       break;
     } catch (err) {
       if (signal?.aborted) throw new Error('Download aborted');
@@ -183,7 +184,17 @@ export async function downloadVerifiedFile({ url, destPath, expectedSha256, fetc
   return { path: destPath, cached: false, sha256: actualHash };
 }
 
-async function downloadRest({ url, partPath, fetchImpl, signal, onProgress }) {
+async function downloadRest({ url, partPath, fetchImpl, signal, onProgress, stallMs }) {
+  const stall = new AbortController();
+  const timer = setTimeout(() => stall.abort(new Error('The server stopped sending')), stallMs);
+  try {
+    await receive({ url, partPath, fetchImpl, onProgress, signal: signal ? AbortSignal.any([signal, stall.signal]) : stall.signal, alive: () => timer.refresh() });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function receive({ url, partPath, fetchImpl, signal, onProgress, alive }) {
   let done = fs.existsSync(partPath) ? fs.statSync(partPath).size : 0;
   const res = await fetchImpl(url, {
     method: 'GET', redirect: 'follow', credentials: 'omit', signal, headers: done ? { Range: `bytes=${done}-` } : {},
@@ -201,6 +212,7 @@ async function downloadRest({ url, partPath, fetchImpl, signal, onProgress }) {
   const out = await fs.promises.open(partPath, done ? 'a' : 'w', 0o600);
   try {
     for await (const chunk of res.body) {
+      alive();
       if (signal?.aborted) throw new Error('Download aborted');
       await out.writeFile(chunk);
       done += chunk.length;
