@@ -1045,7 +1045,9 @@ Notes
       async useKey({ key }) {
         const clean2 = String(key || "").trim();
         if (!/^\S{16,200}$/.test(clean2)) throw new Error("That doesn’t look like an API key.");
-        await api.checkKey(clean2);
+        await api.checkKey(clean2).catch((err) => {
+          throw err.code === "bad-key" ? new Error("This API key isn’t valid. Check that you copied all of it, and that it wasn’t revoked.") : err;
+        });
         access?.clear();
         await session.end();
         await secret.set(clean2);

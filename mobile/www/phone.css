@@ -1680,6 +1680,9 @@ form.block .input {
 .dialog-body > p {
   margin-top: 8px;
 }
+.dialog-body > p + .input {
+  margin-top: 14px;
+}
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
@@ -2755,6 +2758,9 @@ body:has(#notice:not([hidden])) .toast {
 .ob-help summary {
   color: var(--accent);
   font-weight: 550;
+}
+.ob-help p {
+  margin-top: 8px;
 }
 .ob-help .btn {
   margin-top: 10px;

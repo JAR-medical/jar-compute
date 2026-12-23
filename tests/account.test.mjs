@@ -74,6 +74,19 @@ test('revoking the key of this device signs it out', async (t) => {
   assert.deepEqual([secret.get(), session.saved, store.data.account, state.refresh.size], ['', null, null, 0]);
 });
 
+test('a pasted key is only kept if the service accepts it', async (t) => {
+  const { state, store, secret, calls } = await setUp(t);
+  const key = `jar_sk_${'a'.repeat(64)}`;
+  state.status = 401;
+  await assert.rejects(calls.useKey({ key }), /isn’t valid/);
+  assert.equal(secret.get(), '');
+  assert.equal(store.data.account, null);
+  state.status = 200;
+  await calls.useKey({ key: ` ${key}\n` });
+  assert.equal(secret.get(), key);
+  assert.equal(store.data.account.source, 'key');
+});
+
 test('an expired session is renewed once, also when several requests need it', async (t) => {
   const { state, session, calls, later } = await setUp(t);
   await signIn(calls);

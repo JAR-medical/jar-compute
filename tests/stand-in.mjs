@@ -121,7 +121,7 @@ export async function startStandIn({ port = 0, demo = false } = {}) {
       const out = account(req.method, url, body, token);
       return Number.isInteger(out?.status) && 'body' in out ? send(out.status, out.body) : send(out === null ? 204 : 200, out);
     }
-    if (!token.startsWith('jar_sk_')) return send(401, { error: 'Unauthorized' });
+    if (!token.startsWith('jar_sk_') || state.status === 401) return send(401, { error: 'Unauthorized' });
     if (url.pathname === '/v1/audio/warmup') return send(200, { ok: true });
     if (url.pathname === '/v1/usage' && !state.usageMissing) {
       const from = isoDay(Number(url.searchParams.get('days')) - 1);

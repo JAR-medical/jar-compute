@@ -144,7 +144,7 @@ const SECTIONS = {
     updateRow(),
     h('h4', {}, 'App'),
     group(
-      setting('Appearance', '', h('select', { class: 'select', 'aria-label': 'Appearance', value: state.settings.theme, onchange: (e) => save({ theme: e.target.value }) },
+      setting('Appearance', state.settings.theme === 'system' ? 'Switches between light and dark together with your system.' : '', h('select', { class: 'select', 'aria-label': 'Appearance', value: state.settings.theme, onchange: (e) => save({ theme: e.target.value }) },
         [['system', 'Like the system'], ['light', 'Light'], ['dark', 'Dark']].map(([value, label]) => h('option', { value }, label)))),
       switchFor(state, 'launchAtLogin', 'Open at login', 'Starts quietly in the menu bar or system tray.'),
       switchFor(state, 'showBar', 'Always show the dictation bar', 'Otherwise it only appears while you dictate.'),

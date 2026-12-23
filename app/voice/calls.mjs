@@ -66,7 +66,9 @@ export function createCalls({ store, api, controller, secret, session, access, b
     async useKey({ key }) {
       const clean = String(key || '').trim();
       if (!/^\S{16,200}$/.test(clean)) throw new Error('That doesn’t look like an API key.');
-      await api.checkKey(clean);
+      await api.checkKey(clean).catch((err) => {
+        throw err.code === 'bad-key' ? new Error('This API key isn’t valid. Check that you copied all of it, and that it wasn’t revoked.') : err;
+      });
       access?.clear();
       await session.end(); // the key may belong to another account
       await secret.set(clean);

@@ -35,12 +35,14 @@ const devAccountServer = () => (process.env.JAR_ACCOUNT_URL ? { url: process.env
 const FILE_KINDS = { csv: 'Table (CSV)', md: 'Markdown', txt: 'Text', json: 'Backup', pdf: 'PDF' };
 /** Behind the pages until they are drawn. The same colours as in hub.css. */
 export const windowColor = () => (nativeTheme.shouldUseDarkColors ? '#171614' : '#f4f1ea');
+const scratchpadColor = () => (nativeTheme.shouldUseDarkColors ? '#1f1e1b' : '#fffdf8');
 
 /** Dictation for the whole computer: global shortcuts, dictation bar, transcription and paste. */
 export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdate, wayland = false, log, getHub, showHub, applyAutostart, onChange }) {
   const dir = path.join(userDataDir, 'voice');
   const store = new VoiceStore(dir);
   nativeTheme.themeSource = store.settings.theme;
+  nativeTheme.on('updated', () => { if (scratchpad && !scratchpad.isDestroyed()) scratchpad.setBackgroundColor(scratchpadColor()); });
   const secret = new SecretFile(dir, safeStorage);
   const sessionSecret = new SecretFile(dir, safeStorage, platform, 'session.bin');
   const accountSession = new AccountSession({ secret: sessionSecret, ...(app.isPackaged ? {} : devAccountServer()) });
@@ -268,7 +270,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
     scratchpad = new BrowserWindow({
       width: 400, height: 460, minWidth: 300, minHeight: 260,
       x: workArea.x + workArea.width - 430, y: workArea.y + workArea.height - 560,
-      title: 'Scratchpad', alwaysOnTop: true, fullscreenable: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1e1b' : '#fffdf8', show: false,
+      title: 'Scratchpad', alwaysOnTop: true, fullscreenable: false, backgroundColor: scratchpadColor(), show: false,
       ...(isMac ? { titleBarStyle: 'hiddenInset' } : { autoHideMenuBar: true }),
       webPreferences: {
         preload: path.join(rendererDir, '..', 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true,

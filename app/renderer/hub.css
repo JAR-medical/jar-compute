@@ -459,6 +459,7 @@ form.block .input { max-width: 420px; }
 .dialog::backdrop { background: rgb(32 29 20 / 0.36); }
 .dialog-body { width: 440px; max-width: 100%; padding: 24px; }
 .dialog-body > p { margin-top: 8px; }
+.dialog-body > p + .input { margin-top: 14px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
 .error { color: var(--danger); margin-top: 10px; min-height: 21px; }
 

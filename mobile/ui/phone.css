@@ -181,6 +181,7 @@ body:has(#notice:not([hidden])) .toast { bottom: calc(216px + env(safe-area-inse
 .ob-list li::before { content: counter(step); flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 14px; font-weight: 650; }
 .ob-help { margin-top: 16px; }
 .ob-help summary { color: var(--accent); font-weight: 550; }
+.ob-help p { margin-top: 8px; }
 .ob-help .btn { margin-top: 10px; }
 .ob-chat { margin-top: 18px; padding: 16px; border-radius: 16px; background: var(--cream); border: 1px solid var(--cream-line); }
 .ob-chat .bubble { background: var(--sheet); }

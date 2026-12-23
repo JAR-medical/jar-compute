@@ -196,6 +196,9 @@
       ],
       "syncDesktopName": true
     },
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
     "deb": {
       "fpm": ["--conflicts=jar-compute", "--replaces=jar-compute", "--provides=jar-compute"]
     },

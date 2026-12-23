@@ -1165,7 +1165,7 @@ ${bullet ? "•" : "☐"} `;
     }));
     return columns(points, [{ unit: words }], { label: "Words per day" });
   }
-  var weeksShown = () => innerWidth < 600 ? 20 : 40;
+  var weeksShown = () => innerWidth < 600 ? 20 : innerWidth < 920 ? 34 : 40;
   function calendar(days) {
     const today = /* @__PURE__ */ new Date();
     today.setHours(12, 0, 0, 0);
@@ -1204,8 +1204,13 @@ ${bullet ? "•" : "☐"} `;
     duration(days[d].ms)
   ]));
   var asTable = false;
+  var drawn = null;
+  window.addEventListener("resize", () => {
+    if (drawn && drawn.weeks !== weeksShown()) renderInsights(...drawn.with);
+  });
   function renderInsights(root, s, where) {
     hideTip();
+    drawn = { weeks: weeksShown(), with: [root, s, where] };
     const saved = Math.max(0, s.words / TYPING_WPM * 6e4 - s.ms);
     const jar = s.backends["jar-compute"] || 0;
     const cloud = s.requests - jar;
@@ -2516,10 +2521,11 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
     ready: () => state2.permissions.microphone === "granted",
     body: () => {
       const denied = state2.permissions.microphone === "denied";
+      const granted = state2.permissions.microphone === "granted";
       return [
         h("h1", {}, "Let it hear you"),
         h("p", { class: "soft" }, "The microphone is only on while you are dictating."),
-        check(state2.permissions.microphone === "granted", "Microphone", denied ? "Access is off. Turn it on in the settings of this app." : "Your phone asks you once.", button(denied ? "Open settings" : "Allow", ask("microphone")))
+        check(granted, "Microphone", granted ? "Allowed" : denied ? "Access is off. Turn it on in the settings of this app." : "Your phone asks you once.", button(denied ? "Open settings" : "Allow", ask("microphone")))
       ];
     }
   };

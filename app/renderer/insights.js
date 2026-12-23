@@ -20,7 +20,7 @@ function dailyColumns(days) {
   return columns(points, [{ unit: words }], { label: 'Words per day' });
 }
 
-const weeksShown = () => (innerWidth < 600 ? 20 : 40);
+const weeksShown = () => (innerWidth < 600 ? 20 : innerWidth < 920 ? 34 : 40);
 
 function calendar(days) {
   const today = new Date();
@@ -56,10 +56,13 @@ const table = (days) => dataTable(['Day', 'Words', 'Dictations', 'Spoken'], Obje
   new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }), number(days[d].words), number(days[d].count), duration(days[d].ms)]));
 
 let asTable = false;
+let drawn = null;
+window.addEventListener('resize', () => { if (drawn && drawn.weeks !== weeksShown()) renderInsights(...drawn.with); });
 
 /** where: { device: 'this computer', apps: whether the app is known, head: optional heading } */
 export function renderInsights(root, s, where) {
   hideTip();
+  drawn = { weeks: weeksShown(), with: [root, s, where] };
   const saved = Math.max(0, (s.words / TYPING_WPM) * 60000 - s.ms);
   const jar = s.backends['jar-compute'] || 0;
   const cloud = s.requests - jar;

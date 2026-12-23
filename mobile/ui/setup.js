@@ -28,8 +28,9 @@ const microphone = {
   ready: () => state.permissions.microphone === 'granted',
   body: () => {
     const denied = state.permissions.microphone === 'denied';
+    const granted = state.permissions.microphone === 'granted';
     return [h('h1', {}, 'Let it hear you'), h('p', { class: 'soft' }, 'The microphone is only on while you are dictating.'),
-      check(state.permissions.microphone === 'granted', 'Microphone', denied ? 'Access is off. Turn it on in the settings of this app.' : 'Your phone asks you once.', button(denied ? 'Open settings' : 'Allow', ask('microphone')))];
+      check(granted, 'Microphone', granted ? 'Allowed' : denied ? 'Access is off. Turn it on in the settings of this app.' : 'Your phone asks you once.', button(denied ? 'Open settings' : 'Allow', ask('microphone')))];
   },
 };
 

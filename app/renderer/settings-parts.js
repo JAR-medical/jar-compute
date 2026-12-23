@@ -38,7 +38,7 @@ export function chooseLanguages(from, done = () => {}) {
     type: 'button', 'aria-pressed': String(chosen.has(c)), onclick: () => { if (!chosen.delete(c)) chosen.add(c); draw(); },
   }, languageName(c), chosen.has(c) && icon('check', 16))));
   draw();
-  openDialog((close) => h('div', { class: 'dialog-body', }, h('h2', {}, 'Languages you speak'),
+  openDialog((close) => h('div', { class: 'dialog-body' }, h('h2', {}, 'Languages you speak'),
     h('p', { class: 'soft' }, 'Choose only the ones you dictate in. With none selected, the language is detected each time.'),
     h('input', { type: 'search', class: 'input', placeholder: 'Search', 'aria-label': 'Search languages', oninput: (e) => { q = e.target.value.toLowerCase(); draw(); } }),
     list,
