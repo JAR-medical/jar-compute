@@ -501,7 +501,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
 
   return {
     pushState, canOpenModule: () => snapshot().access === 'approved',
-    store, controller, openSettings, openScratchpad,
+    store, controller, openSettings, openScratchpad, signOut: calls.signOut,
     start() {
       createBar();
       applyShortcuts();

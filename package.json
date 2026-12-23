@@ -1,8 +1,8 @@
 {
   "name": "jar-auris",
   "productName": "JAR Auris",
-  "version": "1.8.1",
-  "description": "JAR Auris dictation with optional account features",
+  "version": "1.9.0",
+  "description": "Voice dictation and notes for every app",
   "author": "J.A.R. Medical <kontakt@jar-medical.tech>",
   "license": "MIT",
   "main": "app/main.mjs",

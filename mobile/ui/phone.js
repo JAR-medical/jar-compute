@@ -1,7 +1,7 @@
 /** The app on phones: the shared pages with tabs, one settings page, setup and the dictation button. */
 import './bridge.js';
 import { dashboard, dictionary, home, insights, notes, setUpPages, snippets, style, updatePages } from '../../app/renderer/pages.js';
-import { accountSettings, chooseLanguages, group, languageSummary, privacySettings, save, setting, switchFor, textSettings } from '../../app/renderer/settings-parts.js';
+import { accountSettings, chooseLanguages, group, languageSummary, privacySettings, save, setting, switchFor, textSettings, versionName } from '../../app/renderer/settings-parts.js';
 import { $, h, icon, iconButton, voice } from '../../app/renderer/ui.js';
 import { setUpRecorder } from './recorder.js';
 import { startSetup } from './setup.js';
@@ -78,7 +78,7 @@ const settings = {
       question('Words are recognised wrongly', 'Add them to the Dictionary, and choose your languages above. A single language is recognised more reliably than automatic detection.'),
       question('A dictation failed', 'The recording stays on this phone. Open Home and tap Retry.'),
       question('How do I get my notes onto another device?', 'Settings, On this device, Backup. The file contains your notes, dictionary, snippets and history. Restore it on the other phone or computer.'),
-      h('div', { class: 'row foot' }, button('Run setup again', () => startSetup(state, () => go('home'))), h('span', { class: 'muted small' }, `Version ${state.version}`))]);
+      h('div', { class: 'row foot' }, button('Run setup again', () => startSetup(state, () => go('home'))), h('span', { class: 'muted small' }, versionName(state)))]);
   },
 };
 

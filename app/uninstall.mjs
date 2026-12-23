@@ -4,23 +4,9 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { appImageLauncher, setAutostart } from './autostart.mjs';
 
-/**
- * Cleanly uninstalls JAR Auris from the user's machine:
- *   1. Stops & kills any active sandboxed worker process
- *   2. Removes OS login autostart entry
- *   3. Deletes the isolated sandbox directory and local app data/config
- *   4. Triggers native OS app removal (Windows NSIS uninstaller / macOS Trash / Linux AppImage cleanup)
- */
-export async function performCleanUninstall({ electronApp, shell, supervisor, userDataDir }) {
-  // 1. Stop worker & wipe active sandbox
-  if (supervisor) {
-    await supervisor.destroy();
-  }
-
-  // 2. Remove autostart cleanly
+/** Removes the login entry and all local data, then the app itself in the way each system does it. */
+export async function performCleanUninstall({ electronApp, shell, userDataDir }) {
   setAutostart(electronApp, false);
-
-  // 3. Delete all local config, logs, and isolated sandbox directories
   try {
     fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   } catch {}
@@ -33,9 +19,9 @@ export async function performCleanUninstall({ electronApp, shell, supervisor, us
     if (fs.existsSync(uninstaller)) {
       const child = spawn(uninstaller, [], { detached: true, stdio: 'ignore' });
       child.unref();
-      actions.push('Launched Windows uninstaller.');
+      actions.push('The Windows uninstaller opens next and removes the app.');
     } else {
-      actions.push('Removed autostart and local sandbox data.');
+      actions.push('To remove the app itself, open Settings, Apps in Windows.');
     }
   } else if (process.platform === 'darwin') {
     const marker = '.app/Contents/MacOS/';
@@ -48,14 +34,14 @@ export async function performCleanUninstall({ electronApp, shell, supervisor, us
       if (inApps && shell && typeof shell.trashItem === 'function') {
         try {
           await shell.trashItem(appBundle);
-          actions.push(`Moved ${path.basename(appBundle)} to Trash.`);
+          actions.push('The app is in the Trash.');
         } catch {
           shell.showItemInFolder(appBundle);
-          actions.push(`Revealed ${path.basename(appBundle)} in Finder so you can drag it to Trash.`);
+          actions.push(`Drag ${path.basename(appBundle)} from the Finder window to the Trash.`);
         }
       } else if (shell) {
         shell.showItemInFolder(appBundle);
-        actions.push(`Revealed ${path.basename(appBundle)} in Finder.`);
+        actions.push(`Drag ${path.basename(appBundle)} from the Finder window to the Trash.`);
       }
     }
   } else if (process.platform === 'linux') {
@@ -69,12 +55,12 @@ export async function performCleanUninstall({ electronApp, shell, supervisor, us
     if (process.env.APPIMAGE && fs.existsSync(process.env.APPIMAGE)) {
       try {
         await shell.trashItem(process.env.APPIMAGE);
-        actions.push('Moved AppImage to Trash.');
+        actions.push('The app is in the Trash.');
       } catch {
         actions.push(`You can now delete ${process.env.APPIMAGE}.`);
       }
     } else {
-      actions.push('Autostart and sandbox data removed. If installed via .deb, run: sudo apt remove jar-auris');
+      actions.push('To remove the app itself, run: sudo apt remove jar-auris');
     }
   }
 

@@ -3,6 +3,8 @@ import { attempt, confirmDialog, h, icon, openDialog, pickFile, plural, toast, t
 
 export const setting = (title, text, ...end) => h('div', { class: 'setting' }, h('div', {}, h('strong', {}, title), text && h('small', {}, text)), h('div', { class: 'end' }, end));
 export const group = (...rows) => h('div', { class: 'group' }, rows);
+/** People know the first number, support needs the whole one. */
+export const versionName = (from) => `Version ${from.version.split('.')[0]} (${from.version})`;
 export const save = (patch) => attempt('settings', patch);
 export const switchFor = (from, key, title, text) => setting(title, text, toggle(title, from.settings[key], (on) => save({ [key]: on })));
 const onPhone = (from) => from.platform === 'ios' || from.platform === 'android';
@@ -90,7 +92,7 @@ export function signInForm(done = () => {}) {
     root.replaceChildren(byKey
       ? h('form', { onsubmit: submit('useKey', (f) => ({ key: f.get('key') })) },
         h('label', { class: 'field' }, h('span', {}, 'API key'), h('input', { class: 'input', name: 'key', type: 'password', autocomplete: 'off', required: true, placeholder: 'jar_sk_…' }),
-          h('small', {}, 'Create one on jar-medical.tech, for example if you sign in there with Google.')),
+          h('small', {}, 'Create one in your dashboard at jar-medical.tech.')),
         error, h('button', { type: 'submit', class: 'btn btn-dark' }, 'Use this key'), links(swap, portal('signin', 'Open jar-medical.tech')))
       : h('form', { onsubmit: submit('signIn', (f) => ({ email: f.get('email'), password: f.get('password') })) },
         voice.cancelLogin && h('div', { class: 'row' }, social('Google'), social('GitHub')),

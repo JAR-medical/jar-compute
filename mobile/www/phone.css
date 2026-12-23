@@ -197,6 +197,7 @@ button {
 }
 .brand img {
   border-radius: 7px;
+  box-shadow: 0 0 0 1px var(--line);
 }
 #nav {
   display: grid;
@@ -2066,6 +2067,11 @@ form.block .input {
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
+  }
+  .progress-bar.busy i {
+    width: 100% !important;
+    opacity: 0.5;
+    animation: none;
   }
 }
 

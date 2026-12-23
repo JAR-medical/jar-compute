@@ -1,6 +1,6 @@
 /** Settings window on computers, plus the controls that the setup shares with it. */
 import { Meter, Recorder } from './audio.js';
-import { accountSettings, chooseLanguages, group, languageSummary, privacySettings, save, setting, switchFor, textSettings } from './settings-parts.js';
+import { accountSettings, chooseLanguages, group, languageSummary, privacySettings, save, setting, switchFor, textSettings, versionName } from './settings-parts.js';
 import { $, attempt, h, icon, iconButton, keycaps, openDialog, voice } from './ui.js';
 
 let state = null;
@@ -175,7 +175,7 @@ function updateRow() {
       } catch { detail.textContent = 'Update failed. Try again.'; }
       finally { button.disabled = false; }
     } }, label);
-  return group(setting('Version ' + state.version, detail, button));
+  return group(setting(versionName(state), detail, button));
 }
 
 /** Compute is only for accounts that an administrator approved. */
@@ -281,7 +281,7 @@ export function openSettings(from, name = 'general') {
   if (!$('settings')) {
     const dialog = openDialog(() => h('div', { class: 'settings-grid' },
       h('div', { class: 'settings-nav' }, h('h3', {}, 'Settings'), settingsTab('general'), settingsTab('system'), h('h3', {}, 'Account'), settingsTab('account'), settingsTab('compute'), settingsTab('privacy'),
-        h('footer', {}, `Version ${state.version}`)),
+        h('footer', {}, versionName(state))),
       h('div', { class: 'settings-pane' })), { className: 'settings' });
     dialog.id = 'settings';
   }

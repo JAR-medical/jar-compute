@@ -90,11 +90,10 @@ function loadTrayIcon() {
 async function promptAndUninstall() {
   const res = await dialog.showMessageBox(mainWindow || undefined, {
     type: 'warning',
-    title: 'Uninstall JAR Auris',
+    title: 'JAR Auris',
     message: 'Remove JAR Auris from this computer?',
-    detail:
-      'This deletes your dictation history, dictionary, snippets and notes, disables login autostart, deletes local settings, and removes the app.',
-    buttons: ['Cancel', 'Uninstall JAR Auris'],
+    detail: 'Your notes, history, dictionary, snippets and settings on this computer are deleted too. To keep them, cancel and make a backup under Settings, Data and privacy.',
+    buttons: ['Cancel', 'Uninstall'],
     defaultId: 0,
     cancelId: 0,
   });
@@ -105,6 +104,8 @@ async function promptAndUninstall() {
   hostEngine?.stop();
   access.clear();
   updates?.stop();
+  // The key of this computer would keep its place in the plan. Offline, the app goes without it.
+  await Promise.race([voice.signOut().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 5000))]);
   await voice.destroy(); // its files are deleted next
   const outcome = await performCleanUninstall({
     electronApp: app,
@@ -115,8 +116,8 @@ async function promptAndUninstall() {
   if (outcome.actions?.length) {
     await dialog.showMessageBox({
       type: 'info',
-      title: 'JAR Auris Uninstalled',
-      message: 'JAR Auris has been cleaned up.',
+      title: 'JAR Auris',
+      message: 'Your data on this computer was deleted.',
       detail: outcome.actions.join('\n'),
       buttons: ['OK'],
     });
@@ -272,6 +273,7 @@ const staysInBackground = () => voice.store.settings.onboarded;
 /** macOS needs the Edit menu for copy and paste. Elsewhere the menu bar would only take up space. */
 function createAppMenu() {
   if (process.platform !== 'darwin') return Menu.setApplicationMenu(null);
+  app.setAboutPanelOptions({ applicationVersion: app.getVersion().split('.')[0], version: app.getVersion(), copyright: 'J.A.R. Medical, jar-medical.tech' });
   const pages = ['Home', 'Notes', 'Insights', 'Dictionary', 'Snippets', 'Style', 'Dashboard'];
   return Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: app.name, submenu: [

@@ -133,7 +133,7 @@ button { cursor: pointer; }
 .side { width: 212px; flex: none; display: flex; flex-direction: column; padding: 14px 10px 12px; -webkit-app-region: drag; }
 [data-platform="darwin"] .side { padding-top: 48px; }
 .brand { display: flex; align-items: center; gap: 9px; padding: 2px 8px 16px; font-size: 15px; letter-spacing: -0.01em; }
-.brand img { border-radius: 7px; }
+.brand img { border-radius: 7px; box-shadow: 0 0 0 1px var(--line); }
 #nav { display: grid; gap: 2px; }
 .side-foot { margin-top: auto; display: grid; gap: 2px; }
 .nav-sep { height: 1px; background: var(--line-strong); margin: 9px 10px; opacity: 0.7; }
@@ -537,4 +537,7 @@ form.block .input { max-width: 420px; }
   .tiles:not(.tiles--three), .plans { grid-template-columns: repeat(2, 1fr); }
   .settings-grid { grid-template-columns: 172px 1fr; }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+  .progress-bar.busy i { width: 100% !important; opacity: 0.5; animation: none; }
+}

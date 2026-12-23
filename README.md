@@ -1,10 +1,11 @@
-# JAR Auris preview
+# JAR Auris
 
-Voice dictation for every app on macOS, Windows and Linux. Hold a key, speak, let go, and the text appears where
-your cursor is. Speech is transcribed by the J.A.R. Medical transcription API. No language model rewrites your words.
+Voice dictation for every app on macOS, Windows and Linux, with notes and your J.A.R. Medical dashboard. Hold a key,
+speak, let go, and the text appears where your cursor is. Speech is transcribed by the J.A.R. Medical transcription API.
+No language model rewrites your words.
 
 Download the installer for your system from [GitHub Releases](https://github.com/JAR-medical/jar-compute/releases)
-and sign in with your J.A.R. Medical account, or paste an API key. Dictation needs version 1.6.0 or later.
+and sign in with your J.A.R. Medical account, or paste an API key.
 
 > Recordings are sent to the J.A.R. Medical transcription service, which can store the audio and the text.
 > Don't dictate confidential information such as patient data. This is not a medical device.
@@ -18,10 +19,10 @@ and sign in with your J.A.R. Medical account, or paste an API key. Dictation nee
 | Paste the last dictation | `⌃` `⌘` `V` | `Alt` `Shift` `Z` | `Alt` `Shift` `Z` | `Ctrl` `Super` `V` |
 | Scratchpad | `⌥` `S` | `Alt` `Win` `S` | `Ctrl` `Alt` `N` | `Ctrl` `Super` `N` |
 
-- History with search, corrections and export, plus statistics and API usage under Insights.
-- A dictionary for names, snippets for text you often need, and a writing style for each kind of app.
-- Filler words are removed, and “new line”, “new paragraph” and optionally “press enter” work as commands.
-- History, dictionary, snippets and notes stay on your computer.
+- History with search, corrections and export, plus statistics under Insights.
+- A dictionary for names, snippets for text you often need (with `{date}` and `{time}`), and a writing style for each kind of app.
+- Filler words are removed, and “new line”, “new paragraph”, “bullet point”, “checkbox” and optionally “press enter” work as commands.
+- History, dictionary, snippets and notes stay on your computer. Settings → Data and privacy makes a backup and restores it.
 
 macOS asks for access to the microphone, and to Accessibility for inserting the text. The shortcuts work without Accessibility,
 and the text is then copied. Until the Mac app has an Apple Developer ID signature, macOS forgets the Accessibility switch with
@@ -29,10 +30,22 @@ each update: press Allow on Home and switch JAR Auris on again.
 On Wayland, your desktop asks once about the shortcuts and about using the keyboard. If it has no shortcuts for apps,
 create one in its keyboard settings with the command `jar-auris --dictate`, which starts and stops a dictation.
 
+## Notes
+
+Notes have titles, `#tags`, lists, checklists and templates. Dictate into them, search them, pin them, and find deleted ones in the
+trash for 30 days. A recording becomes a note when you open the file or drop it on the page. Notes can be exported as PDF,
+Markdown or text, one by one or all together, and text files can be imported. The Scratchpad opens the same notes in a small window.
+
+## Dashboard
+
+The dashboard from [dashboard.jar-medical.tech](https://dashboard.jar-medical.tech/) inside the app: requests, audio and errors per day,
+split by device and API key, the minutes left, API keys, plan and profile. It needs a sign-in with a J.A.R. Medical account. With only
+an API key, the app shows the usage of that account.
+
 ## iPhone and Android
 
-JAR Auris is the dictation part as a phone app, without compute: the same history, dictionary, snippets, styles,
-notes and insights, and dictation in other apps.
+JAR Auris as a phone app, without compute: the same history, dictionary, snippets, styles, notes, insights and
+dashboard, and dictation in other apps.
 
 - **iPhone (iOS 17 or later):** a keyboard with a dictation key. Add it in the settings of iOS and allow full access,
   which it needs for the microphone and to reach the transcription service. If iOS doesn't let the keyboard record,
@@ -41,7 +54,7 @@ notes and insights, and dictation in other apps.
   you speak. Drag it to another place, or to the bottom to hide it for 10 minutes. It is an accessibility service,
   because only those can write into other apps, and it leaves password and number fields alone.
 
-There is no store release yet. To install the apps yourself:
+The apps aren’t in the stores. To install them yourself:
 
 - **iPhone:** you need a Mac with a recent Xcode (tested with 27.3). Create `mobile/ios/Support/Local.xcconfig` as described in
   `Config.xcconfig` next to it, open `mobile/ios/JARVoice.xcodeproj`, connect the iPhone and press Run.
@@ -52,7 +65,7 @@ There is no store release yet. To install the apps yourself:
 
 ## Compute
 
-The installer opens JAR Auris in preview. An API key only connects dictation.
+Compute is separate from dictation and stays off until you activate it. An API key only connects dictation.
 Signing in with a confirmed JAR Medical account requests administrator review.
 The JAR Compute tab appears only after account sign-in. Opening it after approval downloads signed control
 labels for this session. Choose Activate to download the separate signed dashboard and run a local
@@ -61,11 +74,14 @@ After restarting, use Settings → JAR Compute to check your access again.
 
 ## Updates
 
-Starting with v1.7.1, the desktop checks for signed stable updates at startup and every 30 minutes. Versions 1.5.0 through 1.7.0 check every six hours.
+The desktop app checks for signed updates at startup and every 30 minutes.
 Choose Settings → System → Check for updates or use the tray menu. Windows and Linux can restart and
 install from Settings, or install on full quit. On Mac, show the verified disk image in Finder and install it manually.
-Keep routine patches on 1.7.x. Reserve a new minor or major series for substantial changes.
-Linux package installation may request system authorization. Older installations need a one-time manual upgrade.
+Linux package installation may request system authorization. Versions before 1.5.0 need a one-time manual upgrade.
+
+People see “Version 1”. The number behind it (1.9.0) goes up with every update, because installed apps only accept a
+higher one. To publish, raise it in `package.json`, `package-lock.json` and `mobile/ios/Support/Config.xcconfig`, and push the tag
+`v` + number. Until there are Apple and Windows certificates, add the tag to `UNSIGNED_TAGS` in the release workflow.
 
 ## Development
 

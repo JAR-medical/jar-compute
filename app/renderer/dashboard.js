@@ -67,13 +67,15 @@ export function createDashboard(root, shell) {
   }
 
   /** The API key lets this device dictate. Keys, plan and profile need a sign-in, which older versions didn't keep. */
+  const onlyKey = () => shell.state().account?.source === 'key';
   function askSignIn() {
-    const dialog = openDialog((close) => h('div', { class: 'dialog-body' }, h('h2', {}, 'Sign in again'),
-      h('p', { class: 'soft' }, 'JAR Auris needs your sign-in once more to show your keys and your plan. Your notes and your history stay.'), signInForm(() => { close(); toast('Signed in'); void load(); }),
+    const dialog = openDialog((close) => h('div', { class: 'dialog-body' }, h('h2', {}, onlyKey() ? 'Sign in' : 'Sign in again'),
+      h('p', { class: 'soft' }, onlyKey() ? 'This device then uses your account instead of the API key you pasted. Your notes and your history stay.'
+        : 'JAR Auris needs your sign-in once more to show your keys and your plan. Your notes and your history stay.'), signInForm(() => { close(); toast('Signed in'); void load(); }),
       h('div', { class: 'dialog-actions' }, h('button', { type: 'button', class: 'btn', onclick: close }, 'Cancel'))), { onclose: () => void voice.cancelLogin?.() });
     return dialog;
   }
-  const needsSignIn = () => h('div', { class: 'notice' }, icon('account', 20), h('div', {}, h('strong', {}, 'Sign in once more'), h('span', { class: 'soft' }, 'Then your API keys, your plan and your profile are shown here.')),
+  const needsSignIn = () => h('div', { class: 'notice' }, icon('account', 20), h('div', {}, h('strong', {}, onlyKey() ? 'Sign in to see more' : 'Sign in once more'), h('span', { class: 'soft' }, `${onlyKey() ? 'With your account' : 'Then'} your API keys, your plan and your profile are shown here.`)),
     h('button', { type: 'button', class: 'btn', onclick: askSignIn }, 'Sign in'));
   const failed = (text) => h('div', { class: 'notice' }, icon('alert', 20), h('div', {}, text), h('button', { type: 'button', class: 'btn', onclick: load }, 'Try again'));
   /** What to show if a part is missing. */

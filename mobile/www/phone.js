@@ -593,6 +593,7 @@ ${bullet ? "•" : "☐"} `;
   // app/renderer/settings-parts.js
   var setting = (title, text, ...end) => h("div", { class: "setting" }, h("div", {}, h("strong", {}, title), text && h("small", {}, text)), h("div", { class: "end" }, end));
   var group = (...rows) => h("div", { class: "group" }, rows);
+  var versionName = (from) => `Version ${from.version.split(".")[0]} (${from.version})`;
   var save = (patch) => attempt("settings", patch);
   var switchFor = (from, key2, title, text) => setting(title, text, toggle(title, from.settings[key2], (on) => save({ [key2]: on })));
   var onPhone = (from) => from.platform === "ios" || from.platform === "android";
@@ -727,7 +728,7 @@ ${bullet ? "•" : "☐"} `;
           { class: "field" },
           h("span", {}, "API key"),
           h("input", { class: "input", name: "key", type: "password", autocomplete: "off", required: true, placeholder: "jar_sk_…" }),
-          h("small", {}, "Create one on jar-medical.tech, for example if you sign in there with Google.")
+          h("small", {}, "Create one in your dashboard at jar-medical.tech.")
         ),
         error,
         h("button", { type: "submit", class: "btn btn-dark" }, "Use this key"),
@@ -894,12 +895,13 @@ ${bullet ? "•" : "☐"} `;
       if (!data) return void body.replaceChildren(h("p", { class: "muted" }, "Loading…"));
       body.replaceChildren(...TABS2[tab][1]().flat().filter(Boolean));
     }
+    const onlyKey = () => shell2.state().account?.source === "key";
     function askSignIn() {
       const dialog = openDialog((close) => h(
         "div",
         { class: "dialog-body" },
-        h("h2", {}, "Sign in again"),
-        h("p", { class: "soft" }, "JAR Auris needs your sign-in once more to show your keys and your plan. Your notes and your history stay."),
+        h("h2", {}, onlyKey() ? "Sign in" : "Sign in again"),
+        h("p", { class: "soft" }, onlyKey() ? "This device then uses your account instead of the API key you pasted. Your notes and your history stay." : "JAR Auris needs your sign-in once more to show your keys and your plan. Your notes and your history stay."),
         signInForm(() => {
           close();
           toast("Signed in");
@@ -913,7 +915,7 @@ ${bullet ? "•" : "☐"} `;
       "div",
       { class: "notice" },
       icon("account", 20),
-      h("div", {}, h("strong", {}, "Sign in once more"), h("span", { class: "soft" }, "Then your API keys, your plan and your profile are shown here.")),
+      h("div", {}, h("strong", {}, onlyKey() ? "Sign in to see more" : "Sign in once more"), h("span", { class: "soft" }, `${onlyKey() ? "With your account" : "Then"} your API keys, your plan and your profile are shown here.`)),
       h("button", { type: "button", class: "btn", onclick: askSignIn }, "Sign in")
     );
     const failed = (text) => h("div", { class: "notice" }, icon("alert", 20), h("div", {}, text), h("button", { type: "button", class: "btn", onclick: load }, "Try again"));
@@ -2697,7 +2699,7 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
         question("Words are recognised wrongly", "Add them to the Dictionary, and choose your languages above. A single language is recognised more reliably than automatic detection."),
         question("A dictation failed", "The recording stays on this phone. Open Home and tap Retry."),
         question("How do I get my notes onto another device?", "Settings, On this device, Backup. The file contains your notes, dictionary, snippets and history. Restore it on the other phone or computer."),
-        h("div", { class: "row foot" }, button2("Run setup again", () => startSetup(state3, () => go("home"))), h("span", { class: "muted small" }, `Version ${state3.version}`))
+        h("div", { class: "row foot" }, button2("Run setup again", () => startSetup(state3, () => go("home"))), h("span", { class: "muted small" }, versionName(state3)))
       ]);
     }
   };
