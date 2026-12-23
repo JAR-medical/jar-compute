@@ -102,8 +102,9 @@ final class DictationTests: XCTestCase {
     /// Adds the keyboard in the settings of iOS. The button in the app leads to its own page there, but a simulator only
     /// shows the start page, so this goes the other way: General, Keyboard, Keyboards.
     private func addKeyboard() {
-        let open = app.buttons["Open settings"]
-        for _ in 0..<4 where !open.waitForExistence(timeout: 3) { app.buttons["Settings"].tap() }
+        let open = app.buttons["Open settings"], settings = app.buttons["Settings"]
+        XCTAssert(settings.waitForExistence(timeout: 60), app.debugDescription) // GitHub's Macs are slow
+        for _ in 0..<4 where !open.waitForExistence(timeout: 5) { if settings.exists { settings.tap() } }
         tap(open)
         XCTAssert(settingsApp.wait(for: .runningForeground, timeout: 15))
         front = settingsApp
