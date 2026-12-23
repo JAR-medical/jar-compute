@@ -254,7 +254,7 @@ test('swapping waits for the app to quit, opens the new one and keeps the old on
   fs.writeFileSync(opener, `#!/bin/sh\nprintf '%s' "$2" > '${opened}'\n`, { mode: 0o755 });
   const put = (folder, text) => { fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, 'version'), text); };
   const version = () => fs.readFileSync(path.join(bundle, 'version'), 'utf8');
-  const done = (child) => new Promise((resolve) => child.once('exit', resolve));
+  const done = (child) => new Promise((resolve) => { child.ref(); child.once('exit', resolve); }); // the app itself doesn't wait for it
   put(bundle, 'old');
   put(path.join(dir, 'new.app'), 'new');
   const running = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
