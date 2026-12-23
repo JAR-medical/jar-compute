@@ -1,6 +1,6 @@
 /** Main window on computers: sidebar, shortcuts, permissions and help around the shared pages. */
 import { startOnboarding } from './onboarding.js';
-import { dictionary, home, insights, notes, pageHead, setUpPages, snippets, style, updatePages } from './pages.js';
+import { dashboard, dictionary, home, insights, notes, pageHead, setUpPages, snippets, style, updatePages } from './pages.js';
 import { desktopShortcuts, openSettings, updateSettings } from './settings.js';
 import { $, h, icon, keycaps, toast, voice } from './ui.js';
 
@@ -48,6 +48,9 @@ const help = {
     const mac = state.platform === 'darwin';
     const line = (id, text) => shortcutLabels(id).length > 0 && h('div', { class: 'line' }, h('div', {}, text), keycaps(shortcutLabels(id)));
     const faq = (q, a) => h('details', {}, h('summary', {}, q), h('p', {}, a));
+    const say = (words, result) => h('div', { class: 'line' }, h('div', {}, words), h('span', { class: 'muted' }, result));
+    const key = (text, ...keys) => h('div', { class: 'line' }, h('div', {}, text), keycaps(keys));
+    const [cmd, shift] = mac ? ['⌘', '⇧'] : ['Ctrl', 'Shift'];
     const lines = [line('ptt', 'Hold to dictate, tap twice for hands-free'), line('hands', 'Start or stop hands-free'), line('cancel', 'Cancel while dictating'),
       line('paste', 'Paste the last dictation again'), line('scratchpad', 'Open the Scratchpad')].filter(Boolean);
     this.root.replaceChildren(...[pageHead('Help', h('button', { type: 'button', class: 'btn', onclick: () => startOnboarding(state) }, 'Run setup again')),
@@ -55,9 +58,13 @@ const help = {
       lines.length ? h('div', { class: 'card' }, lines) : desktopShortcuts(state),
       h('h2', {}, 'Say it'),
       h('div', { class: 'card' },
-        h('div', { class: 'line' }, h('div', {}, '“new line” or “neue Zeile”'), h('span', { class: 'muted' }, 'Starts a new line')),
-        h('div', { class: 'line' }, h('div', {}, '“new paragraph” or “neuer Absatz”'), h('span', { class: 'muted' }, 'Leaves a blank line')),
-        h('div', { class: 'line' }, h('div', {}, '“press enter” or “Enter drücken”, at the end'), h('span', { class: 'muted' }, state.settings.pressEnterCommand ? 'Sends the message' : 'Off, turn it on in Settings, System'))),
+        say('“new line” or “neue Zeile”', 'Starts a new line'),
+        say('“new paragraph” or “neuer Absatz”', 'Leaves a blank line'),
+        say('“bullet point” or “Stichpunkt”, before each item', 'Makes a list'),
+        say('“checkbox” or “Kontrollkästchen”, before each item', 'Makes a checklist'),
+        say('“press enter” or “Enter drücken”, at the end', state.settings.pressEnterCommand ? 'Sends the message' : 'Off, turn it on in Settings, System')),
+      h('h2', {}, 'In this window'),
+      h('div', { class: 'card' }, key('New note', cmd, 'N'), key('Search on this page', cmd, 'F'), key('Go to a page', cmd, '1 – 7'), key('Checklist in a note', cmd, shift, 'L'), key('Bulleted list in a note', cmd, shift, '7'), key('Settings', cmd, ',')),
       h('h2', {}, 'If something doesn’t work'),
       faq('The text is copied but not pasted', mac ? 'Allow JAR Auris under System Settings, Privacy & Security, Accessibility. If it looks switched on there but nothing happens, press Allow on Home, then switch it on again.'
         : state.wayland ? 'Allow the app to insert text on Home. If your desktop doesn’t offer that, install “wl-clipboard” and “wtype”. Until then the text is on your clipboard.'
@@ -66,17 +73,19 @@ const help = {
       state.wayland && faq('The shortcut does nothing', ['Desktops decide about shortcuts on Wayland. You can always create your own in the keyboard settings with this command, which starts and stops a dictation: ', h('code', {}, state.command)]),
       faq('Words are recognised wrongly', 'Add them to the Dictionary, and choose your languages in Settings, General. A single language is recognised more reliably than automatic detection.'),
       faq('A dictation failed', 'The recording stays on this computer. Open Home and press Retry.'),
+      faq('Can I turn a recording into text?', 'Yes. Open Notes and drop the file there, or choose “Transcribe a recording” in the menu next to “New note”. Long recordings are sent in parts.'),
+      faq('How do I move to another computer?', 'Settings, Data and privacy, Backup. The file contains your notes, dictionary, snippets and history. Restore it on the other computer, then sign in there.'),
       faq('Where does my voice go?', 'Recordings are sent encrypted to the J.A.R. Medical transcription service, which can store the audio and the text. No language model rewrites your words. Don’t dictate confidential information such as patient data.')].filter(Boolean));
   },
 };
 
 // ---- Navigation ----------------------------------------------------------------------------------
 
-
 const PAGES = {
-  home: ['Home', home], insights: ['Insights', insights], dictionary: ['Dictionary', dictionary], snippets: ['Snippets', snippets],
-  style: ['Style', style], scratchpad: ['Scratchpad', notes], help: ['Help', help],
+  home: ['Home', home], notes: ['Notes', notes], insights: ['Insights', insights], dictionary: ['Dictionary', dictionary], snippets: ['Snippets', snippets],
+  style: ['Style', style], dashboard: ['Dashboard', dashboard], help: ['Help', help],
 };
+const MAIN = Object.keys(PAGES).slice(0, 7); // in the order of ⌘1 to ⌘7
 let current = null;
 
 function go(name) {
@@ -97,7 +106,7 @@ function go(name) {
 
 function buildNav() {
   const item = (id) => h('button', { type: 'button', class: 'nav-item', id: `nav-${id}`, onclick: () => go(id) }, icon(id), PAGES[id][0]);
-  $('nav').append(...['home', 'insights', 'dictionary', 'snippets', 'style', 'scratchpad'].map(item));
+  $('nav').append(...MAIN.map(item));
   $('navFoot').append(h('button', { type: 'button', class: 'nav-item', id: 'nav-settings', onclick: () => openSettings(state) }, icon('settings'), 'Settings'), item('help'));
   syncAccess();
 }
@@ -125,12 +134,28 @@ function setState(next) {
 
 voice.on('state', setState);
 voice.on('history-changed', () => home.load());
-voice.on('open', ({ settings, page }) => { if (page) go(page); if (settings && state?.settings.onboarded) openSettings(state, settings === 'microphone' ? 'general' : settings); });
+voice.on('open', ({ settings, page, note }) => {
+  if (!state?.settings.onboarded) return;
+  if (page) { $('settings')?.close(); go(page); }
+  if (note) void notes.view.create();
+  if (settings) openSettings(state, settings === 'microphone' ? 'general' : settings);
+});
+/** On macOS the menu bar has most of these, too. */
+window.addEventListener('keydown', (e) => {
+  if (!(state?.platform === 'darwin' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.shiftKey || e.altKey || !$('onboarding').hidden || document.querySelector('dialog')) return;
+  const page = MAIN[Number(e.key) - 1];
+  if (page) go(page);
+  else if (e.key === 'n') { go('notes'); void notes.view.create(); }
+  else if (e.key === 'f') { if (current === 'notes') notes.view.search(); else { const search = $(`page-${current}`).querySelector('input[type=search]') || (go('home'), $('page-home').querySelector('input[type=search]')); search.focus(); search.select(); } }
+  else if (e.key === ',') openSettings(state);
+  else return;
+  e.preventDefault();
+});
 window.addEventListener('hashchange', () => go(window.location.hash.slice(1)));
 // Permissions are changed outside the app, so look again when the user comes back.
 window.addEventListener('focus', () => voice.refresh());
 
-setUpPages({ banner, problems });
+setUpPages({ banner, problems, go, signIn: () => openSettings(state, 'account') });
 setState(await voice.state());
 document.body.dataset.platform = state.platform;
 buildNav();

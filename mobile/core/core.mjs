@@ -1,5 +1,6 @@
 /** Dictation on phones: the same rules, lists and history as on computers, without the compute part. */
 import fs from 'node:fs';
+import { AccountSession } from '../../app/voice/account.mjs';
 import { VoiceApi } from '../../app/voice/api.mjs';
 import { createCalls } from '../../app/voice/calls.mjs';
 import { DictationController } from '../../app/voice/controller.mjs';
@@ -23,9 +24,13 @@ export function fitText(text, before = '', after = '') {
  * role:     'app', or 'keyboard' for the iPhone keyboard, which runs in a process of its own
  * platform: 'ios' or 'android'
  */
-export function createCore({ role, platform, device, version, baseUrl = PRODUCTION_COORDINATOR }) {
+export function createCore({ role, platform, device, version, baseUrl = PRODUCTION_COORDINATOR, accountUrl }) {
   const store = new (role === 'keyboard' ? KeyboardStore : AppStore)('voice');
-  const secret = { get: () => host.getKey(), set: async (key) => host.setKey(key) };
+  // The phone keeps one secret: the API key, or since version 1 the key and the session of the account as JSON.
+  const secrets = () => { const kept = host.getKey(); return kept.startsWith('{') ? JSON.parse(kept) : { key: kept, session: '' }; };
+  const keep = (part) => { const all = { ...secrets(), ...part }; host.setKey(all.session ? JSON.stringify(all) : all.key); };
+  const secret = { get: () => secrets().key, set: async (key) => keep({ key }) };
+  const session = new AccountSession({ secret: { get: () => secrets().session, set: async (value) => keep({ session: value }) }, fetchImpl: fetch, ...(accountUrl ? { url: accountUrl } : {}) });
   const api = new VoiceApi({ baseUrl, userAgent: `JAR-Auris/${version}`, getKey: async () => secret.get(), fetchImpl: fetch });
 
   // ---- Recording and inserting, done by the phone -----------------------------------------------
@@ -61,7 +66,7 @@ export function createCore({ role, platform, device, version, baseUrl = PRODUCTI
   }
 
   const controller = new DictationController({
-    store, api, recorder, insert, maxRecordingMs: MAX_RECORDING_MS,
+    store, api, recorder, insert, maxRecordingMs: MAX_RECORDING_MS, signedIn: () => Boolean(secret.get()),
     getApp: async () => (fromPage ? OWN_PAGES : await ask('app') || { id: '', name: '' }),
   });
   controller.on('state', (state) => { emit('dictation', state); tellPages('dictation', state); changed(); });
@@ -89,7 +94,7 @@ export function createCore({ role, platform, device, version, baseUrl = PRODUCTI
   let pagesOpen = false;
   const snapshot = () => ({
     version, platform, device, permissions, settings: store.settings, account: calls.account(), keySaved: true,
-    dictionary: store.data.dictionary, snippets: store.data.snippets, notes: store.data.notes,
+    dictionary: store.data.dictionary, snippets: store.data.snippets, notes: store.notes,
     insights: store.insights(), dictation: controller.getState(),
   });
   const tellPages = (event, value) => { if (pagesOpen) emit('page', { event, value }); };
@@ -118,7 +123,7 @@ export function createCore({ role, platform, device, version, baseUrl = PRODUCTI
   });
 
   const calls = createCalls({
-    store, api, controller, secret, changed, historyChanged, fetchImpl: fetch,
+    store, api, controller, secret, session, changed, historyChanged, fetchImpl: fetch,
     deviceName: `JAR Auris (${device})`,
     copyText: (text) => ask('copy', { text }),
     saveFile: (name, text) => ask('save-file', { name, text }),
@@ -149,6 +154,13 @@ export function createCore({ role, platform, device, version, baseUrl = PRODUCTI
     entry: attempt(calls.entry),
     clearHistory: calls.clearHistory,
     export: attempt(calls.export),
+    dashboard: attempt((arg) => calls.dashboard(arg)),
+    addWords: attempt(calls.addWords),
+    copy: attempt(calls.copy),
+    exportNote: attempt(calls.exportNote),
+    exportNotes: attempt(calls.exportNotes),
+    backup: attempt(calls.backup),
+    restore: attempt(calls.restore),
     permission: attempt((arg) => ask('permission', arg)),
     refresh: () => ask('refresh'),
     dictate: (arg) => dictate(arg, true),

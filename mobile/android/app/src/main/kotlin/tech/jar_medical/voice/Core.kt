@@ -67,7 +67,7 @@ object Core {
                     if (view !== web || loaded) return
                     loaded = true
                     val start = JSONObject().put("role", "app").put("platform", "android").put("device", Build.MODEL).put("version", BuildConfig.VERSION_NAME)
-                    Testing.server?.let { start.put("baseUrl", it) }
+                    Testing.server?.let { start.put("baseUrl", it).put("accountUrl", it) }
                     js("JarCore.start(${quote(start)})")
                     early.forEach(::js)
                     early.clear()

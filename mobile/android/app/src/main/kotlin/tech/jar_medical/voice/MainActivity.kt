@@ -14,6 +14,8 @@ import android.view.WindowInsets
 import android.view.accessibility.AccessibilityManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -25,6 +27,7 @@ import org.json.JSONObject
 class MainActivity : Activity() {
     private lateinit var web: WebView
     private var export: Export? = null
+    private var picked: ValueCallback<Array<Uri>>? = null
     private var allowed: ((Any?) -> Unit)? = null
     var visible = false
         private set
@@ -44,6 +47,7 @@ class MainActivity : Activity() {
             setBackgroundColor(getColor(R.color.paper))
             addJavascriptInterface(Bridge(), "JarPhone")
             webViewClient = Client()
+            webChromeClient = Files()
             WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         }
         val frame = FrameLayout(this).apply { addView(web) }
@@ -111,6 +115,17 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Android's own picker for a file that the pages read, like a backup. */
+    private inner class Files : WebChromeClient() {
+        override fun onShowFileChooser(view: WebView, done: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+            picked?.onReceiveValue(null)
+            picked = done
+            val open = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            @Suppress("DEPRECATION") startActivityForResult(open, OPEN_FILE)
+            return true
+        }
+    }
+
     // ---- For the shared code ---------------------------------------------------------------------
 
     fun ask(name: String, arg: JSONObject, reply: (Any?) -> Unit, fail: (Throwable) -> Unit) {
@@ -123,9 +138,11 @@ class MainActivity : Activity() {
                 reply(null)
             }
             "save-file" -> {
-                export = Export(arg.getString("text"), reply, fail)
-                val create = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE, arg.getString("name"))
-                @Suppress("DEPRECATION") startActivityForResult(create, 1)
+                val name = arg.getString("name")
+                export = Export(name, arg.getString("text"), reply, fail)
+                val type = mapOf("csv" to "text/csv", "md" to "text/markdown", "json" to "application/json")[name.substringAfterLast('.')] ?: "text/plain"
+                val create = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_TITLE, name)
+                @Suppress("DEPRECATION") startActivityForResult(create, SAVE_FILE)
             }
             else -> throw Problem("Not available on Android")
         }
@@ -172,14 +189,24 @@ class MainActivity : Activity() {
 
     @Deprecated("Simple enough for one file")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
-        val (text, reply, fail) = export ?: return
+        val file = data?.data?.takeIf { result == RESULT_OK }
+        if (code == OPEN_FILE) {
+            picked?.onReceiveValue(file?.let { arrayOf(it) })
+            picked = null
+            return
+        }
+        val (name, text, reply, fail) = export ?: return
         export = null
-        val target = data?.data?.takeIf { result == RESULT_OK } ?: return reply(null)
-        runCatching { contentResolver.openOutputStream(target, "wt")!!.use { it.write(text.toByteArray()) } }
-            .onSuccess { reply("dictation-history.csv") }.onFailure { fail(Problem("The file could not be saved there.")) }
+        if (file == null) return reply(null)
+        runCatching { contentResolver.openOutputStream(file, "wt")!!.use { it.write(text.toByteArray()) } }
+            .onSuccess { reply(name) }.onFailure { fail(Problem("The file could not be saved there.")) }
     }
 
-    private data class Export(val text: String, val reply: (Any?) -> Unit, val fail: (Throwable) -> Unit)
+    private data class Export(val name: String, val text: String, val reply: (Any?) -> Unit, val fail: (Throwable) -> Unit)
 
-    private companion object { const val ORIGIN = "https://jar.invalid" }
+    private companion object {
+        const val ORIGIN = "https://jar.invalid"
+        const val SAVE_FILE = 1
+        const val OPEN_FILE = 2
+    }
 }

@@ -3,16 +3,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  BrowserWindow, ClipboardItem, app, clipboard, dialog, ipcMain, safeStorage, screen, session, shell, systemPreferences,
+  BrowserWindow, ClipboardItem, app, clipboard, dialog, ipcMain, nativeTheme, safeStorage, screen, session, shell, systemPreferences,
 } from 'electron';
 import { signInWithSupabasePassword, signOutSupabaseSession } from '../../shared/supabase-auth.mjs';
 import { MAC_BUNDLE_ID, OLD_MAC_BUNDLE_ID } from '../autostart.mjs';
 import { browserLogin } from '../browser-login.mjs';
+import { AccountSession } from './account.mjs';
 import { VoiceApi } from './api.mjs';
 import { createCalls } from './calls.mjs';
 import { DictationController } from './controller.mjs';
 import { VoiceHelper, helperBinary } from './helper.mjs';
 import { createInserter, createMuter, sharesClipboard } from './insert.mjs';
+import { toHtml } from './notes.mjs';
 import { SecretFile } from './secret.mjs';
 import { LINUX_APP_ID, SHORTCUT_IDS, chordLabels, defaultShortcuts, normalizeChord, triggerLabels, validateChord } from './shortcuts.mjs';
 import { VoiceStore } from './store.mjs';
@@ -28,12 +30,22 @@ const SETTINGS_PAGES = {
   keyboard: 'x-apple.systempreferences:com.apple.Keyboard-Settings.extension',
 };
 
+/** Tests of the development build use a stand-in for jar-medical.tech. */
+const devAccountServer = () => (process.env.JAR_ACCOUNT_URL ? { url: process.env.JAR_ACCOUNT_URL } : {});
+const FILE_KINDS = { csv: 'Table (CSV)', md: 'Markdown', txt: 'Text', json: 'Backup', pdf: 'PDF' };
+/** Behind the pages until they are drawn. The same colours as in hub.css. */
+export const windowColor = () => (nativeTheme.shouldUseDarkColors ? '#171614' : '#f4f1ea');
+
 /** Dictation for the whole computer: global shortcuts, dictation bar, transcription and paste. */
 export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdate, wayland = false, log, getHub, showHub, applyAutostart, onChange }) {
   const dir = path.join(userDataDir, 'voice');
   const store = new VoiceStore(dir);
+  nativeTheme.themeSource = store.settings.theme;
   const secret = new SecretFile(dir, safeStorage);
-  const keyLoaded = secret.load().then(() => pushState());
+  const sessionSecret = new SecretFile(dir, safeStorage, platform, 'session.bin');
+  const accountSession = new AccountSession({ secret: sessionSecret, ...(app.isPackaged ? {} : devAccountServer()) });
+  let keyKnown = false;
+  const keyLoaded = Promise.all([secret.load(), sessionSecret.load()]).then(() => { keyKnown = true; pushState(); });
   const api = new VoiceApi({
     baseUrl: apiBaseUrl, userAgent: `JAR-Auris/${app.getVersion()}`,
     getKey: async () => { await keyLoaded; return secret.get(); },
@@ -121,7 +133,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
   }
 
   const controller = new DictationController({
-    store, api, recorder, insert,
+    store, api, recorder, insert, signedIn: () => !keyKnown || Boolean(secret.get()),
     getApp: async () => {
       const own = BrowserWindow.getFocusedWindow();
       if (own && own !== bar) return { id: 'scratchpad', name: own === scratchpad ? 'Scratchpad' : app.getName() };
@@ -139,7 +151,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
       lastPhase = state.phase;
     }
     updateBar();
-    onChange();
+    pushState();
   });
   controller.on('history', () => { historyChanged(); pushState(); });
   controller.on('notice', (notice) => {
@@ -256,7 +268,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
     scratchpad = new BrowserWindow({
       width: 400, height: 460, minWidth: 300, minHeight: 260,
       x: workArea.x + workArea.width - 430, y: workArea.y + workArea.height - 560,
-      title: 'Scratchpad', alwaysOnTop: true, fullscreenable: false, backgroundColor: '#fffdf8', show: false,
+      title: 'Scratchpad', alwaysOnTop: true, fullscreenable: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1e1b' : '#fffdf8', show: false,
       ...(isMac ? { titleBarStyle: 'hiddenInset' } : { autoHideMenuBar: true }),
       webPreferences: {
         preload: path.join(rendererDir, '..', 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true,
@@ -285,7 +297,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
         store.data.account.email === access.session?.accountEmail ? access.status : 'offline',
       keySaved: secret.persistent,
       permissions: { microphone: micStatus(), ...helper.status, fnConflict: isMac && fnConflict && /Fn/.test(`${all.ptt} ${all.hands}`) },
-      dictionary: store.data.dictionary, snippets: store.data.snippets, notes: store.data.notes,
+      dictionary: store.data.dictionary, snippets: store.data.snippets, notes: store.notes,
       insights: store.insights(),
       dictation: controller.getState(),
     };
@@ -340,17 +352,27 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
     showHub();
     return result;
   }
+  /** Prints the note in a window that is never shown and runs no scripts. */
+  async function notePdf(note) {
+    const page = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false } });
+    try {
+      const date = new Date(note.at).toLocaleDateString('en-US', { dateStyle: 'long' });
+      await page.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(toHtml(note, date))}`);
+      return await page.webContents.printToPDF({ pageSize: 'A4', printBackground: true, margins: { top: 0.8, bottom: 0.8, left: 0.85, right: 0.85 } });
+    } finally { page.destroy(); }
+  }
   const calls = createCalls({
-    browserSignIn,
+    browserSignIn, notePdf, session: accountSession,
     store, api, controller, secret, access, changed: pushState, historyChanged,
     deviceName: `JAR Auris (${{ darwin: 'Mac', win32: 'Windows', linux: 'Linux' }[platform]})`,
     copyText: (text) => clipboard.writeText(text),
-    saveFile: async (name, text) => {
-      const { canceled, filePath } = await dialog.showSaveDialog(getHub(), {
-        title: 'Export history', defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: 'CSV', extensions: ['csv'] }],
+    saveFile: async (name, content) => {
+      const extension = path.extname(name).slice(1);
+      const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.getFocusedWindow() || getHub(), {
+        defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: FILE_KINDS[extension], extensions: [extension] }],
       });
       if (canceled || !filePath) return null;
-      fs.writeFileSync(filePath, text, { mode: 0o600 });
+      fs.writeFileSync(filePath, content, { mode: 0o600 });
       return path.basename(filePath);
     },
   });
@@ -379,6 +401,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
     store.updateSettings(patch);
     if ('launchAtLogin' in patch && store.settings.launchAtLogin !== before.launchAtLogin) applyAutostart(store.settings.launchAtLogin);
     if ('showInDock' in patch) applyDock();
+    if ('theme' in patch) nativeTheme.themeSource = store.settings.theme;
     if (wayland && 'onboarded' in patch) applyShortcuts();
     if ('retention' in patch) historyChanged();
     updateBar();
@@ -402,7 +425,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
   handle('voice:capture', ({ on }) => { capturing = Boolean(on); helper.capture(capturing); });
   handle('voice:practice', ({ on }) => { practice = Boolean(on); updateBar(); });
   attempt('voice:sign-in', args => { login?.abort(); return calls.signIn(args); });
-  handle('voice:cancel-login', () => login?.abort());
+  handle('voice:cancel-login', () => { login?.abort(); calls.stopWaiting(); });
   attempt('voice:use-key', calls.useKey);
   handle('voice:sign-out', () => { login?.abort(); return calls.signOut(); });
   attempt('voice:save', calls.save);
@@ -410,20 +433,39 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
   attempt('voice:entry', calls.entry);
   handle('voice:clear-history', calls.clearHistory);
   attempt('voice:export', calls.export);
+  attempt('voice:dashboard', (arg) => calls.dashboard(arg));
+  attempt('voice:add-words', calls.addWords);
+  attempt('voice:copy', calls.copy);
+  attempt('voice:export-note', calls.exportNote);
+  attempt('voice:export-notes', calls.exportNotes);
+  attempt('voice:backup', calls.backup);
+  attempt('voice:restore', calls.restore);
+  /** A recording the user opened comes in pieces of 16 kHz WAV. */
+  let pieces = new AbortController();
+  attempt('voice:transcribe', async ({ wav, ms }) => {
+    if (!(wav instanceof Uint8Array) || wav.length < 44 || wav.length > 12 * 1024 * 1024) throw new Error('This recording can’t be read.');
+    if (pieces.signal.aborted) pieces = new AbortController();
+    const { signal } = pieces;
+    try { return await controller.transcribePiece(Buffer.from(wav), Number(ms) || 0, signal); } catch (err) {
+      if (err.allowance) store.setAllowance(err.allowance);
+      throw signal.aborted ? new Error('Stopped.') : err;
+    }
+  });
+  handle('voice:stop-transcribing', () => pieces.abort());
   attempt('voice:verify', async ({ password }) => {
     const { account } = store.data;
     if (!secret.get() || account?.source !== 'sign-in') throw new Error('Sign in first.');
     access.clear();
     const generation = access.generation;
     const session = account.provider ? await browserSignIn(account.provider)
-      : await signInWithSupabasePassword({ email: account.email, password });
+      : await signInWithSupabasePassword({ email: account.email, password, supabaseUrl: accountSession.url });
     try {
       if (access.generation !== generation) return;
       if (session.email !== account.email) throw new Error('Sign in with the same account you use for Voice.');
       await access.exchange(session.accessToken, session.email);
       if (!access.session) throw new Error('Could not verify access. Try again later.');
     } finally {
-      await signOutSupabaseSession(session);
+      await signOutSupabaseSession({ ...session, supabaseUrl: accountSession.url });
     }
   });
   attempt('voice:permission', async ({ kind, open }) => {

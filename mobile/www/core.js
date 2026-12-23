@@ -121,6 +121,381 @@
     rmSync: (path) => host_default.remove(path)
   };
 
+  // shared/supabase-auth.mjs
+  var DEFAULT_SUPABASE_URL = "https://kocfxyrqajrleihfbevq.supabase.co";
+  var DEFAULT_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_cJxJTjEmeBrrjnh9lu7ABA_Ps0wzLYz";
+  var JAR_MEDICAL_PORTAL_URL = "https://jar-medical.tech/corporate/";
+  var DASHBOARD_URL = "https://dashboard.jar-medical.tech/";
+  var WEBSITES = { "": JAR_MEDICAL_PORTAL_URL, dashboard: DASHBOARD_URL, research: "https://research.jar-medical.tech/" };
+  function portalUrl(section = "") {
+    const clean2 = String(section || "").replace(/^#/, "");
+    if (Object.hasOwn(WEBSITES, clean2)) return WEBSITES[clean2];
+    if (["signin", "register", "forgot"].includes(clean2)) return `${JAR_MEDICAL_PORTAL_URL}#${clean2}`;
+    if (["docs", "playground", "billing", "support"].includes(clean2)) return `${DASHBOARD_URL}#${clean2}`;
+    throw new Error("Unsupported portal section.");
+  }
+  function parseSupabaseUrl(value) {
+    const url = new URL(value);
+    const local = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+    if (url.username || url.password || url.search || url.hash || url.protocol !== "https:" && !(local && url.protocol === "http:")) {
+      throw new Error("Supabase Auth requires an HTTPS URL (or loopback HTTP for local development).");
+    }
+    return url.href.replace(/\/+$/, "");
+  }
+  function mapSupabaseAuthError(status, payload) {
+    const code = String(payload?.error_code || payload?.code || "").toLowerCase();
+    const msg = String(payload?.msg || payload?.error_description || payload?.message || "");
+    if (code === "invalid_credentials" || /invalid login credentials/i.test(msg)) {
+      return "Invalid jar-medical.tech email or password.";
+    }
+    if (code === "email_not_confirmed" || /email not confirmed/i.test(msg)) {
+      return "Please confirm your jar-medical.tech email address first.";
+    }
+    if (code === "user_banned" || /banned/i.test(msg)) {
+      return "This jar-medical.tech account is disabled.";
+    }
+    if (code.startsWith("over_") || status === 429) {
+      return "Too many sign-in attempts. Try again shortly.";
+    }
+    if (status >= 500) {
+      return "jar-medical.tech account service is temporarily unavailable.";
+    }
+    return "jar-medical.tech sign-in failed. Check your email and password.";
+  }
+  async function signInWithSupabasePassword({
+    email,
+    password,
+    supabaseUrl = DEFAULT_SUPABASE_URL,
+    publishableKey = DEFAULT_SUPABASE_PUBLISHABLE_KEY,
+    fetchImpl = globalThis.fetch,
+    signal = null
+  }) {
+    const cleanEmail = String(email || "").trim();
+    const rawPassword = String(password || "");
+    if (!cleanEmail || !cleanEmail.includes("@") || !rawPassword) {
+      throw new Error("Enter your jar-medical.tech email and password.");
+    }
+    const baseUrl = parseSupabaseUrl(supabaseUrl);
+    const key = String(publishableKey || "").trim();
+    if (!key) {
+      throw new Error("Supabase publishable key is not configured.");
+    }
+    const timeout = AbortSignal.timeout(12e3);
+    const reqSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    let res;
+    try {
+      res = await fetchImpl(`${baseUrl}/auth/v1/token?grant_type=password`, {
+        method: "POST",
+        headers: {
+          apikey: key,
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "User-Agent": "JAR-Auris"
+        },
+        body: JSON.stringify({ email: cleanEmail, password: rawPassword }),
+        redirect: "error",
+        signal: reqSignal
+      });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      throw new Error("Could not reach jar-medical.tech account service.");
+    }
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(mapSupabaseAuthError(res.status, payload));
+    }
+    if (typeof payload?.access_token !== "string" || !payload.access_token) {
+      throw new Error("Invalid sign-in response from jar-medical.tech.");
+    }
+    return {
+      accessToken: payload.access_token,
+      refreshToken: typeof payload.refresh_token === "string" ? payload.refresh_token : null,
+      expiresIn: Number(payload.expires_in) || 3600,
+      email: String(payload.user?.email || cleanEmail).trim().toLowerCase(),
+      userId: typeof payload.user?.id === "string" ? payload.user.id : null
+    };
+  }
+  async function signOutSupabaseSession({
+    accessToken,
+    supabaseUrl = DEFAULT_SUPABASE_URL,
+    publishableKey = DEFAULT_SUPABASE_PUBLISHABLE_KEY,
+    fetchImpl = globalThis.fetch
+  }) {
+    if (!accessToken) return;
+    try {
+      const baseUrl = parseSupabaseUrl(supabaseUrl);
+      const key = String(publishableKey || "").trim();
+      if (!key) return;
+      await fetchImpl(`${baseUrl}/auth/v1/logout?scope=local`, {
+        method: "POST",
+        headers: {
+          apikey: key,
+          Authorization: `Bearer ${accessToken}`,
+          Accept: "application/json",
+          "User-Agent": "JAR-Auris"
+        },
+        redirect: "error",
+        signal: AbortSignal.timeout(4e3)
+      });
+    } catch {
+    }
+  }
+  async function callAccountRpc(name, body, { accessToken, supabaseUrl, publishableKey, fetchImpl }) {
+    let res;
+    try {
+      res = await fetchImpl(`${parseSupabaseUrl(supabaseUrl)}/rest/v1/rpc/${name}`, {
+        method: "POST",
+        headers: {
+          apikey: publishableKey,
+          Authorization: `Bearer ${accessToken}`,
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "User-Agent": "JAR-Auris"
+        },
+        body: JSON.stringify(body),
+        redirect: "error",
+        signal: AbortSignal.timeout(12e3)
+      });
+    } catch {
+      throw new Error("Could not reach jar-medical.tech account service.");
+    }
+    const payload = await res.json().catch(() => null);
+    if (!res.ok) {
+      if (/limit-reached/.test(String(payload?.message || ""))) {
+        throw Object.assign(new Error("Your plan has no free API key left. Remove one on jar-medical.tech, then sign in again."), { code: "limit-reached" });
+      }
+      throw new Error("jar-medical.tech could not create an API key for this app.");
+    }
+    return payload;
+  }
+  async function createAccountApiKey({
+    email,
+    password,
+    name,
+    replaceKeyIds = [],
+    keepSession = false,
+    onAuthenticated,
+    authenticate,
+    supabaseUrl = DEFAULT_SUPABASE_URL,
+    publishableKey = DEFAULT_SUPABASE_PUBLISHABLE_KEY,
+    fetchImpl = globalThis.fetch
+  }) {
+    const opts = { supabaseUrl, publishableKey, fetchImpl };
+    const session = authenticate ? await authenticate() : await signInWithSupabasePassword({ email, password, ...opts });
+    const auth = { ...opts, accessToken: session.accessToken };
+    let keep = false;
+    try {
+      for (const id of replaceKeyIds) await callAccountRpc("revoke_api_key", { p_key_id: id }, auth).catch(() => {
+      });
+      const created = await callAccountRpc("create_api_key", { p_name: String(name || "").slice(0, 60) }, auth);
+      if (!/^jar_sk_[0-9a-f]{40,128}$/.test(created?.key || "")) throw new Error("jar-medical.tech returned an invalid API key.");
+      await onAuthenticated?.(session);
+      keep = keepSession;
+      return { email: session.email, key: created.key, keyId: created.id || null, prefix: created.key.slice(0, 14), session };
+    } catch (err) {
+      if (keepSession && err.code === "limit-reached") {
+        keep = true;
+        err.session = session;
+      }
+      throw err;
+    } finally {
+      if (!keep) await signOutSupabaseSession(auth);
+    }
+  }
+
+  // app/voice/account.mjs
+  var DAY = 24 * 60 * 60 * 1e3;
+  var PERIODS = [7, 30, 90, 180];
+  var MESSAGES = {
+    "signed-out": "Sign in again to see your account.",
+    offline: "Can’t reach jar-medical.tech right now.",
+    server: "jar-medical.tech has a problem. Try again in a moment.",
+    busy: "That was a lot at once. Wait a moment and try again.",
+    missing: "This isn’t available for your account yet.",
+    forbidden: "Your account isn’t allowed to do this.",
+    "invalid-input": "Check what you entered.",
+    "limit-reached": "Your plan has no free API key left. Revoke one first.",
+    "profile-incomplete": "Add your name and your organisation under Account first.",
+    duplicate: "You have already asked for this.",
+    "subscription-active": "You already have a paid plan. You can change it on the website.",
+    "code-invalid": "This code doesn’t exist. Check it for typing mistakes.",
+    "code-expired": "This code has expired.",
+    "code-used-up": "This code has been used up.",
+    "code-already-redeemed": "You have already redeemed a code of this kind.",
+    "code-not-needed": "Your plan has no limit, so you don’t need a code."
+  };
+  var NOT_THERE = ["PGRST202", "PGRST205", "42P01", "42883"];
+  var AccountError = class extends Error {
+    constructor(code) {
+      super(MESSAGES[code] || MESSAGES.server);
+      this.code = code;
+    }
+  };
+  function failure(status, data) {
+    const text = String(data?.message || ""), code = String(data?.code || "");
+    if (Object.hasOwn(MESSAGES, text)) return new AccountError(text);
+    if (NOT_THERE.includes(code)) return new AccountError("missing");
+    if (code === "23505") return new AccountError("duplicate");
+    if (status === 401) return new AccountError("signed-out");
+    if (status === 403 || code === "42501") return new AccountError("forbidden");
+    if (status === 429) return new AccountError("busy");
+    return new AccountError(status === 400 ? "invalid-input" : "server");
+  }
+  var AccountSession = class {
+    constructor({ secret, fetchImpl = globalThis.fetch, url = DEFAULT_SUPABASE_URL, publishableKey = DEFAULT_SUPABASE_PUBLISHABLE_KEY, now = Date.now }) {
+      Object.assign(this, { secret, fetchImpl, publishableKey, now });
+      this.url = parseSupabaseUrl(url);
+      this.access = null;
+      this.renewing = null;
+    }
+    /** { refresh, userId, email } or null */
+    get saved() {
+      try {
+        const s = JSON.parse(this.secret.get() || "null");
+        return typeof s?.refresh === "string" && /^[0-9a-f-]{36}$/i.test(s.userId) ? s : null;
+      } catch {
+        return null;
+      }
+    }
+    async adopt({ accessToken, refreshToken, expiresIn, userId, email }) {
+      if (!refreshToken || !userId) return;
+      this.access = { token: accessToken, until: this.now() + (Number(expiresIn) || 3600) * 1e3 - 6e4 };
+      await this.secret.set(JSON.stringify({ refresh: refreshToken, userId, email }));
+    }
+    /** Signs out here and on the server. Other devices stay signed in. */
+    async end() {
+      if (!this.saved) return;
+      const accessToken = await this.token().catch(() => null);
+      this.access = null;
+      await this.secret.set("");
+      if (accessToken) await signOutSupabaseSession({ accessToken, supabaseUrl: this.url, publishableKey: this.publishableKey, fetchImpl: this.fetchImpl });
+    }
+    /** The active keys of an account that has just signed in, for the user to choose one to revoke. */
+    async keysOf({ accessToken, userId }) {
+      const res = await this._send(`/rest/v1/api_keys?user_id=eq.${userId}&revoked_at=is.null&select=id,name,prefix,created_at,last_used_at&order=created_at.desc&limit=100`, { token: accessToken });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(data)) throw failure(res.status, data);
+      return data;
+    }
+    async token() {
+      const { saved } = this;
+      if (!saved) throw new AccountError("signed-out");
+      if (this.access?.until > this.now()) return this.access.token;
+      this.renewing ??= this._renew(saved).finally(() => {
+        this.renewing = null;
+      });
+      return this.renewing;
+    }
+    async _renew(saved) {
+      const res = await this._send("/auth/v1/token?grant_type=refresh_token", { method: "POST", body: { refresh_token: saved.refresh } });
+      const data = await res.json().catch(() => null);
+      if ([400, 401, 403].includes(res.status)) {
+        this.access = null;
+        await this.secret.set("");
+        throw new AccountError("signed-out");
+      }
+      if (!res.ok || !data?.access_token || !data.refresh_token) throw new AccountError(res.status === 429 ? "busy" : "server");
+      if (this.saved?.refresh !== saved.refresh) throw new AccountError("signed-out");
+      await this.adopt({ accessToken: data.access_token, refreshToken: data.refresh_token, expiresIn: data.expires_in, userId: saved.userId, email: saved.email });
+      return data.access_token;
+    }
+    async _send(path, { method = "GET", body, token }) {
+      try {
+        return await this.fetchImpl(this.url + path, {
+          method,
+          redirect: "error",
+          signal: AbortSignal.timeout(15e3),
+          headers: {
+            apikey: this.publishableKey,
+            Accept: "application/json",
+            "User-Agent": "JAR-Auris",
+            ...token ? { Authorization: `Bearer ${token}` } : {},
+            ...body ? { "Content-Type": "application/json" } : {},
+            ...method === "PATCH" ? { Prefer: "return=representation" } : {}
+          },
+          ...body ? { body: JSON.stringify(body) } : {}
+        });
+      } catch {
+        throw new AccountError("offline");
+      }
+    }
+    async request(path, options = {}) {
+      for (let again = false; ; again = true) {
+        const res = await this._send(path, { ...options, token: await this.token() });
+        const data = await res.json().catch(() => null);
+        if (res.ok) return data;
+        if (res.status !== 401 || again) throw failure(res.status, data);
+        this.access = null;
+      }
+    }
+    rpc(name, body = {}) {
+      return this.request(`/rest/v1/rpc/${name}`, { method: "POST", body });
+    }
+    /** Only the user's own rows. Administrators could read more. */
+    mine(table, query) {
+      return this.request(`/rest/v1/${table}?${table === "profiles" ? "id" : "user_id"}=eq.${this.saved?.userId}&${query}`);
+    }
+  };
+  function parseCode(text) {
+    let s = String(text ?? "").toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/[IL]/g, "1").replaceAll("O", "0");
+    if (s.length === 15 && s.startsWith("JAR")) s = s.slice(3);
+    return /^[0-9A-HJKMNP-TV-Z]{12}$/.test(s) ? s : null;
+  }
+  function createDashboard({ session, api, now = Date.now }) {
+    const dayBefore = (days) => new Date(now() - days * DAY).toISOString().slice(0, 10);
+    async function apiUsage(days) {
+      const rows = [];
+      for (; ; ) {
+        const part = await session.mine("api_usage_daily", `select=day,api_key_id,model,request_count,audio_seconds,error_count&day=gte.${dayBefore(days - 1)}&order=day,id&limit=1000&offset=${rows.length}`);
+        rows.push(...part || []);
+        if (!part || part.length < 1e3 || rows.length > 2e4) return rows;
+      }
+    }
+    const PARTS = {
+      profile: async () => (await session.mine("profiles", "select=email,full_name,organization,role&limit=1"))?.[0] || null,
+      billing: () => session.rpc("get_my_billing"),
+      keys: () => session.mine("api_keys", "select=id,name,prefix,created_at,last_used_at,revoked_at&order=created_at.desc&limit=200"),
+      planRequests: () => session.mine("plan_requests", "select=id,plan_id,status,created_at&order=created_at.desc&limit=20"),
+      courses: async () => (await session.mine("enrollments", "select=course_id&limit=200"))?.length ?? 0,
+      usage: (days) => apiUsage(2 * days)
+    };
+    return {
+      /** One part that fails doesn't hide the others. Twice the period is loaded, to compare it with the one before. */
+      async load({ days }) {
+        const period = PERIODS.includes(days) ? days : 30;
+        const parts = { dictation: () => api.usage(2 * period), ...session.saved ? PARTS : {} };
+        const result = { days: period, errors: {} };
+        await Promise.all(Object.entries(parts).map(async ([name, get]) => {
+          try {
+            result[name] = await get(period);
+          } catch (err) {
+            result.errors[name] = err.message;
+          }
+        }));
+        return { ...result, signedIn: Boolean(session.saved), email: session.saved?.email || null };
+      },
+      async createKey({ name }) {
+        const label = String(name || "").trim().slice(0, 60);
+        if (!label) throw new AccountError("invalid-input");
+        const { key } = await session.rpc("create_api_key", { p_name: label });
+        return { key };
+      },
+      revokeKey: ({ id }) => session.rpc("revoke_api_key", { p_key_id: String(id) }),
+      async redeem({ code }) {
+        const clean2 = parseCode(code);
+        if (!clean2) throw new Error("A code has twelve characters after “JAR”, for example JAR-K7QM-4XPA-9TRW.");
+        const { minutes } = await session.rpc("redeem_code", { p_code: clean2 });
+        return { minutes: Number(minutes) || 0 };
+      },
+      requestPlan: ({ plan, message }) => session.rpc("request_plan", { p_plan_id: String(plan), p_interval: "month", p_message: String(message || "").trim().slice(0, 1e3) }),
+      async saveProfile({ name, organization }) {
+        const full_name = String(name || "").trim(), org = String(organization || "").trim();
+        if (!full_name || !org || full_name.length > 120 || org.length > 120) throw new Error("Enter your name and your organisation.");
+        await session.request(`/rest/v1/profiles?id=eq.${session.saved?.userId}`, { method: "PATCH", body: { full_name, organization: org } });
+      }
+    };
+  }
+
   // shared/coordinator-url.mjs
   var PRODUCTION_COORDINATOR = "https://jar-compute.34.185.152.115.sslip.io";
   function parseCoordinatorUrl(value) {
@@ -196,8 +571,22 @@
   var LINE = new RegExp(`[ \\t,;]*${NOT_AFTER}${L}(?:new line|newline|neue zeile|nächste zeile)${R}(?!\\s+(?:of|von|für|for)\\b)[ \\t]*[,.;:!?]?[ \\t]*`, "giu");
   var PARAGRAPH = new RegExp(`[ \\t,;]*${NOT_AFTER}${L}(?:new paragraph|neuer absatz|neuen absatz|nächster absatz)${R}(?!\\s+(?:of|von|für|for)\\b)[ \\t]*[,.;:!?]?[ \\t]*`, "giu");
   var PRESS_ENTER = new RegExp(`[ \\t,;.]*${L}(?:press enter|enter drücken|drücke enter)${R}[ \\t]*[.!]?\\s*$`, "iu");
+  var LIST = new RegExp(`([ \\t,;]*)${NOT_AFTER}${L}(?:(bullet ?point|aufzählungspunkt|stichpunkt|spiegelstrich)|check ?box|kontrollkästchen)${R}[ \\t]*[,.;:!?]?[ \\t]*`, "giu");
+  var LIST_LINE = /(?:^|\n)[•☐] [^\n]*$/u;
+  function applyListCommands(text) {
+    const isList = new RegExp(`^(?:${LIST.source})`, "iu").test(text);
+    let found = false;
+    const out = text.replace(LIST, (hit, gap, bullet, offset) => {
+      if (!isList && !/[,;]/.test(gap) && !/(?:^|[.:!?\n])\s*$/u.test(text.slice(0, offset))) return hit;
+      found = true;
+      return `
+${bullet ? "•" : "☐"} `;
+    });
+    if (!found) return text;
+    return out.replace(/^\n/, "").replace(/^([•☐] )([^\n]*)$/gmu, (_, mark, words) => mark + upperFirst(/[.!?…].*\S/u.test(words) ? words : words.replace(/\.$/u, "")));
+  }
   function applyLayoutCommands(text) {
-    return text.replace(PARAGRAPH, "\n\n").replace(LINE, "\n").replace(/[ \t]*\n[ \t]*/g, "\n").replace(new RegExp("\\n+(\\p{Ll})", "gu"), (m, c) => m.slice(0, -1) + c.toUpperCase());
+    return applyListCommands(text.replace(PARAGRAPH, "\n\n").replace(LINE, "\n").replace(/[ \t]*\n[ \t]*/g, "\n").replace(new RegExp("\\n+(\\p{Ll})", "gu"), (m, c) => m.slice(0, -1) + c.toUpperCase()));
   }
   var STYLE_IDS = ["formal", "casual", "very_casual", "excited"];
   var GREETING = new RegExp("(^|[.!?\\n]\\s*)(hey|hi|hello|yeah|yep|ok|okay|so|well|hallo|servus|moin|ja|nein|also|na)( \\p{L}+)?,\\s+", "giu");
@@ -213,7 +602,7 @@
     }
     if (style === "excited") out = out.replace(/(?<![.…])\.(?=\s*$)/u, "!");
     out = upperFirst(out);
-    if (countWords(out) > 3 && /[\p{L}\p{N}]$/u.test(out)) out += style === "excited" ? "!" : ".";
+    if (countWords(out) > 3 && /[\p{L}\p{N}]$/u.test(out) && !LIST_LINE.test(out)) out += style === "excited" ? "!" : ".";
     return out;
   }
   function wordsPattern(phrase) {
@@ -239,19 +628,25 @@
     });
     return { text: out, fixes };
   }
-  function applySnippets(text, snippets) {
+  function fillIn(text, language, now) {
+    if (!/\{(?:date|time)\}/.test(text)) return text;
+    const own = new Intl.DateTimeFormat().resolvedOptions().locale;
+    const locale = !language || own.toLowerCase().startsWith(language) ? own : language;
+    return text.replaceAll("{date}", now.toLocaleDateString(locale, { dateStyle: "long" })).replaceAll("{time}", now.toLocaleTimeString(locale, { timeStyle: "short" }));
+  }
+  function applySnippets(text, snippets, fill) {
     const list = snippets.filter((s) => String(s.trigger || "").trim() && s.text).sort((a, b) => b.trigger.length - a.trigger.length);
     if (!list.length) return { text, used: [] };
     const used = [];
     const whole = text.replace(/^[\s"„“]+|[\s.,!?"“”…]+$/gu, "").toLowerCase();
     const exact = list.find((s) => s.trigger.trim().toLowerCase().replace(/\s+/g, " ") === whole.replace(/\s+/g, " "));
-    if (exact) return { text: exact.text, used: [exact.id] };
+    if (exact) return { text: fill(exact.text), used: [exact.id] };
     const re = new RegExp(`${L}(?:${list.map((s) => `(${wordsPattern(s.trigger)})`).join("|")})${R}`, "giu");
     const out = text.replace(re, (hit, ...groups) => {
       const s = list[groups.findIndex((g, i) => i < list.length && g !== void 0)];
       if (!s) return hit;
       used.push(s.id);
-      return s.text;
+      return fill(s.text);
     });
     return { text: out, used };
   }
@@ -274,7 +669,8 @@
     prompt = "",
     removeFillers: dropFillers = true,
     layoutCommands = true,
-    pressEnterCommand = false
+    pressEnterCommand = false,
+    now = /* @__PURE__ */ new Date()
   } = {}) {
     let text = dropNonSpeech(String(raw || "").replace(/\r\n?/g, "\n"), prompt);
     let fixes = 0;
@@ -292,7 +688,7 @@
     text = applyStyle(text.replace(/^[ \t]+|[ \t]+$/g, ""), style);
     const d = applyDictionary(text, dictionary);
     fixes += d.fixes;
-    const s = applySnippets(d.text, snippets);
+    const s = applySnippets(d.text, snippets, (inserted) => fillIn(inserted, languageCode(language), now));
     const out = /\S/.test(s.text) ? s.text : "";
     return { text: out, words: countWords(out), fixes, snippets: s.used, pressEnter };
   }
@@ -384,10 +780,17 @@
       }
     }
     async _fail(res) {
-      const { error } = await res.json().catch(() => ({}));
+      const body = await res.json().catch(() => null);
+      const { error } = body || {};
       const detail = typeof error === "string" ? error.slice(0, 200) : "";
       if (res.status === 401 || res.status === 403) return new ApiError("bad-key", "Your API key was rejected. Sign in again in Settings.");
-      if (res.status === 402) return new ApiError("quota", detail || "Your 30-minute JAR Auris transcription limit has been reached.");
+      if (res.status === 402) {
+        const { quota_seconds: limit, used_seconds: used } = body || {};
+        return Object.assign(
+          new ApiError("quota", "Your free transcription minutes are used up. Your recording is kept."),
+          Number.isFinite(limit) ? { allowance: { limitSeconds: limit, usedSeconds: Number(used) || limit, remainingSeconds: 0 } } : {}
+        );
+      }
       if (res.status === 413) return new ApiError("too-large", "This recording is too long to send.");
       if (res.status === 503) return new ApiError("unavailable", detail || "Transcription is switched off right now.");
       if (res.status >= 500) return new ApiError("server", "The transcription service had a problem.");
@@ -431,9 +834,34 @@
         durationMs: Math.round(Number(data.duration || 0) * 1e3),
         backend: res.headers.get("x-jar-backend") || data.backend || "",
         latencyMs: Date.now() - t0,
-        quotaLimitSeconds: numHeader("x-jar-quota-limit-seconds"),
-        quotaUsedSeconds: numHeader("x-jar-quota-used-seconds"),
-        quotaRemainingSeconds: numHeader("x-jar-quota-remaining-seconds")
+        /** What is left of the account's minutes. No limit is null. */
+        allowance: { limitSeconds: numHeader("x-jar-quota-limit-seconds"), usedSeconds: numHeader("x-jar-quota-used-seconds"), remainingSeconds: numHeader("x-jar-quota-remaining-seconds") }
+      };
+    }
+    /** Minutes and requests per day of this account, on all its devices. Null if the server doesn't count them yet. */
+    async usage(days) {
+      const key = await this.getKey();
+      if (!key) throw new ApiError("no-key", "Sign in to see your usage.");
+      let res;
+      try {
+        res = await this.fetch(`${this.baseUrl}/v1/usage?days=${Math.round(days)}`, {
+          headers: { Authorization: `Bearer ${key}`, "User-Agent": this.userAgent },
+          redirect: "error",
+          signal: AbortSignal.timeout(12e3)
+        });
+      } catch {
+        throw new ApiError("offline", "Can’t reach the J.A.R. transcription service.");
+      }
+      if (res.status === 404) return null;
+      if (!res.ok) throw await this._fail(res);
+      const data = await res.json().catch(() => null);
+      if (!Array.isArray(data?.days)) throw new ApiError("server", "The transcription service sent an unreadable reply.");
+      const num = (v) => Number.isFinite(v) && v > 0 ? v : 0;
+      const { limit_seconds: limit, used_seconds: used } = data.allowance || {};
+      return {
+        since: typeof data.since === "string" ? data.since : null,
+        allowance: { limitSeconds: Number.isFinite(limit) ? limit : null, usedSeconds: num(used), remainingSeconds: Number.isFinite(limit) ? Math.max(0, limit - num(used)) : null },
+        days: data.days.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d?.day)).map((d) => ({ day: d.day, requests: num(d.requests), seconds: num(d.seconds), errors: num(d.errors) }))
       };
     }
     /** Best-effort hint when dictation begins so the server/GPU wakes before speech ends. */
@@ -478,228 +906,235 @@
     }
   };
 
-  // shared/supabase-auth.mjs
-  var DEFAULT_SUPABASE_URL = "https://kocfxyrqajrleihfbevq.supabase.co";
-  var DEFAULT_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_cJxJTjEmeBrrjnh9lu7ABA_Ps0wzLYz";
-  var JAR_MEDICAL_PORTAL_URL = "https://jar-medical.tech/corporate/";
-  function portalUrl(section = "") {
-    const clean = String(section || "").replace(/^#/, "");
-    if (!["", "signin", "register", "forgot"].includes(clean)) throw new Error("Unsupported portal section.");
-    return clean ? `${JAR_MEDICAL_PORTAL_URL}#${clean}` : JAR_MEDICAL_PORTAL_URL;
+  // app/voice/notes.mjs
+  var TODO = "☐";
+  var BULLET = "•";
+  var FENCE = /^([ \t]*)(?:☐|☑|•|\d{1,3}\.|#{1,3})[ \t]+/u;
+  var bare = (line) => line.replace(FENCE, "").trim();
+  var oneLine = (text, max) => text.replace(/\s+/g, " ").trim().slice(0, max);
+  function firstLine(text) {
+    for (let at = 0; at < text.length; ) {
+      const end = text.indexOf("\n", at);
+      const line = bare(text.slice(at, end < 0 ? text.length : Math.min(end, at + 2e3)));
+      if (line) return { line, rest: end < 0 ? text.length : end + 1 };
+      if (end < 0) break;
+      at = end + 1;
+    }
+    return { line: "", rest: text.length };
   }
-  function parseSupabaseUrl(value) {
-    const url = new URL(value);
-    const local = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-    if (url.username || url.password || url.search || url.hash || url.protocol !== "https:" && !(local && url.protocol === "http:")) {
-      throw new Error("Supabase Auth requires an HTTPS URL (or loopback HTTP for local development).");
-    }
-    return url.href.replace(/\/+$/, "");
+  var noteTitle = ({ title = "", text = "" }) => oneLine(title || firstLine(text).line, 120) || "Empty note";
+  function withTitle(note) {
+    if (note.title?.trim()) return note;
+    const { line, rest } = firstLine(note.text);
+    return { ...note, title: noteTitle(note), text: line.length <= 120 ? note.text.slice(rest).replace(/^\n+/, "") : note.text };
   }
-  function mapSupabaseAuthError(status, payload) {
-    const code = String(payload?.error_code || payload?.code || "").toLowerCase();
-    const msg = String(payload?.msg || payload?.error_description || payload?.message || "");
-    if (code === "invalid_credentials" || /invalid login credentials/i.test(msg)) {
-      return "Invalid jar-medical.tech email or password.";
-    }
-    if (code === "email_not_confirmed" || /email not confirmed/i.test(msg)) {
-      return "Please confirm your jar-medical.tech email address first.";
-    }
-    if (code === "user_banned" || /banned/i.test(msg)) {
-      return "This jar-medical.tech account is disabled.";
-    }
-    if (code.startsWith("over_") || status === 429) {
-      return "Too many sign-in attempts. Try again shortly.";
-    }
-    if (status >= 500) {
-      return "jar-medical.tech account service is temporarily unavailable.";
-    }
-    return "jar-medical.tech sign-in failed. Check your email and password.";
+  var TAG = new RegExp("(?:^|[\\s(])#(\\p{L}[\\p{L}\\p{N}_-]{1,39})", "gu");
+  function sortNotes(notes, by = "edited") {
+    const order = by === "title" ? (a, b) => noteTitle(a).localeCompare(noteTitle(b), void 0, { numeric: true, sensitivity: "base" }) : by === "created" ? (a, b) => (b.created ?? b.at) - (a.created ?? a.at) : (a, b) => b.at - a.at;
+    return [...notes].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || order(a, b));
   }
-  async function signInWithSupabasePassword({
-    email,
-    password,
-    supabaseUrl = DEFAULT_SUPABASE_URL,
-    publishableKey = DEFAULT_SUPABASE_PUBLISHABLE_KEY,
-    fetchImpl = globalThis.fetch,
-    signal = null
-  }) {
-    const cleanEmail = String(email || "").trim();
-    const rawPassword = String(password || "");
-    if (!cleanEmail || !cleanEmail.includes("@") || !rawPassword) {
-      throw new Error("Enter your jar-medical.tech email and password.");
-    }
-    const baseUrl = parseSupabaseUrl(supabaseUrl);
-    const key = String(publishableKey || "").trim();
-    if (!key) {
-      throw new Error("Supabase publishable key is not configured.");
-    }
-    const timeout = AbortSignal.timeout(12e3);
-    const reqSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    let res;
-    try {
-      res = await fetchImpl(`${baseUrl}/auth/v1/token?grant_type=password`, {
-        method: "POST",
-        headers: {
-          apikey: key,
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          "User-Agent": "JAR-Auris"
-        },
-        body: JSON.stringify({ email: cleanEmail, password: rawPassword }),
-        redirect: "error",
-        signal: reqSignal
-      });
-    } catch (err) {
-      if (signal?.aborted) throw err;
-      throw new Error("Could not reach jar-medical.tech account service.");
-    }
-    const payload = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(mapSupabaseAuthError(res.status, payload));
-    }
-    if (typeof payload?.access_token !== "string" || !payload.access_token) {
-      throw new Error("Invalid sign-in response from jar-medical.tech.");
-    }
-    return {
-      accessToken: payload.access_token,
-      email: String(payload.user?.email || cleanEmail).trim().toLowerCase(),
-      userId: typeof payload.user?.id === "string" ? payload.user.id : null
-    };
+  function toMarkdown({ title = "", text = "" }) {
+    const body = text.replace(/^([ \t]*)☐[ \t]+/gmu, "$1- [ ] ").replace(/^([ \t]*)☑[ \t]+/gmu, "$1- [x] ").replace(/^([ \t]*)•[ \t]+/gmu, "$1- ");
+    return `${[title.trim() && `# ${title.trim()}`, body.trimEnd()].filter(Boolean).join("\n\n")}
+`;
   }
-  async function signOutSupabaseSession({
-    accessToken,
-    supabaseUrl = DEFAULT_SUPABASE_URL,
-    publishableKey = DEFAULT_SUPABASE_PUBLISHABLE_KEY,
-    fetchImpl = globalThis.fetch
-  }) {
-    if (!accessToken) return;
-    try {
-      const baseUrl = parseSupabaseUrl(supabaseUrl);
-      const key = String(publishableKey || "").trim();
-      if (!key) return;
-      await fetchImpl(`${baseUrl}/auth/v1/logout?scope=local`, {
-        method: "POST",
-        headers: {
-          apikey: key,
-          Authorization: `Bearer ${accessToken}`,
-          Accept: "application/json",
-          "User-Agent": "JAR-Auris"
-        },
-        redirect: "error",
-        signal: AbortSignal.timeout(4e3)
-      });
-    } catch {
-    }
+  var fileName = (note, extension) => `${noteTitle(note).replace(/[\\/:*?"<>|\p{Cc}]+/gu, " ").replace(/\s+/g, " ").replace(/^[. ]+|[. ]+$/g, "").slice(0, 80) || "Note"}.${extension}`;
+  var items = (...lines) => lines.map((l) => `${TODO} ${l}`).join("\n");
+  var TEMPLATES = [
+    { id: "todo", name: "To-do list", title: "To do", text: `${TODO} ` },
+    { id: "meeting", name: "Meeting notes", title: "Meeting, {date}", text: `Who was there
+${BULLET} 
+
+What we talked about
+${BULLET} 
+
+Decisions
+${BULLET} 
+
+Next steps
+${TODO} ` },
+    { id: "debrief", name: "Exercise debrief", title: "Exercise debrief, {date}", text: `What was planned
+
+
+What happened
+
+
+Went well
+${BULLET} 
+
+To improve
+${BULLET} 
+
+Next steps
+${TODO} ` },
+    { id: "log", name: "Daily log", title: "{date}", text: `${items("", "", "")}
+
+Notes
+` }
+  ];
+
+  // app/voice/usage.mjs
+  var DAY2 = 24 * 60 * 60 * 1e3;
+  var isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+  function usageRows({ dictation, usage }) {
+    return [
+      ...(dictation?.days || []).map((d) => ({ ...d, source: "dictation" })),
+      ...(usage || []).map((r) => ({ day: r.day, source: r.api_key_id || "playground", requests: r.request_count, seconds: r.audio_seconds, errors: r.error_count }))
+    ];
   }
-  async function callAccountRpc(name, body, { accessToken, supabaseUrl, publishableKey, fetchImpl }) {
-    let res;
-    try {
-      res = await fetchImpl(`${parseSupabaseUrl(supabaseUrl)}/rest/v1/rpc/${name}`, {
-        method: "POST",
-        headers: {
-          apikey: publishableKey,
-          Authorization: `Bearer ${accessToken}`,
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          "User-Agent": "JAR-Auris"
-        },
-        body: JSON.stringify(body),
-        redirect: "error",
-        signal: AbortSignal.timeout(12e3)
-      });
-    } catch {
-      throw new Error("Could not reach jar-medical.tech account service.");
-    }
-    const payload = await res.json().catch(() => null);
-    if (!res.ok) {
-      if (/limit-reached/.test(String(payload?.message || ""))) {
-        throw new Error("Your account already has five active API keys. Remove one on jar-medical.tech, then sign in again.");
-      }
-      throw new Error("jar-medical.tech could not create an API key for this app.");
-    }
-    return payload;
-  }
-  async function createAccountApiKey({
-    email,
-    password,
-    name,
-    replaceKeyId = null,
-    onAuthenticated,
-    authenticate,
-    supabaseUrl = DEFAULT_SUPABASE_URL,
-    publishableKey = DEFAULT_SUPABASE_PUBLISHABLE_KEY,
-    fetchImpl = globalThis.fetch
-  }) {
-    const opts = { supabaseUrl, publishableKey, fetchImpl };
-    const session = authenticate ? await authenticate() : await signInWithSupabasePassword({ email, password, ...opts });
-    const auth = { ...opts, accessToken: session.accessToken };
-    try {
-      if (replaceKeyId) await callAccountRpc("revoke_api_key", { p_key_id: replaceKeyId }, auth).catch(() => {
-      });
-      const created = await callAccountRpc("create_api_key", { p_name: String(name || "").slice(0, 60) }, auth);
-      if (!/^jar_sk_[0-9a-f]{40,128}$/.test(created?.key || "")) throw new Error("jar-medical.tech returned an invalid API key.");
-      await onAuthenticated?.(session);
-      return { email: session.email, key: created.key, keyId: created.id || null, prefix: created.key.slice(0, 14) };
-    } finally {
-      await signOutSupabaseSession(auth);
-    }
+  function periods(rows, days, now = Date.now()) {
+    const start = isoDay(now - (days - 1) * DAY2), before = isoDay(now - (2 * days - 1) * DAY2);
+    return { current: rows.filter((r) => r.day >= start), previous: rows.filter((r) => r.day >= before && r.day < start) };
   }
 
   // app/voice/calls.mjs
+  var cell = (v) => `"${String(v ?? "").replace(/^([=+\-@\t])/, "'$1").replace(/"/g, '""')}"`;
+  var csv = (rows) => `\uFEFF${rows.map((r) => `${r.map(cell).join(",")}\r
+`).join("")}`;
   var SAVE = { dictionary: "saveWord", snippets: "saveSnippet", notes: "saveNote" };
-  function createCalls({ store, api, controller, secret, access, browserSignIn, deviceName, copyText, saveFile, changed, historyChanged, fetchImpl }) {
+  function createCalls({ store, api, controller, secret, session, access, browserSignIn, deviceName, copyText, saveFile, notePdf, changed, historyChanged, fetchImpl }) {
+    const dashboard = createDashboard({ session, api });
+    const server = { supabaseUrl: session.url, publishableKey: session.publishableKey, fetchImpl };
+    const today = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    let turn = 0;
+    let waiting2 = null;
+    const stopWaiting = () => {
+      if (waiting2) void signOutSupabaseSession({ ...server, accessToken: waiting2.session.accessToken });
+      waiting2 = null;
+    };
     return {
       history: (query) => store.queryHistory(query),
       status: () => api.status(),
-      async signIn({ email, password, provider }) {
+      stopWaiting,
+      /**
+       * Returns { keys } if the plan has no free API key. The user then picks one, and `replace` is the key to revoke.
+       */
+      async signIn({ email, password, provider, replace }) {
         access?.clear();
+        turn++;
         const generation = access?.generation;
         const current = () => access?.generation === generation;
-        const r = await createAccountApiKey({
-          authenticate: provider && browserSignIn ? () => browserSignIn(provider) : void 0,
-          email,
-          password,
-          name: deviceName,
-          replaceKeyId: store.data.account?.keyId || null,
-          fetchImpl,
-          onAuthenticated: (session) => access && current() ? access.exchange(session.accessToken, session.email) : void 0
-        });
-        if (!current()) return;
-        await secret.set(r.key);
-        if (!current()) return;
-        store.setAccount({ email: r.email, keyId: r.keyId, prefix: r.prefix, source: "sign-in", ...provider && browserSignIn ? { provider } : {} });
+        const before = replace ? waiting2 : null;
+        if (replace && !before) throw new Error("That took too long. Sign in again.");
+        if (before) waiting2 = null;
+        else stopWaiting();
+        const browser = before ? before.provider : browserSignIn && provider;
+        let r;
+        try {
+          r = await createAccountApiKey({
+            authenticate: before ? async () => before.session : browser ? () => browserSignIn(browser) : void 0,
+            email,
+            password,
+            name: deviceName,
+            replaceKeyIds: [store.data.account?.keyId, replace].filter(Boolean),
+            keepSession: true,
+            ...server,
+            onAuthenticated: (from) => access && current() ? access.exchange(from.accessToken, from.email) : void 0
+          });
+        } catch (err) {
+          if (err.code !== "limit-reached" || !err.session?.userId || !current()) throw err;
+          waiting2 = { session: err.session, provider: browser };
+          return { keys: await session.keysOf(err.session) };
+        }
+        if (current()) await secret.set(r.key);
+        if (!current()) return void signOutSupabaseSession({ ...server, accessToken: r.session.accessToken });
+        await session.adopt(r.session);
+        store.setAccount({ email: r.email, keyId: r.keyId, prefix: r.prefix, source: "sign-in", ...browser ? { provider: browser } : {} });
         changed();
       },
       async useKey({ key }) {
-        const clean = String(key || "").trim();
-        if (!/^\S{16,200}$/.test(clean)) throw new Error("That doesn’t look like an API key.");
-        await api.checkKey(clean);
+        const clean2 = String(key || "").trim();
+        if (!/^\S{16,200}$/.test(clean2)) throw new Error("That doesn’t look like an API key.");
+        await api.checkKey(clean2);
         access?.clear();
-        await secret.set(clean);
-        store.setAccount({ email: null, keyId: null, prefix: clean.slice(0, 10), source: "key" });
+        await session.end();
+        await secret.set(clean2);
+        store.setAccount({ email: null, keyId: null, prefix: clean2.slice(0, 10), source: "key" });
         changed();
       },
       async signOut() {
         access?.clear();
+        stopWaiting();
+        const mine = ++turn, keyId = store.data.account?.keyId;
         await secret.set("");
-        store.setAccount(store.data.account?.keyId ? { keyId: store.data.account.keyId } : null);
+        store.setAccount(keyId ? { keyId } : null);
         changed();
+        if (keyId && session.saved) await session.rpc("revoke_api_key", { p_key_id: keyId }).then(() => {
+          if (mine === turn) store.setAccount(null);
+        }, () => {
+        });
+        if (mine === turn) await session.end();
       },
       /** Which account is in use, without the key itself. */
       account() {
         const { account } = store.data;
         return secret.get() ? { email: account?.email || null, prefix: account?.prefix || "", source: account?.source || "key", ...account?.provider ? { provider: account.provider } : {} } : null;
       },
+      /** action: 'load', 'export', or one of the things that can be done there */
+      async dashboard({ action, ...arg }) {
+        if (action === "export") {
+          const r = await dashboard.load(arg);
+          const names = { dictation: "Dictation with JAR Auris", playground: "Playground" };
+          const rows = periods(usageRows(r), r.days).current.sort((a, b) => a.day.localeCompare(b.day)).map((u) => [u.day, names[u.source] || r.keys?.find((k) => k.id === u.source)?.name || u.source, u.requests, Math.round(u.seconds), u.errors]);
+          if (!rows.length) throw new Error(Object.values(r.errors)[0] || "There is no usage in this period.");
+          return saveFile(`JAR usage ${today()}.csv`, csv([["day", "source", "requests", "seconds", "failed"], ...rows]));
+        }
+        if (!Object.hasOwn(dashboard, action)) throw new Error("Unknown action");
+        const result = await dashboard[action](arg);
+        if (action === "load" && result.dictation) store.setAllowance(result.dictation.allowance);
+        if (action === "revokeKey" && arg.id === store.data.account?.keyId) {
+          store.setAccount({ ...store.data.account, keyId: null });
+          await this.signOut();
+        }
+        return result;
+      },
       save({ kind, entry }) {
         if (!Object.hasOwn(SAVE, kind)) throw new Error("Unknown list");
-        const { id, word, from, trigger, text } = entry || {};
-        const saved = store[SAVE[kind]]({ id, word, from, trigger, text });
+        const { id, word, from, trigger, text, title, pinned, deleted } = entry || {};
+        const saved = store[SAVE[kind]]({ id, word, from, trigger, text, title, pinned, deleted });
         changed();
         return saved;
       },
       remove({ kind, id }) {
         store.remove(kind, id);
         changed();
+      },
+      /** Words separated by lines or commas. */
+      addWords({ text }) {
+        const words = String(text || "").slice(0, 5e4).split(/[\n,;]+/).map((w) => w.trim()).filter(Boolean).slice(0, 1e3);
+        const added = store.addWords(words);
+        changed();
+        return { added, known: new Set(words.map((w) => w.toLowerCase())).size - added };
+      },
+      copy: ({ text }) => copyText(String(text || "")),
+      async exportNote({ id, as }) {
+        const note = store.notes.find((n) => n.id === id);
+        if (!note) throw new Error("That note no longer exists.");
+        if (as === "pdf") return saveFile(fileName(note, "pdf"), await notePdf(note));
+        if (as === "md") return saveFile(fileName(note, "md"), toMarkdown(note));
+        return saveFile(fileName(note, "txt"), `${note.title ? `${note.title}
+
+` : ""}${note.text.trimEnd()}
+`);
+      },
+      exportNotes() {
+        const notes = sortNotes(store.notes.filter((n) => !n.deleted), "created");
+        if (!notes.length) throw new Error("There are no notes yet.");
+        return saveFile(`JAR Auris notes ${today()}.md`, notes.map((n) => toMarkdown(withTitle(n))).join("\n---\n\n"));
+      },
+      backup: () => saveFile(`JAR Auris backup ${today()}.json`, `${JSON.stringify(store.backup(), null, 1)}
+`),
+      restore({ text }) {
+        let file;
+        try {
+          file = JSON.parse(String(text).replace(/^\uFEFF/, ""));
+        } catch {
+          throw new Error("This file isn’t a JAR Auris backup.");
+        }
+        const added = store.restore(file);
+        historyChanged();
+        changed();
+        return added;
       },
       async entry({ id, action, text }) {
         const entry = store.find(id);
@@ -726,13 +1161,10 @@
         historyChanged();
         changed();
       },
-      async export() {
-        const cell = (v) => `"${String(v ?? "").replace(/^([=+\-@\t])/, "'$1").replace(/"/g, '""')}"`;
-        const rows = store.history.filter((e) => e.status === "ok").map((e) => [new Date(e.at).toISOString(), e.app?.name, e.language, e.words, e.text].map(cell).join(","));
-        return saveFile("dictation-history.csv", `\uFEFFtime,app,language,words,text\r
-${rows.join("\r\n")}\r
-`);
-      }
+      export: () => saveFile(`JAR Auris history ${today()}.csv`, csv([
+        ["time", "app", "language", "words", "text"],
+        ...store.history.filter((e) => e.status === "ok").map((e) => [new Date(e.at).toISOString(), e.app?.name, e.language, e.words, e.text])
+      ]))
     };
   }
 
@@ -772,9 +1204,9 @@ ${rows.join("\r\n")}\r
   var WARM_DELAY_MS = 180;
   var SILENCE = 25e-4;
   var DictationController = class extends EventEmitter {
-    constructor({ store, api, recorder, insert, getApp, now = Date.now, maxRecordingMs = MAX_RECORDING_MS }) {
+    constructor({ store, api, recorder, insert, getApp, signedIn = () => true, now = Date.now, maxRecordingMs = MAX_RECORDING_MS }) {
       super();
-      Object.assign(this, { store, api, recorder, insert, getApp, now, maxRecordingMs });
+      Object.assign(this, { store, api, recorder, insert, getApp, signedIn, now, maxRecordingMs });
       this.rec = null;
       this.processing = 0;
       this.queue = Promise.resolve();
@@ -802,6 +1234,7 @@ ${rows.join("\r\n")}\r
     // ---- Shortcut events ---------------------------------------------------------
     handle({ ev, id }) {
       if (ev === "other") {
+        clearTimeout(this.tapTimer);
         if (this.rec?.mode === "hold" && this.now() - this.rec.startedAt < 700) this._discard();
         return;
       }
@@ -816,10 +1249,15 @@ ${rows.join("\r\n")}\r
       const doubleTap = this.now() - this.lastTapAt < DOUBLE_TAP_MS;
       this.lastTapAt = -Infinity;
       clearTimeout(this.tapTimer);
+      if (!doubleTap && !this.signedIn()) {
+        this.tapTimer = setTimeout(() => this._signInFirst(), TAP_MS);
+        return void 0;
+      }
       return this.begin(doubleTap ? "hands" : "hold");
     }
     _pttUp() {
       this.endedByPtt = false;
+      clearTimeout(this.tapTimer);
       if (this.rec?.mode !== "hold") return;
       if (this.now() - this.rec.startedAt >= TAP_MS) return this.finish();
       this._discard();
@@ -839,6 +1277,7 @@ ${rows.join("\r\n")}\r
     begin(mode) {
       if (this.rec) return;
       clearTimeout(this.tapTimer);
+      if (!this.signedIn()) return this._signInFirst();
       this._dropCancelled();
       const rec = { id: crypto_default.randomUUID(), mode, startedAt: this.now(), timers: [] };
       this.rec = rec;
@@ -864,6 +1303,9 @@ ${rows.join("\r\n")}\r
         }, WARM_DELAY_MS));
       }
       this._changed();
+    }
+    _signInFirst() {
+      this._notice({ kind: "error", text: "Sign in to start dictating.", action: "account", sound: "error", ttl: 8e3 });
     }
     _microphoneFailed(err) {
       this._notice({ kind: "error", text: err.message || "The microphone could not be started.", action: "microphone", sound: "error", ttl: 8e3 });
@@ -952,21 +1394,37 @@ ${rows.join("\r\n")}\r
     giveUp() {
       for (const request of this.requests) request.abort();
     }
+    /** Asks the service what was said. */
+    async _request(wav, prompt, signal) {
+      const allowed = this.store.settings.languages;
+      const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : "", signal });
+      if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], signal });
+      return r;
+    }
+    _text(r, style, prompt, snippets) {
+      const { settings, data } = this.store;
+      const { removeFillers: removeFillers2, layoutCommands, pressEnterCommand } = settings;
+      return processTranscript(r.text, { language: r.language || settings.languages[0] || "", dictionary: data.dictionary, snippets, style, prompt, removeFillers: removeFillers2, layoutCommands, pressEnterCommand });
+    }
+    /** The text of one piece of a recording that the user opened. It is counted, but not kept in the history. */
+    async transcribePiece(wav, ms, signal) {
+      const prompt = buildPrompt(this.store.data.dictionary);
+      const r = await this._request(wav, prompt, signal);
+      this.store.countRequest({ backend: r.backend, audioMs: r.durationMs || ms, latencyMs: r.latencyMs, allowance: r.allowance });
+      return this._text(r, "formal", prompt, []).text;
+    }
     async _transcribe(entry, wav) {
       const { settings, data } = this.store;
       const prompt = buildPrompt(data.dictionary);
-      const allowed = settings.languages;
       const request = new AbortController();
       const { signal } = request;
       this.requests.add(request);
       let r;
       try {
-        r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : "", signal });
-        if (allowed.length > 1 && r.language && !allowed.includes(r.language)) {
-          r = await this.api.transcribe({ wav, prompt, language: allowed[0], signal });
-        }
-      } catch (failure) {
-        const err = signal.aborted ? new Error("Stopped before the text was ready.") : failure;
+        r = await this._request(wav, prompt, signal);
+      } catch (failure2) {
+        const err = signal.aborted ? new Error("Stopped before the text was ready.") : failure2;
+        if (err.allowance) this.store.setAllowance(err.allowance);
         if (settings.retention === "never") {
           if (this.unsaved && this.unsaved.entry.id !== entry.id) this.recorder.forget?.(this.unsaved.entry.id);
           this.unsaved = { entry, wav };
@@ -983,18 +1441,9 @@ ${rows.join("\r\n")}\r
       this.store.dropAudio(entry.id);
       this.recorder.forget?.(entry.id);
       if (this.unsaved?.entry.id === entry.id) this.unsaved = null;
-      this.store.countRequest({ backend: r.backend, audioMs: r.durationMs || entry.ms, latencyMs: r.latencyMs });
+      this.store.countRequest({ backend: r.backend, audioMs: r.durationMs || entry.ms, latencyMs: r.latencyMs, allowance: r.allowance });
       const styleKey = entry.category === "documents" ? "other" : entry.category;
-      const out = processTranscript(r.text, {
-        language: r.language || allowed[0] || "",
-        dictionary: data.dictionary,
-        snippets: data.snippets,
-        style: this.store.styleFor(styleKey),
-        prompt,
-        removeFillers: settings.removeFillers,
-        layoutCommands: settings.layoutCommands,
-        pressEnterCommand: settings.pressEnterCommand
-      });
+      const out = this._text(r, this.store.styleFor(styleKey), prompt, data.snippets);
       if (!out.text) {
         if (this.store.find(entry.id)) this.store.deleteEntry(entry.id);
         this.emit("history");
@@ -1061,9 +1510,11 @@ ${rows.join("\r\n")}\r
   var path_default = { resolve: (path) => path, join: (...parts) => parts.join("/") };
 
   // app/voice/store.mjs
-  var DAY = 24 * 60 * 60 * 1e3;
+  var DAY3 = 24 * 60 * 60 * 1e3;
   var MAX_HISTORY = 5e3;
-  var RETENTION = ["forever", "24h", "never"];
+  var TRASH_DAYS = 30;
+  var CHOICES = { retention: ["forever", "24h", "never"], theme: ["system", "light", "dark"], notesSort: ["edited", "created", "title"] };
+  var PORTABLE = ["languages", "styles", "removeFillers", "layoutCommands", "pressEnterCommand", "trailingSpace", "autoLearn", "theme", "notesSort"];
   var DEFAULT_SETTINGS = Object.freeze({
     onboarded: false,
     shortcuts: {},
@@ -1090,6 +1541,9 @@ ${rows.join("\r\n")}\r
     restoreClipboard: true,
     autoLearn: true,
     retention: "forever",
+    theme: "system",
+    // computers, phones follow the system
+    notesSort: "edited",
     styles: { personal: "formal", work: "formal", email: "formal", other: "formal" }
   });
   var localDay = (ms) => {
@@ -1107,6 +1561,9 @@ ${rows.join("\r\n")}\r
       return fallback;
     }
   }
+  var isObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+  var count = (v) => Number.isFinite(v) && v > 0 ? v : 0;
+  var clean = (v, max) => typeof v === "string" ? v.replace(/\r\n?/g, "\n").slice(0, max) : "";
   var VoiceStore = class {
     constructor(dir, { now = Date.now } = {}) {
       this.dir = path_default.resolve(dir);
@@ -1121,14 +1578,22 @@ ${rows.join("\r\n")}\r
         settings: { ...DEFAULT_SETTINGS, ...saved.settings, styles: { ...DEFAULT_SETTINGS.styles, ...saved.settings?.styles } },
         dictionary: Array.isArray(saved.dictionary) ? saved.dictionary : [],
         snippets: Array.isArray(saved.snippets) ? saved.snippets : [],
-        notes: Array.isArray(saved.notes) ? saved.notes : [],
         account: saved.account || null,
         // { email, keyId, prefix, source } without the key itself
         pasteToken: typeof saved.pasteToken === "string" ? saved.pasteToken : null
         // Wayland: null = not allowed yet
       };
+      this._loadNotes(saved.notes);
       this._loadHistory();
       this.prune();
+    }
+    /** Notes have a file of their own since version 1. Before, they were in voice.json. */
+    _loadNotes(older) {
+      const notes = readJson(this._file("notes"), null);
+      this.notes = Array.isArray(notes) ? notes : Array.isArray(older) ? older : [];
+      if (!Array.isArray(older)) return;
+      if (!Array.isArray(notes)) this._write("notes", this.notes);
+      this._save();
     }
     _loadHistory() {
       this.history = readJson(this._file("history"), []);
@@ -1146,6 +1611,9 @@ ${rows.join("\r\n")}\r
     _save() {
       this._write("voice", this.data);
     }
+    _saveNotes() {
+      this._write("notes", this.notes);
+    }
     get settings() {
       return this.data.settings;
     }
@@ -1153,8 +1621,8 @@ ${rows.join("\r\n")}\r
       const s = this.data.settings;
       for (const [key, value] of Object.entries(patch || {})) {
         if (!(key in DEFAULT_SETTINGS)) continue;
-        if (key === "retention") {
-          if (RETENTION.includes(value)) s.retention = value;
+        if (CHOICES[key]) {
+          if (CHOICES[key].includes(value)) s[key] = value;
         } else if (key === "languages") {
           if (Array.isArray(value)) s.languages = [...new Set(value.filter((v) => /^[a-z]{2,3}$/.test(v)))].slice(0, 12);
         } else if (key === "microphone") {
@@ -1184,11 +1652,11 @@ ${rows.join("\r\n")}\r
     }
     // ---- Dictionary, snippets, notes -----------------------------------------
     saveWord({ id, word, from = [], source = "manual" }) {
-      const clean = String(word || "").trim().replace(/\s+/g, " ").slice(0, 80);
-      if (!clean) throw new Error("Enter a word.");
-      const misspellings = [...new Set((Array.isArray(from) ? from : String(from).split(",")).map((f) => String(f).trim()).filter(Boolean))].filter((f) => f !== clean).slice(0, 10);
+      const clean2 = String(word || "").trim().replace(/\s+/g, " ").slice(0, 80);
+      if (!clean2) throw new Error("Enter a word.");
+      const misspellings = [...new Set((Array.isArray(from) ? from : String(from).split(",")).map((f) => String(f).trim()).filter(Boolean))].filter((f) => f !== clean2).slice(0, 10);
       const list = this.data.dictionary;
-      const same = list.find((e) => e.id !== id && e.word.toLowerCase() === clean.toLowerCase());
+      const same = list.find((e) => e.id !== id && e.word.toLowerCase() === clean2.toLowerCase());
       if (same && source === "manual") throw new Error(`“${same.word}” is already in your dictionary.`);
       if (same) {
         same.from = [.../* @__PURE__ */ new Set([...same.from, ...misspellings])].slice(0, 10);
@@ -1196,10 +1664,24 @@ ${rows.join("\r\n")}\r
         return same;
       }
       const existing = list.find((e) => e.id === id);
-      if (existing) Object.assign(existing, { word: clean, from: misspellings });
-      else list.unshift({ id: crypto_default.randomUUID(), word: clean, from: misspellings, source, at: this.now() });
+      if (existing) Object.assign(existing, { word: clean2, from: misspellings });
+      else list.unshift({ id: crypto_default.randomUUID(), word: clean2, from: misspellings, source, at: this.now() });
       this._save();
       return existing || list[0];
+    }
+    /** Several words at once. Returns how many were new. */
+    addWords(words) {
+      const known = new Set(this.data.dictionary.map((e) => e.word.toLowerCase()));
+      let added = 0;
+      for (const raw of words) {
+        const word = String(raw).trim().replace(/\s+/g, " ").slice(0, 80);
+        if (!word || known.has(word.toLowerCase())) continue;
+        known.add(word.toLowerCase());
+        this.data.dictionary.unshift({ id: crypto_default.randomUUID(), word, from: [], source: "manual", at: this.now() });
+        added++;
+      }
+      if (added) this._save();
+      return added;
     }
     saveSnippet({ id, trigger, text }) {
       const t = String(trigger || "").trim().replace(/\s+/g, " ").slice(0, 80);
@@ -1216,22 +1698,122 @@ ${rows.join("\r\n")}\r
       this._save();
       return existing || list[0];
     }
-    saveNote({ id, text }) {
-      const body = String(text ?? "").slice(0, 2e5);
-      const list = this.data.notes;
-      let note = list.find((n) => n.id === id);
-      if (note) Object.assign(note, { text: body, at: this.now() });
-      else {
-        note = { id: crypto_default.randomUUID(), text: body, at: this.now() };
-        list.unshift(note);
+    /** Changes only what is given. `deleted` moves a note to the trash and back. */
+    saveNote({ id, title, text, pinned, deleted }) {
+      let note = this.notes.find((n) => n.id === id);
+      if (!note) {
+        note = { id: crypto_default.randomUUID(), text: "", created: this.now(), at: this.now() };
+        this.notes.unshift(note);
       }
-      this._save();
+      const next = { title: title === void 0 ? note.title || "" : clean(String(title), 200).replace(/\n/g, " "), text: text === void 0 ? note.text : clean(String(text), 2e5) };
+      if (next.title !== (note.title || "") || next.text !== note.text) Object.assign(note, next, { at: this.now() });
+      if (!note.title) delete note.title;
+      if (pinned === true) note.pinned = true;
+      else if (pinned === false) delete note.pinned;
+      if (deleted === true) note.deleted = this.now();
+      else if (deleted === false) delete note.deleted;
+      this._saveNotes();
       return note;
     }
+    /** For good. Notes usually go to the trash first, see saveNote. */
     remove(kind, id) {
-      if (!["dictionary", "snippets", "notes"].includes(kind)) return;
-      this.data[kind] = this.data[kind].filter((e) => e.id !== id);
-      this._save();
+      if (kind === "notes") {
+        this.notes = this.notes.filter((n) => n.id !== id);
+        this._saveNotes();
+      } else if (kind === "trash") {
+        this.notes = this.notes.filter((n) => !n.deleted);
+        this._saveNotes();
+      } else if (["dictionary", "snippets"].includes(kind)) {
+        this.data[kind] = this.data[kind].filter((e) => e.id !== id);
+        this._save();
+      }
+    }
+    // ---- Backup ----------------------------------------------------------------
+    backup() {
+      return {
+        app: "JAR Auris",
+        format: 1,
+        saved: new Date(this.now()).toISOString(),
+        settings: Object.fromEntries(PORTABLE.map((k) => [k, this.settings[k]])),
+        dictionary: this.data.dictionary,
+        snippets: this.data.snippets,
+        notes: this.notes,
+        history: this.history.filter((e) => e.status === "ok"),
+        stats: this.stats
+      };
+    }
+    /** Adds what is missing here. Of two versions of a note, the newer one stays. Nothing is deleted. */
+    restore(file) {
+      if (!isObject(file) || file.app !== "JAR Auris" || !Array.isArray(file.notes)) throw new Error("This file isn’t a JAR Auris backup.");
+      if (file.format !== 1) throw new Error("This backup is from a newer version. Update JAR Auris first.");
+      const list = (v) => Array.isArray(v) ? v.filter(isObject) : [];
+      const id = (v) => /^[\w-]{1,64}$/.test(v) ? v : crypto_default.randomUUID();
+      const added = { notes: 0, dictionary: 0, snippets: 0, history: 0 };
+      for (const n of list(file.notes)) {
+        const note = { id: id(n.id), text: clean(n.text, 2e5), created: count(n.created) || count(n.at) || this.now(), at: count(n.at) || this.now() };
+        if (clean(n.title, 200)) note.title = clean(n.title, 200);
+        if (n.pinned === true) note.pinned = true;
+        if (count(n.deleted)) note.deleted = n.deleted;
+        const at = this.notes.findIndex((e) => e.id === note.id);
+        if (at < 0) this.notes.push(note);
+        else if (this.notes[at].at < note.at) this.notes[at] = note;
+        else continue;
+        added.notes++;
+      }
+      for (const e of list(file.dictionary)) {
+        const word = clean(e.word, 80).trim();
+        if (!word || this.data.dictionary.some((d) => d.word.toLowerCase() === word.toLowerCase())) continue;
+        this.data.dictionary.push({ id: crypto_default.randomUUID(), word, from: (Array.isArray(e.from) ? e.from : []).map((f) => clean(f, 80)).filter(Boolean).slice(0, 10), source: e.source === "learned" ? "learned" : "manual", at: count(e.at) || this.now() });
+        added.dictionary++;
+      }
+      for (const e of list(file.snippets)) {
+        const trigger = clean(e.trigger, 80).trim(), text = clean(e.text, 1e4);
+        if (!trigger || !text.trim() || this.data.snippets.some((d) => d.trigger.toLowerCase() === trigger.toLowerCase())) continue;
+        this.data.snippets.push({ id: crypto_default.randomUUID(), trigger, text, at: count(e.at) || this.now() });
+        added.snippets++;
+      }
+      if (this.settings.retention !== "never") {
+        const known = new Set(this.history.map((e) => e.id));
+        for (const e of list(file.history)) {
+          const entry = {
+            id: id(e.id),
+            at: count(e.at),
+            ms: count(e.ms),
+            app: isObject(e.app) ? { id: clean(e.app.id, 200), name: clean(e.app.name, 200) } : null,
+            category: clean(e.category, 20) || "other",
+            status: "ok",
+            text: clean(e.text, 1e5),
+            raw: clean(e.raw, 1e5),
+            words: count(e.words),
+            language: clean(e.language, 20),
+            backend: clean(e.backend, 40),
+            latencyMs: count(e.latencyMs)
+          };
+          if (!entry.at || !entry.text || known.has(entry.id)) continue;
+          this.history.push(entry);
+          added.history++;
+        }
+        this.history.sort((a, b) => b.at - a.at);
+        this.history.splice(MAX_HISTORY);
+        this._write("history", this.history);
+      }
+      if (!this.stats.words && isObject(file.stats)) this._restoreStats(file.stats);
+      this._saveNotes();
+      this.updateSettings(Object.fromEntries(PORTABLE.filter((k) => isObject(file.settings) && k in file.settings).map((k) => [k, file.settings[k]])));
+      this.prune();
+      return added;
+    }
+    _restoreStats(from) {
+      const counts = (v) => Object.fromEntries(Object.entries(isObject(v) ? v : {}).slice(0, 500).filter(([, n]) => count(n)).map(([k, n]) => [clean(k, 200), n]));
+      const s = this.stats;
+      for (const key of ["words", "ms", "fixes", "requests", "audioMs", "latencyMs"]) s[key] = count(from[key]);
+      s.backends = counts(from.backends);
+      s.days = {};
+      for (const [day, d] of Object.entries(isObject(from.days) ? from.days : {})) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !isObject(d)) continue;
+        s.days[day] = { words: count(d.words), ms: count(d.ms), count: count(d.count), fixes: count(d.fixes), apps: counts(d.apps), categories: counts(d.categories) };
+      }
+      this._write("stats", s);
     }
     // ---- History ---------------------------------------------------------------
     /** Adds or updates one dictation. */
@@ -1262,10 +1844,15 @@ ${rows.join("\r\n")}\r
       this.history = [];
       this._write("history", this.history);
     }
-    /** Applies the retention setting. */
+    /** Applies the retention setting and empties the trash. */
     prune() {
+      const old = this.now() - TRASH_DAYS * DAY3;
+      if (this.notes.some((n) => n.deleted < old)) {
+        this.notes = this.notes.filter((n) => !(n.deleted < old));
+        this._saveNotes();
+      }
       const { retention } = this.settings;
-      const cutoff = retention === "never" ? Infinity : retention === "24h" ? this.now() - DAY : -Infinity;
+      const cutoff = retention === "never" ? Infinity : retention === "24h" ? this.now() - DAY3 : -Infinity;
       const keep = this.history.filter((e) => e.at >= cutoff);
       if (keep.length !== this.history.length) {
         this.history = keep;
@@ -1309,8 +1896,14 @@ ${rows.join("\r\n")}\r
       day.categories[category] = (day.categories[category] || 0) + words;
       this._write("stats", s);
     }
-    countRequest({ backend, audioMs, latencyMs }) {
+    /** What is left of the account's minutes, as the service last said. */
+    setAllowance({ limitSeconds, usedSeconds, remainingSeconds }) {
+      this.stats.allowance = Number.isFinite(limitSeconds) ? { limitSeconds, usedSeconds, remainingSeconds, at: this.now() } : null;
+      this._write("stats", this.stats);
+    }
+    countRequest({ backend, audioMs, latencyMs, allowance }) {
       const s = this.stats;
+      if (allowance) s.allowance = Number.isFinite(allowance.limitSeconds) ? { ...allowance, at: this.now() } : null;
       s.requests++;
       s.audioMs += audioMs;
       s.latencyMs += latencyMs;
@@ -1335,7 +1928,7 @@ ${rows.join("\r\n")}\r
       let longest = 0, run = 0, prev = null;
       for (const key of Object.keys(days).filter((k) => days[k].count).sort()) {
         const noon = (/* @__PURE__ */ new Date(`${key}T12:00:00`)).getTime();
-        run = prev !== null && Math.round((noon - prev) / DAY) === 1 ? run + 1 : 1;
+        run = prev !== null && Math.round((noon - prev) / DAY3) === 1 ? run + 1 : 1;
         longest = Math.max(longest, run);
         prev = noon;
       }
@@ -1350,7 +1943,7 @@ ${rows.join("\r\n")}\r
   };
 
   // mobile/core/stores.mjs
-  var DAY2 = 24 * 60 * 60 * 1e3;
+  var DAY4 = 24 * 60 * 60 * 1e3;
   var NOTES = ["record", "deleteEntry", "countDictation", "countRequest", "countFixes"];
   var inbox = (store) => path_default.join(store.dir, "inbox");
   var KeyboardStore = class extends VoiceStore {
@@ -1363,13 +1956,22 @@ ${rows.join("\r\n")}\r
       this.history ??= [];
       this.stats = { words: 0, ms: 0, fixes: 0, requests: 0, audioMs: 0, latencyMs: 0, backends: {}, days: {} };
     }
+    /** The keyboard has no notes, and leaves older ones in voice.json for the app to move. */
+    _loadNotes() {
+      this.notes = [];
+    }
     _write(name, value) {
       if (name === "voice") super._write(name, value);
+    }
+    /** The app may have saved something since. The keyboard only ever changes the style. */
+    _save() {
+      const now = readJson(this._file("voice"), {});
+      this._write("voice", { ...now, settings: { ...now.settings, styles: this.settings.styles } });
     }
     /** The app removes recordings and old texts. The keyboard only shortens notes it can still reach. */
     prune() {
       if (this.settings.retention === "forever") return;
-      const cutoff = this.settings.retention === "24h" ? this.now() - DAY2 : Infinity;
+      const cutoff = this.settings.retention === "24h" ? this.now() - DAY4 : Infinity;
       for (const name of fs_default.readdirSync(inbox(this))) {
         const [kind, arg] = readJson(path_default.join(inbox(this), name), []);
         if (kind === "record" && arg.at < cutoff) fs_default.rmSync(path_default.join(inbox(this), name));
@@ -1416,9 +2018,18 @@ ${rows.join("\r\n")}\r
     const joined = /[^\s([{<«„“‘"'/@#-]$/u.test(before) && /^[\p{L}\p{N}([{«„“"']/u.test(text) && !isUnspaced(before);
     return (joined ? " " : "") + (/^\s/.test(after) ? text.replace(/ $/, "") : text);
   }
-  function createCore({ role, platform, device, version, baseUrl = PRODUCTION_COORDINATOR }) {
+  function createCore({ role, platform, device, version, baseUrl = PRODUCTION_COORDINATOR, accountUrl }) {
     const store = new (role === "keyboard" ? KeyboardStore : AppStore)("voice");
-    const secret = { get: () => host_default.getKey(), set: async (key) => host_default.setKey(key) };
+    const secrets = () => {
+      const kept = host_default.getKey();
+      return kept.startsWith("{") ? JSON.parse(kept) : { key: kept, session: "" };
+    };
+    const keep = (part) => {
+      const all = { ...secrets(), ...part };
+      host_default.setKey(all.session ? JSON.stringify(all) : all.key);
+    };
+    const secret = { get: () => secrets().key, set: async (key) => keep({ key }) };
+    const session = new AccountSession({ secret: { get: () => secrets().session, set: async (value) => keep({ session: value }) }, fetchImpl: fetch, ...accountUrl ? { url: accountUrl } : {} });
     const api = new VoiceApi({ baseUrl, userAgent: `JAR-Auris/${version}`, getKey: async () => secret.get(), fetchImpl: fetch });
     const folder = `recordings-${role}`;
     fs_default.mkdirSync(folder);
@@ -1464,6 +2075,7 @@ ${rows.join("\r\n")}\r
       recorder,
       insert,
       maxRecordingMs: MAX_RECORDING_MS2,
+      signedIn: () => Boolean(secret.get()),
       getApp: async () => fromPage ? OWN_PAGES : await ask("app") || { id: "", name: "" }
     });
     controller.on("state", (state) => {
@@ -1504,7 +2116,7 @@ ${rows.join("\r\n")}\r
       keySaved: true,
       dictionary: store.data.dictionary,
       snippets: store.data.snippets,
-      notes: store.data.notes,
+      notes: store.notes,
       insights: store.insights(),
       dictation: controller.getState()
     });
@@ -1541,6 +2153,7 @@ ${rows.join("\r\n")}\r
       api,
       controller,
       secret,
+      session,
       changed,
       historyChanged,
       fetchImpl: fetch,
@@ -1583,6 +2196,13 @@ ${rows.join("\r\n")}\r
       entry: attempt(calls.entry),
       clearHistory: calls.clearHistory,
       export: attempt(calls.export),
+      dashboard: attempt((arg) => calls.dashboard(arg)),
+      addWords: attempt(calls.addWords),
+      copy: attempt(calls.copy),
+      exportNote: attempt(calls.exportNote),
+      exportNotes: attempt(calls.exportNotes),
+      backup: attempt(calls.backup),
+      restore: attempt(calls.restore),
       permission: attempt((arg) => ask("permission", arg)),
       refresh: () => ask("refresh"),
       dictate: (arg) => dictate(arg, true),

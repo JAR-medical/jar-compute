@@ -1,6 +1,6 @@
 /** The app on phones: the shared pages with tabs, one settings page, setup and the dictation button. */
 import './bridge.js';
-import { dictionary, home, insights, notes, setUpPages, snippets, style, updatePages } from '../../app/renderer/pages.js';
+import { dashboard, dictionary, home, insights, notes, setUpPages, snippets, style, updatePages } from '../../app/renderer/pages.js';
 import { accountSettings, chooseLanguages, group, languageSummary, privacySettings, save, setting, switchFor, textSettings } from '../../app/renderer/settings-parts.js';
 import { $, h, icon, iconButton, voice } from '../../app/renderer/ui.js';
 import { setUpRecorder } from './recorder.js';
@@ -36,6 +36,7 @@ function problems() {
 
 const BUBBLE_SIZES = [[0.7, 'Small'], [0.85, 'Normal'], [1, 'Large'], [1.15, 'Extra large']];
 const question = (q, a) => h('details', {}, h('summary', {}, q), h('p', {}, a));
+const say = (words, result) => h('div', { class: 'line' }, h('div', {}, words), h('span', { class: 'muted' }, result));
 
 const settings = {
   drawn: '',
@@ -48,7 +49,7 @@ const settings = {
     const size = h('select', { class: 'select', 'aria-label': 'Size of the button', value: state.settings.bubbleSize, onchange: (e) => save({ bubbleSize: Number(e.target.value) }) },
       BUBBLE_SIZES.map(([value, label]) => h('option', { value }, label)));
     this.root.replaceChildren(...[subHead('Settings'),
-      h('h4', {}, 'Account'), ...accountSettings(state),
+      h('h4', {}, 'Account'), ...accountSettings(state, () => go('dashboard')),
       h('h4', {}, 'Dictation'),
       group(
         setting('Languages', languageSummary(state.settings.languages), button('Change', () => chooseLanguages(state))),
@@ -60,9 +61,11 @@ const settings = {
       ...privacySettings(state),
       h('h2', {}, 'Say it'),
       h('div', { class: 'card' },
-        h('div', { class: 'line' }, h('div', {}, '“new line” or “neue Zeile”'), h('span', { class: 'muted' }, 'New line')),
-        h('div', { class: 'line' }, h('div', {}, '“new paragraph” or “neuer Absatz”'), h('span', { class: 'muted' }, 'Blank line')),
-        h('div', { class: 'line' }, h('div', {}, '“press enter” or “Enter drücken”, at the end'), h('span', { class: 'muted' }, state.settings.pressEnterCommand ? 'Sends' : 'Off'))),
+        say('“new line” or “neue Zeile”', 'New line'),
+        say('“new paragraph” or “neuer Absatz”', 'Blank line'),
+        say('“bullet point” or “Stichpunkt”', 'List'),
+        say('“checkbox” or “Kontrollkästchen”', 'Checklist'),
+        say('“press enter” or “Enter drücken”, at the end', state.settings.pressEnterCommand ? 'Sends' : 'Off')),
       h('h2', {}, 'If something doesn’t work'),
       ...(ios() ? [
         question('The keyboard doesn’t show the microphone', 'Allow Full Access: Settings, Apps, JAR Auris, Keyboards. Password fields and some banking apps never allow other keyboards.'),
@@ -74,22 +77,27 @@ const settings = {
       ]),
       question('Words are recognised wrongly', 'Add them to the Dictionary, and choose your languages above. A single language is recognised more reliably than automatic detection.'),
       question('A dictation failed', 'The recording stays on this phone. Open Home and tap Retry.'),
+      question('How do I get my notes onto another device?', 'Settings, On this device, Backup. The file contains your notes, dictionary, snippets and history. Restore it on the other phone or computer.'),
       h('div', { class: 'row foot' }, button('Run setup again', () => startSetup(state, () => go('home'))), h('span', { class: 'muted small' }, `Version ${state.version}`))]);
   },
 };
 
 // ---- Navigation -----------------------------------------------------------------------------------
 
-const TABS = { home: ['Home', home], dictionary: ['Dictionary', dictionary], snippets: ['Snippets', snippets], style: ['Style', style], notes: ['Notes', notes, 'scratchpad'] };
-const PAGES = { ...TABS, insights: ['Insights', insights], settings: ['Settings', settings] };
-const subHead = (title) => h('header', { class: 'page-head page-head--sub' }, iconButton('back', 'Back', () => go('home')), h('h1', {}, title));
+const TABS = { home: ['Home', home], notes: ['Notes', notes], dictionary: ['Dictionary', dictionary], snippets: ['Snippets', snippets], style: ['Style', style] };
+const PAGES = { ...TABS, insights: ['Insights', insights], dashboard: ['Dashboard', dashboard], settings: ['Settings', settings] };
+const subHead = (title, ...more) => h('header', { class: 'page-head page-head--sub' }, iconButton('back', 'Back', () => goBack()), h('h1', {}, title), ...more);
 let current = null;
+let before = []; // the pages that led here
 
 /** On all pages while it is recording, otherwise next to the tabs. */
 function showRecorder() { $('recorder').hidden = !TABS[current] && $('recorder').dataset.phase === 'idle'; }
 
-function go(name) {
+function goBack() { go(before.pop() || 'home', true); }
+function go(name, back = false) {
   const changed = name !== current;
+  if (TABS[name]) before = [];
+  else if (changed && !back && current) before.push(current);
   current = name;
   for (const id of Object.keys(PAGES)) $(`page-${id}`).hidden = id !== name;
   for (const id of Object.keys(TABS)) {
@@ -115,7 +123,7 @@ window.JarPage.back = () => {
   if (dialog) dialog.close();
   else if (!$('setup').hidden) { if (!setupBack) return false; setupBack.click(); }
   else if (current === 'notes' && $('page-notes').dataset.view === 'note') $('page-notes').querySelector('.editor-bar .icon-btn').click();
-  else if (current !== 'home') go('home');
+  else if (current !== 'home') goBack();
   else return false;
   return true;
 };
@@ -131,11 +139,13 @@ function fit() {
 window.addEventListener('resize', fit);
 
 async function start() {
-  setUpPages({ banner, problems, headButton: iconButton('settings', 'Settings', () => go('settings')), insightsHead: subHead('Insights') });
+  setUpPages({
+    banner, problems, go, signIn: () => go('settings'), headButton: iconButton('settings', 'Settings', () => go('settings')),
+    insightsHead: subHead('Insights', h('button', { type: 'button', class: 'btn', onclick: () => go('dashboard') }, 'Dashboard')), dashboardHead: subHead('Dashboard'),
+  });
   setState(await voice.state());
   document.body.dataset.platform = state.platform;
-  $('tabs').append(...Object.entries(TABS).map(([id, [label, , picture = id]]) =>
-    h('button', { type: 'button', id: `tab-${id}`, onclick: () => go(id) }, icon(picture, 22), label)));
+  $('tabs').append(...Object.entries(TABS).map(([id, [label]]) => h('button', { type: 'button', id: `tab-${id}`, onclick: () => go(id) }, icon(id, 22), label)));
   $('page-home').addEventListener('click', (e) => { if (e.target.closest('.stats')) go('insights'); });
   const draw = setUpRecorder((action) => go(action === 'microphone' ? 'home' : 'settings'), () => showRecorder());
   fit();

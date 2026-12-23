@@ -1,6 +1,7 @@
 /** The dictation button of the app, its messages, and writing into the app's own text fields. */
 import { Meter } from '../../app/renderer/audio.js';
-import { $, h, icon, voice } from '../../app/renderer/ui.js';
+import { notes } from '../../app/renderer/pages.js';
+import { $, h, hideToast, icon, voice } from '../../app/renderer/ui.js';
 
 const ACTIONS = { undo: 'Undo', retry: 'Retry', account: 'Sign in', microphone: 'Microphone' };
 let phase = 'idle';
@@ -9,25 +10,25 @@ let clock = 0;
 let noticeTimer = 0;
 let field = null; // where the text goes
 
-const isField = (el) => el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && ['text', 'search', ''].includes(el.type));
+const isField = (el) => !el.readOnly && (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && ['text', 'search', ''].includes(el.type)));
 document.addEventListener('focusin', (e) => { if (isField(e.target)) field = e.target; });
-/** The field used last, or the open note. On the list of notes, a new one. */
-function target() {
-  if (field?.isConnected && field.offsetParent) return field;
-  const note = $('page-notes').querySelector('.editor textarea');
-  if (!note || $('page-notes').hidden) return null;
-  if (!note.offsetParent) $('page-notes').querySelector('.notes-side .icon-btn').click();
-  return note;
+/** The text used last, or the open note. On the list of notes, a new one. One-line fields, like a title, only while they are in use. */
+async function target() {
+  if (field?.isConnected && field.offsetParent && !field.readOnly && (field instanceof HTMLTextAreaElement || field === document.activeElement)) return field;
+  const page = $('page-notes');
+  if (page.hidden) return null;
+  if (page.dataset.view === 'list') await notes.view.create();
+  const note = page.querySelector('.editor textarea');
+  return note.readOnly ? null : note;
 }
 
 const ANSWERS = {
   async cursor() {
-    const el = target();
-    await Promise.resolve(); // a new note opens
+    const el = await target();
     return el && { before: el.value.slice(Math.max(0, el.selectionStart - 20), el.selectionStart), after: el.value.slice(el.selectionEnd, el.selectionEnd + 1) };
   },
-  insert({ text, pressEnter }) {
-    const el = target();
+  async insert({ text, pressEnter }) {
+    const el = await target();
     if (!el) return { pasted: false };
     el.setRangeText(text + (pressEnter && el instanceof HTMLTextAreaElement ? '\n' : ''), el.selectionStart, el.selectionEnd, 'end');
     el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -51,6 +52,7 @@ function showNotice(notice, open) {
   $('notice').replaceChildren(h('span', {}, notice.text), label ? h('button', { type: 'button', class: 'btn', onclick: act }, label) : '',
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close', onclick: hideNotice }, icon('close', 16)));
   $('notice').hidden = false;
+  hideToast(); // it has the same place
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(hideNotice, notice.ttl);
 }

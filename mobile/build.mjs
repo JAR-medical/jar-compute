@@ -14,7 +14,7 @@ export async function bundle() {
       ...common, entryPoints: [at('core', 'core.mjs')], platform: 'neutral', inject: [at('core', 'web.mjs')],
       alias: Object.fromEntries(['fs', 'path', 'crypto', 'events'].map((m) => [`node:${m}`, at('core', 'node', `${m}.mjs`)])),
     }),
-    build({ ...common, entryPoints: [at('ui', 'phone.js'), at('ui', 'phone.css')], loader: { '.png': 'dataurl' } }),
+    build({ ...common, entryPoints: [at('ui', 'phone.js'), at('ui', 'phone.css')], loader: { '.png': 'dataurl', '.woff2': 'dataurl' } }),
   ]);
   const files = Object.fromEntries(results.flatMap((r) => r.outputFiles).map((f) => [path.basename(f.path), f.text]));
   return { ...files, 'index.html': fs.readFileSync(at('ui', 'index.html'), 'utf8') };

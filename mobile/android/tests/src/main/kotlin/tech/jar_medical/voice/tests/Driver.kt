@@ -78,7 +78,7 @@ class Driver : Instrumentation() {
         pause(1800)
         picture("app recording")
         tap(wait("Finish"))
-        check("a note is dictated", until { editable()?.text?.toString() == "We meet at nine.\n\nBring the camera. " })
+        check("a note is dictated", until { all().any { it.isEditable && it.text?.toString() == "We meet at nine.\n\nBring the camera. " } })
         picture("app note")
         open("Home", "Recent dictations")
         hear("", status = 500)

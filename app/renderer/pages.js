@@ -1,18 +1,34 @@
-/** Home, Dictionary, Snippets, Style, Notes and Insights, for computers and phones. */
+/** Home, Notes, Dictionary, Snippets, Style, Insights and Dashboard, for computers and phones. */
 import { processTranscript } from '../voice/text.mjs';
+import { createDashboard } from './dashboard.js';
 import { renderInsights } from './insights.js';
 import { createNotes } from './notes.js';
 import {
-  actionSheet, attempt, confirmDialog, dayLabel, field, formDialog, h, icon, iconButton, plural, time, toast, voice,
+  actionSheet, attempt, confirmDialog, dayLabel, field, formDialog, h, icon, iconButton, number, plural, time, toast, voice,
 } from './ui.js';
 
 let state = null;
-let shell = null; // { banner(): nodes, problems(): nodes }, and on phones { headButton, insightsHead }
+/** { banner(): nodes, problems(): nodes, go(page), signIn() }, and on phones { headButton, insightsHead, dashboardHead } */
+let shell = null;
 
 export const setUpPages = (parts) => { shell = parts; };
 export const updatePages = (next) => { state = next; };
 const onPhone = () => state.platform === 'ios' || state.platform === 'android';
 const here = () => (onPhone() ? 'this device' : 'this computer');
+/** Removes a word or snippet, which the user can take back. */
+async function removeEntry(kind, { id, ...entry }, name) {
+  await voice.remove({ kind, id });
+  toast(`Deleted “${name}”`, { action: ['Undo', () => attempt('save', { kind, entry })] });
+}
+/** Says in time that the free minutes are running out. */
+function allowanceNotice() {
+  const left = state.insights.allowance;
+  if (!left || !state.account || left.remainingSeconds > left.limitSeconds * 0.15) return null;
+  const minutes = Math.floor(left.remainingSeconds / 60);
+  return h('div', { class: 'notice' }, icon('alert', 20), h('div', {}, h('strong', {}, left.remainingSeconds <= 0 ? 'Your free minutes are used up' : minutes ? `${plural(minutes, 'free minute')} left` : 'Less than one free minute left'),
+    h('span', { class: 'soft' }, left.remainingSeconds <= 0 ? 'Dictations are kept and can be sent later. Write to J.A.R. Medical to get more minutes.' : 'Write to J.A.R. Medical to get more.')),
+  h('button', { type: 'button', class: 'btn', onclick: () => window.jarCompute.openPortal('support') }, 'Get more'));
+}
 
 export const pageHead = (title, ...actions) => h('header', { class: 'page-head' }, h('h1', {}, title), h('div', { class: 'row' }, actions));
 const searchBox = (label, oninput) => h('div', { class: 'search' }, icon('search', 16),
@@ -42,7 +58,7 @@ export const home = {
       h('span', { title: 'Average speaking speed' }, icon('speed', 16), i.wpm ? `${i.wpm} wpm` : '– wpm')));
 
     if (shell.headButton) this.head.append(shell.headButton);
-    this.notices.replaceChildren(...shell.problems());
+    this.notices.replaceChildren(...[...shell.problems(), allowanceNotice()].filter(Boolean));
     this.banner.replaceChildren(...shell.banner());
   },
   async load() {
@@ -79,6 +95,10 @@ export const home = {
     const actions = [
       ['copy', 'Copy', copy],
       ['edit', 'Correct', () => this.edit(row, e)],
+      ['notes', 'Save as a note', async () => {
+        const note = await attempt('save', { kind: 'notes', entry: { text: e.text } });
+        if (note) toast('Saved as a note', { action: ['Open', () => { shell.go('notes'); void notes.view.open(note.id); }] });
+      }],
       e.raw && e.raw !== e.text && ['original', 'Copy the unedited transcript', async () => { if (await act('copy-raw')) toast('Unedited transcript copied'); }],
       ['trash', 'Delete', remove],
     ].filter(Boolean);
@@ -112,7 +132,7 @@ export const dictionary = {
   q: '',
   build(root) {
     this.list = h('div');
-    root.append(pageHead('Dictionary', h('button', { type: 'button', class: 'btn btn-dark', onclick: () => this.edit() }, 'Add word')),
+    root.append(pageHead('Dictionary', h('button', { type: 'button', class: 'btn', onclick: () => this.addSeveral() }, 'Add several'), h('button', { type: 'button', class: 'btn btn-dark', onclick: () => this.edit() }, 'Add word')),
       h('div', { class: 'banner' }, h('h2', { class: 'serif' }, 'Teach it the words you use'),
         h('p', {}, 'Names, abbreviations and technical terms. They are sent along with your recording so they are recognised, and corrected afterwards if needed.'),
         h('div', { class: 'row' }, ['J.A.R. Medical', 'TriARge', 'Suprarenin', 'MANV'].map((w) => h('span', { class: 'chip' }, w)))),
@@ -123,8 +143,19 @@ export const dictionary = {
     this.list.replaceChildren(words.length ? h('div', { class: 'card' }, words.map((e) => h('div', { class: 'line' },
       h('div', {}, e.word, e.from.length > 0 && h('span', { class: 'muted' }, ` · replaces ${e.from.join(', ')}`)),
       e.source === 'learned' && h('span', { class: 'tag', title: 'Added from one of your corrections' }, 'Learned'),
-      h('div', { class: 'acts' }, iconButton('edit', `Edit ${e.word}`, () => this.edit(e)), iconButton('trash', `Delete ${e.word}`, () => voice.remove({ kind: 'dictionary', id: e.id }))))))
+      h('div', { class: 'acts' }, iconButton('edit', `Edit ${e.word}`, () => this.edit(e)), iconButton('trash', `Delete ${e.word}`, () => removeEntry('dictionary', e, e.word))))))
       : this.q ? empty('No matches', 'Try another word.') : empty('No words yet', 'Add a word, or correct a dictation on Home and it is added for you.'));
+  },
+  addSeveral() {
+    formDialog({
+      title: 'Add several words', submit: 'Add',
+      fields: [field('Words and names', h('textarea', { class: 'area', name: 'text', required: true, autofocus: true, maxlength: 50000, rows: 8, placeholder: 'Suprarenin\nAnna Meyer\nMANV' }), 'One on each line, or separated by commas. You can paste a list.')],
+      save: async (v) => {
+        const r = await attempt('addWords', v);
+        if (r) toast(r.added ? `${plural(r.added, 'word')} added${r.known ? `, ${number(r.known)} already there` : ''}` : 'All of them are already in your dictionary');
+        return Boolean(r);
+      },
+    });
   },
   edit(entry) {
     formDialog({
@@ -147,25 +178,23 @@ export const snippets = {
         h('p', {}, 'For everything you type again and again: addresses, links, standard replies.'),
         h('div', { class: 'row' },
           h('span', { class: 'chip' }, h('b', {}, 'my office address'), ' → street, postcode, city'),
-          h('span', { class: 'chip' }, h('b', {}, 'meeting link'), ' → https://…'))),
+          h('span', { class: 'chip' }, h('b', {}, 'meeting link'), ' → https://…'),
+          h('span', { class: 'chip' }, h('b', {}, 'report header'), ' → Report, {date}'))),
       h('div', { class: 'toolbar' }, searchBox('Search snippets', (q) => { this.q = q.toLowerCase(); this.update(); })), this.list);
   },
   update() {
     const items = state.snippets.filter((s) => `${s.trigger} ${s.text}`.toLowerCase().includes(this.q));
     this.list.replaceChildren(items.length ? h('div', { class: 'card' }, items.map((s) => h('div', { class: 'line' },
       h('div', {}, h('strong', {}, s.trigger), h('span', { class: 'full' }, s.text)),
-      h('div', { class: 'acts' }, iconButton('edit', `Edit ${s.trigger}`, () => this.edit(s)), iconButton('trash', `Delete ${s.trigger}`, () => this.remove(s))))))
+      h('div', { class: 'acts' }, iconButton('edit', `Edit ${s.trigger}`, () => this.edit(s)), iconButton('trash', `Delete ${s.trigger}`, () => removeEntry('snippets', s, s.trigger))))))
       : this.q ? empty('No matches', 'Try another word.') : empty('No snippets yet', 'Add a phrase and the text it stands for.'));
-  },
-  async remove(entry) {
-    if (await confirmDialog({ title: `Delete “${entry.trigger}”?`, text: 'The phrase and its text are removed.', confirm: 'Delete', danger: true })) void voice.remove({ kind: 'snippets', id: entry.id });
   },
   edit(entry) {
     formDialog({
       title: entry ? 'Edit snippet' : 'Add snippet', submit: entry ? 'Save' : 'Add',
       fields: [
         field('When I say', h('input', { class: 'input', name: 'trigger', maxlength: 80, required: true, autofocus: true, placeholder: 'my office address', value: entry?.trigger || '' })),
-        field('Insert', h('textarea', { class: 'area', name: 'text', required: true, maxlength: 10000, value: entry?.text || '' })),
+        field('Insert', h('textarea', { class: 'area', name: 'text', required: true, maxlength: 10000, value: entry?.text || '' }), 'Write {date} or {time} where the current date or time belongs.'),
       ],
       save: async (v) => Boolean(await attempt('save', { kind: 'snippets', entry: { id: entry?.id, ...v } })),
     });
@@ -213,13 +242,19 @@ export const style = {
   },
 };
 
-// ---- Notes and Insights ------------------------------------------------------------------------------
+// ---- Notes, Insights and Dashboard -----------------------------------------------------------------------
 
 export const notes = {
   build(root) { this.view = createNotes(root, { phone: onPhone() }); },
-  update() { this.view.update(state.notes); },
+  update() { this.view.update(state); },
 };
 export const insights = {
   build(root) { this.root = root; },
   update() { renderInsights(this.root, state.insights, { device: here(), apps: state.platform !== 'ios', head: shell.insightsHead }); },
+};
+export const dashboard = {
+  build(root) {
+    this.view = createDashboard(root, { state: () => state, phone: onPhone(), signIn: () => shell.signIn(), head: (actions) => shell.dashboardHead || pageHead('Dashboard', ...actions) });
+  },
+  update() { this.view.update(); },
 };

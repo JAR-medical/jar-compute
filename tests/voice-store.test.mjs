@@ -141,3 +141,65 @@ test('the desktop’s permission to paste is remembered on Wayland', (t) => {
   s.setPasteToken(null);
   assert.equal(new VoiceStore(dir).data.pasteToken, null);
 });
+
+test('notes keep their title, pin and time, and go to the trash first', (t) => {
+  let now = 1000;
+  const dir = folder(t);
+  const s = new VoiceStore(dir, { now: () => now });
+  const a = s.saveNote({ title: 'Plan', text: 'one' });
+  assert.equal(a.created, 1000);
+  now = 2000;
+  s.saveNote({ id: a.id, pinned: true });
+  assert.equal(a.at, 1000, 'pinning is not editing');
+  s.saveNote({ id: a.id, text: 'two' });
+  assert.deepEqual([a.at, a.title, a.text, a.pinned], [2000, 'Plan', 'two', true]);
+  s.saveNote({ id: a.id, title: '' });
+  assert.equal('title' in a, false);
+  s.saveNote({ id: a.id, deleted: true });
+  assert.equal(new VoiceStore(dir, { now: () => now + 29 * 86400000 }).notes.length, 1);
+  s.saveNote({ id: a.id, deleted: false });
+  assert.equal('deleted' in a, false);
+  s.saveNote({ id: a.id, deleted: true });
+  assert.equal(new VoiceStore(dir, { now: () => now + 31 * 86400000 }).notes.length, 0, 'emptied after 30 days');
+  const b = s.saveNote({ text: 'kept' });
+  s.remove('trash');
+  assert.deepEqual(s.notes.map((n) => n.id), [b.id]);
+  s.remove('notes', b.id);
+  assert.equal(s.notes.length, 0);
+});
+
+test('notes from before version 1 move to their own file', (t) => {
+  const dir = folder(t);
+  const old = [{ id: 'a', text: 'Old note', at: 5 }];
+  fs.writeFileSync(path.join(dir, 'voice.json'), JSON.stringify({ settings: { onboarded: true }, notes: old, dictionary: [{ id: 'w', word: 'MANV', from: [] }] }));
+  assert.deepEqual(new VoiceStore(dir).notes, old);
+  assert.equal('notes' in JSON.parse(fs.readFileSync(path.join(dir, 'voice.json'), 'utf8')), false);
+  const again = new VoiceStore(dir);
+  assert.deepEqual(again.notes, old);
+  assert.equal(again.data.dictionary[0].word, 'MANV');
+  assert.equal(again.settings.onboarded, true);
+});
+
+test('a damaged notes file is kept, and unknown choices are ignored', (t) => {
+  const dir = folder(t);
+  fs.writeFileSync(path.join(dir, 'notes.json'), '[{"id":');
+  const s = new VoiceStore(dir);
+  assert.deepEqual(s.notes, []);
+  assert.equal(fs.readdirSync(dir).filter((f) => f.startsWith('notes.json.unreadable')).length, 1);
+  s.updateSettings({ theme: 'pink', notesSort: 'title', retention: 'soon' });
+  assert.deepEqual([s.settings.theme, s.settings.notesSort, s.settings.retention], ['system', 'title', 'forever']);
+});
+
+test('a backup with nonsense in it is cleaned up', (t) => {
+  const s = new VoiceStore(folder(t));
+  const added = s.restore({
+    app: 'JAR Auris', format: 1, notes: [{ id: '../../x', text: 5, at: 'soon', pinned: 'yes' }, null, 'x'], dictionary: [{ word: '  ' }, { word: 'Ok', from: 'x' }],
+    snippets: [{ trigger: 'a' }], history: [{ id: 'h', at: 3 }], stats: { words: 5, days: { nonsense: {}, '2026-12-01': { words: 5, count: 1 } } }, settings: { theme: 'dark', onboarded: true, retention: 'never' },
+  });
+  assert.deepEqual(added, { notes: 1, dictionary: 1, snippets: 0, history: 0 });
+  assert.match(s.notes[0].id, /^[\w-]{36}$/);
+  assert.equal(s.notes[0].text, '');
+  assert.deepEqual([s.settings.theme, s.settings.onboarded, s.settings.retention], ['dark', false, 'forever']);
+  assert.deepEqual(Object.keys(s.insights().days), ['2026-12-01']);
+  assert.throws(() => s.restore({ app: 'JAR Auris', format: 2, notes: [] }), /newer version/);
+});

@@ -6,7 +6,10 @@ import { STYLE_IDS } from './text.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 const MAX_HISTORY = 5000;
-const RETENTION = ['forever', '24h', 'never'];
+const TRASH_DAYS = 30;
+const CHOICES = { retention: ['forever', '24h', 'never'], theme: ['system', 'light', 'dark'], notesSort: ['edited', 'created', 'title'] };
+/** Settings that make sense on another device, too. */
+const PORTABLE = ['languages', 'styles', 'removeFillers', 'layoutCommands', 'pressEnterCommand', 'trailingSpace', 'autoLearn', 'theme', 'notesSort'];
 
 export const DEFAULT_SETTINGS = Object.freeze({
   onboarded: false,
@@ -28,6 +31,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   restoreClipboard: true,
   autoLearn: true,
   retention: 'forever',
+  theme: 'system', // computers, phones follow the system
+  notesSort: 'edited',
   styles: { personal: 'formal', work: 'formal', email: 'formal', other: 'formal' },
 });
 
@@ -46,6 +51,10 @@ export function readJson(file, fallback) {
   }
 }
 
+const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+const count = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+const clean = (v, max) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').slice(0, max) : '');
+
 /** Settings, dictionary, snippets, notes, history and statistics. Everything stays on this device. */
 export class VoiceStore {
   constructor(dir, { now = Date.now } = {}) {
@@ -62,12 +71,21 @@ export class VoiceStore {
       settings: { ...DEFAULT_SETTINGS, ...saved.settings, styles: { ...DEFAULT_SETTINGS.styles, ...saved.settings?.styles } },
       dictionary: Array.isArray(saved.dictionary) ? saved.dictionary : [],
       snippets: Array.isArray(saved.snippets) ? saved.snippets : [],
-      notes: Array.isArray(saved.notes) ? saved.notes : [],
       account: saved.account || null, // { email, keyId, prefix, source } without the key itself
       pasteToken: typeof saved.pasteToken === 'string' ? saved.pasteToken : null, // Wayland: null = not allowed yet
     };
+    this._loadNotes(saved.notes);
     this._loadHistory();
     this.prune();
+  }
+
+  /** Notes have a file of their own since version 1. Before, they were in voice.json. */
+  _loadNotes(older) {
+    const notes = readJson(this._file('notes'), null);
+    this.notes = Array.isArray(notes) ? notes : Array.isArray(older) ? older : [];
+    if (!Array.isArray(older)) return;
+    if (!Array.isArray(notes)) this._write('notes', this.notes);
+    this._save(); // without the notes
   }
 
   _loadHistory() {
@@ -85,6 +103,7 @@ export class VoiceStore {
   }
 
   _save() { this._write('voice', this.data); }
+  _saveNotes() { this._write('notes', this.notes); }
 
   get settings() { return this.data.settings; }
 
@@ -92,7 +111,7 @@ export class VoiceStore {
     const s = this.data.settings;
     for (const [key, value] of Object.entries(patch || {})) {
       if (!(key in DEFAULT_SETTINGS)) continue;
-      if (key === 'retention') { if (RETENTION.includes(value)) s.retention = value; }
+      if (CHOICES[key]) { if (CHOICES[key].includes(value)) s[key] = value; }
       else if (key === 'languages') {
         if (Array.isArray(value)) s.languages = [...new Set(value.filter((v) => /^[a-z]{2,3}$/.test(v)))].slice(0, 12);
       } else if (key === 'microphone') {
@@ -144,6 +163,21 @@ export class VoiceStore {
     return existing || list[0];
   }
 
+  /** Several words at once. Returns how many were new. */
+  addWords(words) {
+    const known = new Set(this.data.dictionary.map((e) => e.word.toLowerCase()));
+    let added = 0;
+    for (const raw of words) {
+      const word = String(raw).trim().replace(/\s+/g, ' ').slice(0, 80);
+      if (!word || known.has(word.toLowerCase())) continue;
+      known.add(word.toLowerCase());
+      this.data.dictionary.unshift({ id: crypto.randomUUID(), word, from: [], source: 'manual', at: this.now() });
+      added++;
+    }
+    if (added) this._save();
+    return added;
+  }
+
   saveSnippet({ id, trigger, text }) {
     const t = String(trigger || '').trim().replace(/\s+/g, ' ').slice(0, 80);
     const body = String(text || '').replace(/\r\n?/g, '\n').slice(0, 10000);
@@ -160,23 +194,108 @@ export class VoiceStore {
     return existing || list[0];
   }
 
-  saveNote({ id, text }) {
-    const body = String(text ?? '').slice(0, 200000);
-    const list = this.data.notes;
-    let note = list.find((n) => n.id === id);
-    if (note) Object.assign(note, { text: body, at: this.now() });
-    else {
-      note = { id: crypto.randomUUID(), text: body, at: this.now() };
-      list.unshift(note);
+  /** Changes only what is given. `deleted` moves a note to the trash and back. */
+  saveNote({ id, title, text, pinned, deleted }) {
+    let note = this.notes.find((n) => n.id === id);
+    if (!note) {
+      note = { id: crypto.randomUUID(), text: '', created: this.now(), at: this.now() };
+      this.notes.unshift(note);
     }
-    this._save();
+    const next = { title: title === undefined ? note.title || '' : clean(String(title), 200).replace(/\n/g, ' '), text: text === undefined ? note.text : clean(String(text), 200000) };
+    if (next.title !== (note.title || '') || next.text !== note.text) Object.assign(note, next, { at: this.now() });
+    if (!note.title) delete note.title;
+    if (pinned === true) note.pinned = true; else if (pinned === false) delete note.pinned;
+    if (deleted === true) note.deleted = this.now(); else if (deleted === false) delete note.deleted;
+    this._saveNotes();
     return note;
   }
 
+  /** For good. Notes usually go to the trash first, see saveNote. */
   remove(kind, id) {
-    if (!['dictionary', 'snippets', 'notes'].includes(kind)) return;
-    this.data[kind] = this.data[kind].filter((e) => e.id !== id);
-    this._save();
+    if (kind === 'notes') {
+      this.notes = this.notes.filter((n) => n.id !== id);
+      this._saveNotes();
+    } else if (kind === 'trash') {
+      this.notes = this.notes.filter((n) => !n.deleted);
+      this._saveNotes();
+    } else if (['dictionary', 'snippets'].includes(kind)) {
+      this.data[kind] = this.data[kind].filter((e) => e.id !== id);
+      this._save();
+    }
+  }
+
+  // ---- Backup ----------------------------------------------------------------
+
+  backup() {
+    return {
+      app: 'JAR Auris', format: 1, saved: new Date(this.now()).toISOString(),
+      settings: Object.fromEntries(PORTABLE.map((k) => [k, this.settings[k]])),
+      dictionary: this.data.dictionary, snippets: this.data.snippets, notes: this.notes,
+      history: this.history.filter((e) => e.status === 'ok'), stats: this.stats,
+    };
+  }
+
+  /** Adds what is missing here. Of two versions of a note, the newer one stays. Nothing is deleted. */
+  restore(file) {
+    if (!isObject(file) || file.app !== 'JAR Auris' || !Array.isArray(file.notes)) throw new Error('This file isn’t a JAR Auris backup.');
+    if (file.format !== 1) throw new Error('This backup is from a newer version. Update JAR Auris first.');
+    const list = (v) => (Array.isArray(v) ? v.filter(isObject) : []);
+    const id = (v) => (/^[\w-]{1,64}$/.test(v) ? v : crypto.randomUUID());
+    const added = { notes: 0, dictionary: 0, snippets: 0, history: 0 };
+
+    for (const n of list(file.notes)) {
+      const note = { id: id(n.id), text: clean(n.text, 200000), created: count(n.created) || count(n.at) || this.now(), at: count(n.at) || this.now() };
+      if (clean(n.title, 200)) note.title = clean(n.title, 200);
+      if (n.pinned === true) note.pinned = true;
+      if (count(n.deleted)) note.deleted = n.deleted;
+      const at = this.notes.findIndex((e) => e.id === note.id);
+      if (at < 0) this.notes.push(note); else if (this.notes[at].at < note.at) this.notes[at] = note; else continue;
+      added.notes++;
+    }
+    for (const e of list(file.dictionary)) {
+      const word = clean(e.word, 80).trim();
+      if (!word || this.data.dictionary.some((d) => d.word.toLowerCase() === word.toLowerCase())) continue;
+      this.data.dictionary.push({ id: crypto.randomUUID(), word, from: (Array.isArray(e.from) ? e.from : []).map((f) => clean(f, 80)).filter(Boolean).slice(0, 10), source: e.source === 'learned' ? 'learned' : 'manual', at: count(e.at) || this.now() });
+      added.dictionary++;
+    }
+    for (const e of list(file.snippets)) {
+      const trigger = clean(e.trigger, 80).trim(), text = clean(e.text, 10000);
+      if (!trigger || !text.trim() || this.data.snippets.some((d) => d.trigger.toLowerCase() === trigger.toLowerCase())) continue;
+      this.data.snippets.push({ id: crypto.randomUUID(), trigger, text, at: count(e.at) || this.now() });
+      added.snippets++;
+    }
+    if (this.settings.retention !== 'never') {
+      const known = new Set(this.history.map((e) => e.id));
+      for (const e of list(file.history)) {
+        const entry = { id: id(e.id), at: count(e.at), ms: count(e.ms), app: isObject(e.app) ? { id: clean(e.app.id, 200), name: clean(e.app.name, 200) } : null,
+          category: clean(e.category, 20) || 'other', status: 'ok', text: clean(e.text, 100000), raw: clean(e.raw, 100000), words: count(e.words),
+          language: clean(e.language, 20), backend: clean(e.backend, 40), latencyMs: count(e.latencyMs) };
+        if (!entry.at || !entry.text || known.has(entry.id)) continue;
+        this.history.push(entry);
+        added.history++;
+      }
+      this.history.sort((a, b) => b.at - a.at);
+      this.history.splice(MAX_HISTORY);
+      this._write('history', this.history);
+    }
+    if (!this.stats.words && isObject(file.stats)) this._restoreStats(file.stats);
+    this._saveNotes();
+    this.updateSettings(Object.fromEntries(PORTABLE.filter((k) => isObject(file.settings) && k in file.settings).map((k) => [k, file.settings[k]])));
+    this.prune();
+    return added;
+  }
+
+  _restoreStats(from) {
+    const counts = (v) => Object.fromEntries(Object.entries(isObject(v) ? v : {}).slice(0, 500).filter(([, n]) => count(n)).map(([k, n]) => [clean(k, 200), n]));
+    const s = this.stats;
+    for (const key of ['words', 'ms', 'fixes', 'requests', 'audioMs', 'latencyMs']) s[key] = count(from[key]);
+    s.backends = counts(from.backends);
+    s.days = {};
+    for (const [day, d] of Object.entries(isObject(from.days) ? from.days : {})) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !isObject(d)) continue;
+      s.days[day] = { words: count(d.words), ms: count(d.ms), count: count(d.count), fixes: count(d.fixes), apps: counts(d.apps), categories: counts(d.categories) };
+    }
+    this._write('stats', s);
   }
 
   // ---- History ---------------------------------------------------------------
@@ -212,8 +331,13 @@ export class VoiceStore {
     this._write('history', this.history);
   }
 
-  /** Applies the retention setting. */
+  /** Applies the retention setting and empties the trash. */
   prune() {
+    const old = this.now() - TRASH_DAYS * DAY;
+    if (this.notes.some((n) => n.deleted < old)) {
+      this.notes = this.notes.filter((n) => !(n.deleted < old));
+      this._saveNotes();
+    }
     const { retention } = this.settings;
     const cutoff = retention === 'never' ? Infinity : retention === '24h' ? this.now() - DAY : -Infinity;
     const keep = this.history.filter((e) => e.at >= cutoff);
@@ -256,8 +380,15 @@ export class VoiceStore {
     this._write('stats', s);
   }
 
-  countRequest({ backend, audioMs, latencyMs }) {
+  /** What is left of the account's minutes, as the service last said. */
+  setAllowance({ limitSeconds, usedSeconds, remainingSeconds }) {
+    this.stats.allowance = Number.isFinite(limitSeconds) ? { limitSeconds, usedSeconds, remainingSeconds, at: this.now() } : null;
+    this._write('stats', this.stats);
+  }
+
+  countRequest({ backend, audioMs, latencyMs, allowance }) {
     const s = this.stats;
+    if (allowance) s.allowance = Number.isFinite(allowance.limitSeconds) ? { ...allowance, at: this.now() } : null;
     s.requests++;
     s.audioMs += audioMs;
     s.latencyMs += latencyMs;

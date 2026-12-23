@@ -21,7 +21,14 @@ export class KeyboardStore extends VoiceStore {
     this.history ??= []; // only what was dictated since the keyboard started, for Retry
     this.stats = { words: 0, ms: 0, fixes: 0, requests: 0, audioMs: 0, latencyMs: 0, backends: {}, days: {} };
   }
+  /** The keyboard has no notes, and leaves older ones in voice.json for the app to move. */
+  _loadNotes() { this.notes = []; }
   _write(name, value) { if (name === 'voice') super._write(name, value); }
+  /** The app may have saved something since. The keyboard only ever changes the style. */
+  _save() {
+    const now = readJson(this._file('voice'), {});
+    this._write('voice', { ...now, settings: { ...now.settings, styles: this.settings.styles } });
+  }
 
   /** The app removes recordings and old texts. The keyboard only shortens notes it can still reach. */
   prune() {

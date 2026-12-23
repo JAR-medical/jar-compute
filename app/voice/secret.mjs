@@ -3,10 +3,10 @@ import path from 'node:path';
 
 const PLAIN_PREFIX = 'plain:';
 
-/** Keeps the API key on disk (encrypted via DPAPI/libsecret on Windows/Linux, user-private file on macOS). */
+/** Keeps a secret, such as the API key, on disk (encrypted via DPAPI/libsecret on Windows/Linux, user-private file on macOS). */
 export class SecretFile {
-  constructor(dir, safeStorage, platform = process.platform) {
-    this.file = path.join(dir, 'api-key.bin');
+  constructor(dir, safeStorage, platform = process.platform, name = 'api-key.bin') {
+    this.file = path.join(dir, name);
     this.safeStorage = safeStorage;
     this.platform = platform;
     this.value = '';

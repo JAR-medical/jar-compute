@@ -133,7 +133,7 @@ const SECTIONS = {
         shortcut('hands', 'Hands-free', 'Press once to start and once to stop.'),
         !state.wayland && shortcut('cancel', 'Cancel dictation', 'Only active while you are dictating.'),
         shortcut('paste', 'Paste last dictation', ''),
-        shortcut('scratchpad', 'Open Scratchpad', '')),
+        shortcut('scratchpad', 'Open Scratchpad', 'A small window for quick notes.')),
       group(
         setting('Microphone', state.settings.microphone?.label || 'System default', h('button', { type: 'button', class: 'btn', onclick: chooseMicrophone }, 'Change')),
         setting('Languages', languageSummary(state.settings.languages), h('button', { type: 'button', class: 'btn', onclick: () => chooseLanguages(state) }, 'Change'))),
@@ -144,6 +144,8 @@ const SECTIONS = {
     updateRow(),
     h('h4', {}, 'App'),
     group(
+      setting('Appearance', '', h('select', { class: 'select', 'aria-label': 'Appearance', value: state.settings.theme, onchange: (e) => save({ theme: e.target.value }) },
+        [['system', 'Like the system'], ['light', 'Light'], ['dark', 'Dark']].map(([value, label]) => h('option', { value }, label)))),
       switchFor(state, 'launchAtLogin', 'Open at login', 'Starts quietly in the menu bar or system tray.'),
       switchFor(state, 'showBar', 'Always show the dictation bar', 'Otherwise it only appears while you dictate.'),
       state.platform === 'darwin' && switchFor(state, 'showInDock', 'Show in Dock'),
@@ -154,7 +156,7 @@ const SECTIONS = {
     group(setting('Uninstall JAR Auris', 'Deletes the app, its settings and your history from this computer.',
       h('button', { type: 'button', class: 'btn btn-text danger', onclick: () => window.jarCompute.uninstallApp() }, 'Uninstall…'))),
   ]],
-  account: ['Account', 'account', () => accountSettings(state)],
+  account: ['Account', 'account', () => accountSettings(state, () => { $('settings').close(); window.location.hash = 'dashboard'; })],
   compute: ['JAR Compute', 'compute', accessSettings],
   privacy: ['Data and privacy', 'lock', () => privacySettings(state)],
 };
@@ -227,14 +229,14 @@ function accessSettings() {
         cancel.hidden = true;
         status.textContent = `${state.account.email} (${name})`;
       }
-    } }, 'Compute beantragen');
+    } }, 'Request access');
     const row = h('div', { class: 'setting' },
       h('div', {}, h('strong', {}, 'Verify your account'), status),
       h('div', { class: 'end' }, cancel, request));
     return [group(row), error];
   }
   const password = h('input', { type: 'password', class: 'input', placeholder: 'Password', 'aria-label': 'Password', autocomplete: 'current-password', required: true });
-  const verify = h('button', { type: 'submit', class: 'btn btn-dark' }, 'Compute beantragen');
+  const verify = h('button', { type: 'submit', class: 'btn btn-dark' }, 'Request access');
   const form = h('form', { class: 'row', onsubmit: async (event) => {
     event.preventDefault();
     verify.disabled = true;

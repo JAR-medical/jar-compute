@@ -10,6 +10,7 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  nativeTheme,
   session,
   shell,
 } from 'electron';
@@ -17,8 +18,8 @@ import { AccountAccess, DEFAULT_COORDINATOR_URL, PRODUCTION_COORDINATOR } from '
 import { HostEngine } from './host-engine.mjs';
 import { registerAppImage, setAutostart } from './autostart.mjs';
 import { performCleanUninstall } from './uninstall.mjs';
-import { createVoice } from './voice/index.mjs';
-import { JAR_MEDICAL_PORTAL_URL } from '../shared/supabase-auth.mjs';
+import { createVoice, windowColor } from './voice/index.mjs';
+import { portalUrl } from '../shared/supabase-auth.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -207,12 +208,13 @@ async function openModule() {
   }
 }
 
-function showWindow(page = null) {
+/** open: { page, note } to go to a page, or to a new note */
+function showWindow(open = null) {
   if (!mainWindow || mainWindow.isDestroyed()) {
-    createWindow({ showWhenReady: true, page });
+    createWindow({ showWhenReady: true, page: open?.page });
     return;
   }
-  if (page) mainWindow.webContents.send('voice:open', { page });
+  if (open) mainWindow.webContents.send('voice:open', open);
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
@@ -227,7 +229,7 @@ function createWindow({ showWhenReady = true, page = null } = {}) {
     minHeight: 600,
     title: 'JAR Auris',
     icon: appIcon.isEmpty() ? undefined : appIcon,
-    backgroundColor: '#f4f1ea',
+    backgroundColor: windowColor(),
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' } : {}),
     show: false,
     webPreferences: {
@@ -270,14 +272,29 @@ const staysInBackground = () => voice.store.settings.onboarded;
 /** macOS needs the Edit menu for copy and paste. Elsewhere the menu bar would only take up space. */
 function createAppMenu() {
   if (process.platform !== 'darwin') return Menu.setApplicationMenu(null);
+  const pages = ['Home', 'Notes', 'Insights', 'Dictionary', 'Snippets', 'Style', 'Dashboard'];
   return Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: app.name, submenu: [
-      { role: 'about' }, { type: 'separator' },
+      { role: 'about' },
+      { label: 'Check for Updates…', click: () => { voice.openSettings('system'); void updates?.check(); } }, { type: 'separator' },
       { label: 'Settings…', accelerator: 'Command+,', click: () => voice.openSettings('general') }, { type: 'separator' },
       { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
     ] },
+    { label: 'File', submenu: [
+      { label: 'New Note', accelerator: 'Command+N', click: () => showWindow({ page: 'notes', note: true }) },
+      { label: 'Scratchpad', click: () => voice.openScratchpad() }, { type: 'separator' },
+      { role: 'close' },
+    ] },
     { role: 'editMenu' },
+    { label: 'View', submenu: [
+      ...pages.map((name, i) => ({ label: name, accelerator: `Command+${i + 1}`, click: () => showWindow({ page: name.toLowerCase() }) })), { type: 'separator' },
+      { role: 'togglefullscreen' },
+    ] },
     { role: 'windowMenu' },
+    { role: 'help', submenu: [
+      { label: 'JAR Auris Help', click: () => showWindow({ page: 'help' }) },
+      { label: 'Dashboard on the Web', click: () => void shell.openExternal(portalUrl('dashboard')) },
+    ] },
   ]));
 }
 
@@ -287,6 +304,7 @@ app.on('second-instance', (_event, argv) => {
   else showWindow();
 });
 app.on('activate', () => showWindow());
+nativeTheme.on('updated', () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(windowColor()); });
 
 /** Development builds never register themselves for login. */
 const applyAutostart = (enabled) => (app.isPackaged ? setAutostart(app, enabled) : undefined);
@@ -379,13 +397,7 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('jar:host-retest', (event) => (isModuleSender(event) ? hostEngine.runSelfTest() : null));
   ipcMain.handle('jar:host-options', (event, patch) => (isModuleSender(event) ? hostEngine.setOptions(patch) : null));
-  ipcMain.handle('jar:open-portal', async (_e, section) => {
-    const allowedHashes = new Set(['', 'signin', 'register', 'forgot']);
-    const clean = String(section || '').replace(/^#/, '');
-    if (!allowedHashes.has(clean)) throw new Error('Unsupported portal section.');
-    const target = clean ? `${JAR_MEDICAL_PORTAL_URL}#${clean}` : JAR_MEDICAL_PORTAL_URL;
-    await shell.openExternal(target);
-  });
+  ipcMain.handle('jar:open-portal', async (_e, section) => { await shell.openExternal(portalUrl(section)); });
   ipcMain.handle('jar:update', async (event, install) => {
     if (event.sender !== mainWindow?.webContents || !updates) return false;
     if (install === true) {

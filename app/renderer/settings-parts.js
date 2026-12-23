@@ -1,5 +1,5 @@
 /** Settings that computers and phones have in common. */
-import { attempt, confirmDialog, h, icon, openDialog, toast, toggle, voice } from './ui.js';
+import { attempt, confirmDialog, h, icon, openDialog, pickFile, plural, toast, toggle, voice } from './ui.js';
 
 export const setting = (title, text, ...end) => h('div', { class: 'setting' }, h('div', {}, h('strong', {}, title), text && h('small', {}, text)), h('div', { class: 'end' }, end));
 export const group = (...rows) => h('div', { class: 'group' }, rows);
@@ -14,7 +14,7 @@ export const textSettings = (from) => [
   h('h4', {}, 'Text'),
   group(
     switchFor(from, 'removeFillers', 'Remove filler words', 'Such as um, uh, äh and ähm.'),
-    switchFor(from, 'layoutCommands', 'Spoken line breaks', 'Say “new line” or “new paragraph”.'),
+    switchFor(from, 'layoutCommands', 'Spoken line breaks and lists', 'Say “new line”, “new paragraph”, “bullet point” or “checkbox”.'),
     switchFor(from, 'pressEnterCommand', 'Spoken Enter key', 'End with “press enter” to send a message.'),
     switchFor(from, 'trailingSpace', 'Add a space at the end', 'So the next dictation doesn’t stick to the last word.'),
     switchFor(from, 'autoLearn', 'Learn from corrections', 'Names you correct on Home are added to your dictionary.'),
@@ -51,17 +51,31 @@ export const languageSummary = (codes) => (codes.length ? codes.map(languageName
 export function signInForm(done = () => {}) {
   const error = h('p', { class: 'error', role: 'alert' });
   let byKey = false;
-  const root = h('div');
+  const root = h('div', { class: 'sign-in' });
+  const finish = (r) => { if (r?.keys) chooseKey(r.keys); else if (r) done(); };
   const submit = (action, values) => async (e) => {
     e.preventDefault();
     const button = e.currentTarget.querySelector('[type=submit]');
     const data = values(new FormData(e.currentTarget));
     button.disabled = true;
     error.textContent = '';
-    const ok = await attempt(action, data, { onError: (m) => { error.textContent = m; } });
+    const r = await attempt(action, data, { onError: (m) => { error.textContent = m; } });
     button.disabled = false;
-    if (ok) done();
+    finish(r);
   };
+  /** The plan allows no further API key, so this device takes the place of one. */
+  function chooseKey(keys) {
+    error.textContent = keys.length ? '' : 'Your plan doesn’t allow an API key for this device. Ask J.A.R. Medical for help.';
+    const day = (v) => new Date(v).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    root.replaceChildren(h('p', {}, h('strong', {}, 'All API keys of your plan are in use.')), h('p', { class: 'soft' }, 'Choose one that you no longer need. It stops working, and this device gets a new one.'),
+      h('div', { class: 'card keys-list' }, keys.map((k) => h('div', { class: 'line' }, h('div', {}, h('strong', {}, k.name || k.prefix), h('small', {}, k.last_used_at ? `Last used ${day(k.last_used_at)}` : `Created ${day(k.created_at)}, not used yet`)),
+        h('button', { type: 'button', class: 'btn', onclick: async (e) => {
+          e.currentTarget.disabled = true;
+          const r = await attempt('signIn', { replace: k.id }, { onError: (m) => { error.textContent = m; draw(); } });
+          finish(r);
+        } }, 'Replace')))),
+      error, h('div', { class: 'links' }, h('button', { type: 'button', class: 'btn btn-text', onclick: () => { void voice.cancelLogin?.(); error.textContent = ''; draw(); } }, 'Back')));
+  }
   const portal = (hash, text) => h('button', { type: 'button', class: 'btn btn-text', onclick: () => window.jarCompute.openPortal(hash) }, text);
   function draw() {
     const swap = h('button', { type: 'button', class: 'btn btn-text', onclick: () => { byKey = !byKey; error.textContent = ''; draw(); } }, byKey ? 'Sign in with email' : 'Use an API key');
@@ -70,8 +84,8 @@ export function signInForm(done = () => {}) {
       error.textContent = '';
       root.replaceChildren(h('p', {}, 'Finish signing in with ' + label + ' in your browser.'),
         h('button', { type: 'button', class: 'btn', onclick: () => voice.cancelLogin() }, 'Cancel'));
-      const ok = await attempt('signIn', { provider: label.toLowerCase() }, { onError: m => { error.textContent = m; } });
-      if (ok) done(); else draw();
+      const r = await attempt('signIn', { provider: label.toLowerCase() }, { onError: m => { error.textContent = m; } });
+      if (r) finish(r); else draw();
     } }, 'Continue with ' + label);
     root.replaceChildren(byKey
       ? h('form', { onsubmit: submit('useKey', (f) => ({ key: f.get('key') })) },
@@ -90,7 +104,8 @@ export function signInForm(done = () => {}) {
 
 // ---- Account ---------------------------------------------------------------------------------------
 
-export function accountSettings(from, ...more) {
+/** openDashboard: shows that page */
+export function accountSettings(from, openDashboard, ...more) {
   const { account } = from;
   if (!account) return [h('p', { class: 'soft' }, 'Sign in with your jar-medical.tech account. The app creates its own API key and doesn’t keep your password.'), signInForm(() => toast('Signed in'))];
   const status = h('small', {}, 'Checking the connection…');
@@ -99,9 +114,9 @@ export function accountSettings(from, ...more) {
     group(
       setting(account.email || 'Connected with an API key', `Key ${account.prefix}…, ${from.keySaved ? (from.platform === 'darwin' ? 'stored locally on this Mac' : 'stored in your system’s keychain') : 'kept until you quit, because this system has no keychain'}`,
         h('button', { type: 'button', class: 'btn', onclick: () => voice.signOut() }, 'Sign out')),
-      h('div', { class: 'setting' }, h('div', {}, h('strong', {}, 'Transcription service'), status))),
+      h('div', { class: 'setting' }, h('div', {}, h('strong', {}, 'Transcription service'), status)),
+      setting('Dashboard', 'Your usage, your API keys and your plan', h('button', { type: 'button', class: 'btn', onclick: openDashboard }, 'Open'))),
     ...more,
-    h('p', { class: 'muted small footnote' }, 'You can see and revoke your keys on jar-medical.tech.'),
   ];
 }
 
@@ -116,6 +131,16 @@ async function changeRetention(from, select) {
   await save({ retention: value });
 }
 
+async function restore(from) {
+  const file = await pickFile('.json,application/json');
+  if (!file) return;
+  if (file.size > 60000000) return void toast('This file isn’t a JAR Auris backup.', { error: true });
+  const added = await attempt('restore', { text: await file.text() });
+  if (!added) return;
+  const parts = [[added.notes, 'note'], [added.dictionary, 'word'], [added.snippets, 'snippet'], [added.history, 'dictation']].filter(([n]) => n).map(([n, one]) => plural(n, one));
+  toast(parts.length ? `Restored: ${parts.join(', ')}` : `Everything in this backup was already on this ${device(from)}`);
+}
+
 export function privacySettings(from) {
   const keep = h('select', { class: 'select', 'aria-label': 'Keep history', onchange: (e) => changeRetention(from, e.target), value: from.settings.retention },
     h('option', { value: 'forever' }, 'Until I delete it'), h('option', { value: '24h' }, 'For 24 hours'), h('option', { value: 'never' }, 'Don’t keep it'));
@@ -128,6 +153,12 @@ export function privacySettings(from) {
         const name = await attempt('export');
         if (typeof name === 'string') toast(`Saved ${name}`);
       } }, 'Export…')),
+      setting('Backup', 'Notes, dictionary, snippets, history and settings in one file. Your account is not in it. Restoring adds what is missing and deletes nothing.',
+        h('button', { type: 'button', class: 'btn', onclick: () => restore(from) }, 'Restore…'),
+        h('button', { type: 'button', class: 'btn', onclick: async () => {
+          const name = await attempt('backup');
+          if (typeof name === 'string') toast(`Saved ${name}`);
+        } }, 'Save…')),
       setting('Delete history', 'Your statistics stay.', h('button', { type: 'button', class: 'btn btn-text danger', onclick: async () => {
         if (await confirmDialog({ title: 'Delete all dictations?', text: `This removes the whole history from this ${device(from)}. It can’t be undone.`, confirm: 'Delete all', danger: true })) { await voice.clearHistory(); toast('History deleted'); }
       } }, 'Delete…'))),

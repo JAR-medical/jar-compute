@@ -97,12 +97,29 @@ const LINE = new RegExp(`[ \\t,;]*${NOT_AFTER}${L}(?:new line|newline|neue zeile
 const PARAGRAPH = new RegExp(`[ \\t,;]*${NOT_AFTER}${L}(?:new paragraph|neuer absatz|neuen absatz|nächster absatz)${R}(?!\\s+(?:of|von|für|for)\\b)[ \\t]*[,.;:!?]?[ \\t]*`, 'giu');
 const PRESS_ENTER = new RegExp(`[ \\t,;.]*${L}(?:press enter|enter drücken|drücke enter)${R}[ \\t]*[.!]?\\s*$`, 'iu');
 
+const LIST = new RegExp(`([ \\t,;]*)${NOT_AFTER}${L}(?:(bullet ?point|aufzählungspunkt|stichpunkt|spiegelstrich)|check ?box|kontrollkästchen)${R}[ \\t]*[,.;:!?]?[ \\t]*`, 'giu');
+const LIST_LINE = /(?:^|\n)[•☐] [^\n]*$/u;
+
+/** “bullet point milk, bullet point eggs”. In the middle of a sentence it can be an ordinary word, unless the user is dictating a list. */
+function applyListCommands(text) {
+  const isList = new RegExp(`^(?:${LIST.source})`, 'iu').test(text);
+  let found = false;
+  const out = text.replace(LIST, (hit, gap, bullet, offset) => {
+    if (!isList && !/[,;]/.test(gap) && !/(?:^|[.:!?\n])\s*$/u.test(text.slice(0, offset))) return hit;
+    found = true;
+    return `\n${bullet ? '•' : '☐'} `;
+  });
+  if (!found) return text;
+  return out.replace(/^\n/, '')
+    .replace(/^([•☐] )([^\n]*)$/gmu, (_, mark, words) => mark + upperFirst(/[.!?…].*\S/u.test(words) ? words : words.replace(/\.$/u, '')));
+}
+
 function applyLayoutCommands(text) {
-  return text
+  return applyListCommands(text
     .replace(PARAGRAPH, '\n\n')
     .replace(LINE, '\n')
     .replace(/[ \t]*\n[ \t]*/g, '\n')
-    .replace(/\n+(\p{Ll})/gu, (m, c) => m.slice(0, -1) + c.toUpperCase());
+    .replace(/\n+(\p{Ll})/gu, (m, c) => m.slice(0, -1) + c.toUpperCase()));
 }
 
 // ---- Style -----------------------------------------------------------------
@@ -123,7 +140,7 @@ function applyStyle(text, style) {
   }
   if (style === 'excited') out = out.replace(/(?<![.…])\.(?=\s*$)/u, '!');
   out = upperFirst(out);
-  if (countWords(out) > 3 && /[\p{L}\p{N}]$/u.test(out)) out += style === 'excited' ? '!' : '.';
+  if (countWords(out) > 3 && /[\p{L}\p{N}]$/u.test(out) && !LIST_LINE.test(out)) out += style === 'excited' ? '!' : '.';
   return out;
 }
 
@@ -156,7 +173,15 @@ function applyDictionary(text, dictionary) {
   return { text: out, fixes };
 }
 
-function applySnippets(text, snippets) {
+/** {date} and {time} in a snippet become the current ones, written as usual in the dictated language. */
+function fillIn(text, language, now) {
+  if (!/\{(?:date|time)\}/.test(text)) return text;
+  const own = new Intl.DateTimeFormat().resolvedOptions().locale;
+  const locale = !language || own.toLowerCase().startsWith(language) ? own : language;
+  return text.replaceAll('{date}', now.toLocaleDateString(locale, { dateStyle: 'long' })).replaceAll('{time}', now.toLocaleTimeString(locale, { timeStyle: 'short' }));
+}
+
+function applySnippets(text, snippets, fill) {
   const list = snippets
     .filter((s) => String(s.trigger || '').trim() && s.text)
     .sort((a, b) => b.trigger.length - a.trigger.length);
@@ -164,7 +189,7 @@ function applySnippets(text, snippets) {
   const used = [];
   const whole = text.replace(/^[\s"„“]+|[\s.,!?"“”…]+$/gu, '').toLowerCase();
   const exact = list.find((s) => s.trigger.trim().toLowerCase().replace(/\s+/g, ' ') === whole.replace(/\s+/g, ' '));
-  if (exact) return { text: exact.text, used: [exact.id] };
+  if (exact) return { text: fill(exact.text), used: [exact.id] };
 
   // One pass over all triggers, so text inside an expansion is never expanded again.
   const re = new RegExp(`${L}(?:${list.map((s) => `(${wordsPattern(s.trigger)})`).join('|')})${R}`, 'giu');
@@ -172,7 +197,7 @@ function applySnippets(text, snippets) {
     const s = list[groups.findIndex((g, i) => i < list.length && g !== undefined)];
     if (!s) return hit;
     used.push(s.id);
-    return s.text;
+    return fill(s.text);
   });
   return { text: out, used };
 }
@@ -195,7 +220,7 @@ export function buildPrompt(dictionary, maxChars = 600) {
  */
 export function processTranscript(raw, {
   language = '', dictionary = [], snippets = [], style = 'formal', prompt = '',
-  removeFillers: dropFillers = true, layoutCommands = true, pressEnterCommand = false,
+  removeFillers: dropFillers = true, layoutCommands = true, pressEnterCommand = false, now = new Date(),
 } = {}) {
   let text = dropNonSpeech(String(raw || '').replace(/\r\n?/g, '\n'), prompt);
   let fixes = 0;
@@ -213,7 +238,7 @@ export function processTranscript(raw, {
   text = applyStyle(text.replace(/^[ \t]+|[ \t]+$/g, ''), style);
   const d = applyDictionary(text, dictionary);
   fixes += d.fixes;
-  const s = applySnippets(d.text, snippets);
+  const s = applySnippets(d.text, snippets, (inserted) => fillIn(inserted, languageCode(language), now));
   const out = /\S/.test(s.text) ? s.text : '';
   return { text: out, words: countWords(out), fixes, snippets: s.used, pressEnter };
 }

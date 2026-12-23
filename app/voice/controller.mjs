@@ -18,13 +18,14 @@ const SILENCE = 0.0025; // loudest 32 ms window, full scale = 1
  *           forget: a finished recording isn't needed any more (phones keep it in a file)
  * insert:   async ({ text, pressEnter, app }) => ({ pasted: boolean })
  * getApp:   async () => ({ id, name })
+ * signedIn: () => false if a recording couldn't be sent anyway
  *
  * Emits 'state' ({ phase, mode, startedAt, processing }) and 'notice' ({ kind, text, action, ttl, sound }).
  */
 export class DictationController extends EventEmitter {
-  constructor({ store, api, recorder, insert, getApp, now = Date.now, maxRecordingMs = MAX_RECORDING_MS }) {
+  constructor({ store, api, recorder, insert, getApp, signedIn = () => true, now = Date.now, maxRecordingMs = MAX_RECORDING_MS }) {
     super();
-    Object.assign(this, { store, api, recorder, insert, getApp, now, maxRecordingMs });
+    Object.assign(this, { store, api, recorder, insert, getApp, signedIn, now, maxRecordingMs });
     this.rec = null; // the live recording
     this.processing = 0;
     this.queue = Promise.resolve(); // keeps inserts in the order they were spoken
@@ -53,6 +54,7 @@ export class DictationController extends EventEmitter {
   handle({ ev, id }) {
     if (ev === 'other') {
       // Fn+Arrow and similar: the user meant another shortcut, not dictation.
+      clearTimeout(this.tapTimer);
       if (this.rec?.mode === 'hold' && this.now() - this.rec.startedAt < 700) this._discard();
       return;
     }
@@ -69,11 +71,16 @@ export class DictationController extends EventEmitter {
     const doubleTap = this.now() - this.lastTapAt < DOUBLE_TAP_MS;
     this.lastTapAt = -Infinity;
     clearTimeout(this.tapTimer);
+    if (!doubleTap && !this.signedIn()) {
+      this.tapTimer = setTimeout(() => this._signInFirst(), TAP_MS); // other shortcuts with this key stay quiet
+      return undefined;
+    }
     return this.begin(doubleTap ? 'hands' : 'hold');
   }
 
   _pttUp() {
     this.endedByPtt = false;
+    clearTimeout(this.tapTimer);
     if (this.rec?.mode !== 'hold') return;
     if (this.now() - this.rec.startedAt >= TAP_MS) return this.finish();
     this._discard();
@@ -96,6 +103,7 @@ export class DictationController extends EventEmitter {
   begin(mode) {
     if (this.rec) return;
     clearTimeout(this.tapTimer);
+    if (!this.signedIn()) return this._signInFirst();
     this._dropCancelled();
     const rec = { id: crypto.randomUUID(), mode, startedAt: this.now(), timers: [] };
     this.rec = rec;
@@ -116,6 +124,8 @@ export class DictationController extends EventEmitter {
     }
     this._changed();
   }
+
+  _signInFirst() { this._notice({ kind: 'error', text: 'Sign in to start dictating.', action: 'account', sound: 'error', ttl: 8000 }); }
 
   _microphoneFailed(err) {
     this._notice({ kind: 'error', text: err.message || 'The microphone could not be started.', action: 'microphone', sound: 'error', ttl: 8000 });
@@ -211,22 +221,41 @@ export class DictationController extends EventEmitter {
   /** Stops waiting for transcriptions. The recordings stay in History, so they can be sent again. */
   giveUp() { for (const request of this.requests) request.abort(); }
 
+  /** Asks the service what was said. */
+  async _request(wav, prompt, signal) {
+    const allowed = this.store.settings.languages;
+    const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : '', signal });
+    // The model guessed a language the user doesn't speak. Ask again with their first choice.
+    if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], signal });
+    return r;
+  }
+
+  _text(r, style, prompt, snippets) {
+    const { settings, data } = this.store;
+    const { removeFillers, layoutCommands, pressEnterCommand } = settings;
+    return processTranscript(r.text, { language: r.language || settings.languages[0] || '', dictionary: data.dictionary, snippets, style, prompt, removeFillers, layoutCommands, pressEnterCommand });
+  }
+
+  /** The text of one piece of a recording that the user opened. It is counted, but not kept in the history. */
+  async transcribePiece(wav, ms, signal) {
+    const prompt = buildPrompt(this.store.data.dictionary);
+    const r = await this._request(wav, prompt, signal);
+    this.store.countRequest({ backend: r.backend, audioMs: r.durationMs || ms, latencyMs: r.latencyMs, allowance: r.allowance });
+    return this._text(r, 'formal', prompt, []).text;
+  }
+
   async _transcribe(entry, wav) {
     const { settings, data } = this.store;
     const prompt = buildPrompt(data.dictionary);
-    const allowed = settings.languages;
     const request = new AbortController();
     const { signal } = request;
     this.requests.add(request);
     let r;
     try {
-      r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : '', signal });
-      if (allowed.length > 1 && r.language && !allowed.includes(r.language)) {
-        // The model guessed a language the user doesn't speak. Ask again with their first choice.
-        r = await this.api.transcribe({ wav, prompt, language: allowed[0], signal });
-      }
+      r = await this._request(wav, prompt, signal);
     } catch (failure) {
       const err = signal.aborted ? new Error('Stopped before the text was ready.') : failure;
+      if (err.allowance) this.store.setAllowance(err.allowance);
       if (settings.retention === 'never') {
         if (this.unsaved && this.unsaved.entry.id !== entry.id) this.recorder.forget?.(this.unsaved.entry.id);
         this.unsaved = { entry, wav };
@@ -243,19 +272,10 @@ export class DictationController extends EventEmitter {
     this.store.dropAudio(entry.id);
     this.recorder.forget?.(entry.id);
     if (this.unsaved?.entry.id === entry.id) this.unsaved = null;
-    this.store.countRequest({ backend: r.backend, audioMs: r.durationMs || entry.ms, latencyMs: r.latencyMs });
+    this.store.countRequest({ backend: r.backend, audioMs: r.durationMs || entry.ms, latencyMs: r.latencyMs, allowance: r.allowance });
 
     const styleKey = entry.category === 'documents' ? 'other' : entry.category;
-    const out = processTranscript(r.text, {
-      language: r.language || allowed[0] || '',
-      dictionary: data.dictionary,
-      snippets: data.snippets,
-      style: this.store.styleFor(styleKey),
-      prompt,
-      removeFillers: settings.removeFillers,
-      layoutCommands: settings.layoutCommands,
-      pressEnterCommand: settings.pressEnterCommand,
-    });
+    const out = this._text(r, this.store.styleFor(styleKey), prompt, data.snippets);
     if (!out.text) {
       if (this.store.find(entry.id)) this.store.deleteEntry(entry.id);
       this.emit('history');

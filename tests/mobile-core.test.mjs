@@ -244,8 +244,9 @@ test('a page that was asked for early opens once the pages are ready', async (t)
 test('sign in, sign out and the account website', async (t) => {
   const p = phone(t, { key: '', replies: [{ access_token: 't', user: { email: 'A@b.de' } }, { id: 'k1', key: KEY }, {}] });
   assert.equal((await p.page('state')).account, null);
-  await p.dictate();
+  p.run('dictate', { action: 'toggle' });
   assert.equal(p.seen.notices.at(-1).action, 'account');
+  assert.deepEqual([p.recording, p.recordings(), p.seen.http], [null, [], []]); // nothing that couldn't be sent anyway
   const r = await p.page('signIn', { email: 'a@b.de', password: 'pw' });
   assert.deepEqual(r, { ok: true });
   assert.match(JSON.stringify(p.seen.http[1].body), /JAR Auris \(Test phone\)/);

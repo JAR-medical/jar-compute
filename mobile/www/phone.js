@@ -1,6 +1,6 @@
 (() => {
   // mobile/ui/bridge.js
-  var CALLS = ["state", "history", "status", "settings", "signIn", "useKey", "signOut", "save", "remove", "entry", "clearHistory", "export", "permission", "refresh", "dictate", "openPortal", "answer"];
+  var CALLS = ["state", "history", "status", "settings", "signIn", "useKey", "signOut", "save", "remove", "entry", "clearHistory", "export", "dashboard", "addWords", "copy", "exportNote", "exportNotes", "backup", "restore", "permission", "refresh", "dictate", "openPortal", "answer"];
   var listeners = {};
   var waiting = /* @__PURE__ */ new Map();
   var lastId = 0;
@@ -73,15 +73,15 @@
     any: ["uh+", "uhm+", "äh+", "ähm+", "öhm+", "hmm+"]
   };
   function removeFillers(text, lang) {
-    const words = (FILLERS[lang] || FILLERS.any).join("|");
-    const re = new RegExp(`(,?)([ \\t]*)${L}(?:${words})${R}(\\.{3}|…|,)?([ \\t]*)`, "giu");
+    const words2 = (FILLERS[lang] || FILLERS.any).join("|");
+    const re = new RegExp(`(,?)([ \\t]*)${L}(?:${words2})${R}(\\.{3}|…|,)?([ \\t]*)`, "giu");
     let removed = 0;
     const out = text.replace(re, (_m, pre, _s1, post, _s2, offset) => {
       removed++;
-      const before = text.slice(0, offset).trimEnd();
+      const before2 = text.slice(0, offset).trimEnd();
       const after = text.slice(offset + _m.length);
-      const startsSentence = !before || /[.!?…:\n]$/u.test(before);
-      if (startsSentence) return before ? " " : "";
+      const startsSentence = !before2 || /[.!?…:\n]$/u.test(before2);
+      if (startsSentence) return before2 ? " " : "";
       if (/^[.!?,;:]/u.test(after) || !after) return "";
       return pre ? ", " : " ";
     });
@@ -94,8 +94,22 @@
   var LINE = new RegExp(`[ \\t,;]*${NOT_AFTER}${L}(?:new line|newline|neue zeile|nächste zeile)${R}(?!\\s+(?:of|von|für|for)\\b)[ \\t]*[,.;:!?]?[ \\t]*`, "giu");
   var PARAGRAPH = new RegExp(`[ \\t,;]*${NOT_AFTER}${L}(?:new paragraph|neuer absatz|neuen absatz|nächster absatz)${R}(?!\\s+(?:of|von|für|for)\\b)[ \\t]*[,.;:!?]?[ \\t]*`, "giu");
   var PRESS_ENTER = new RegExp(`[ \\t,;.]*${L}(?:press enter|enter drücken|drücke enter)${R}[ \\t]*[.!]?\\s*$`, "iu");
+  var LIST = new RegExp(`([ \\t,;]*)${NOT_AFTER}${L}(?:(bullet ?point|aufzählungspunkt|stichpunkt|spiegelstrich)|check ?box|kontrollkästchen)${R}[ \\t]*[,.;:!?]?[ \\t]*`, "giu");
+  var LIST_LINE = /(?:^|\n)[•☐] [^\n]*$/u;
+  function applyListCommands(text) {
+    const isList = new RegExp(`^(?:${LIST.source})`, "iu").test(text);
+    let found = false;
+    const out = text.replace(LIST, (hit, gap, bullet, offset) => {
+      if (!isList && !/[,;]/.test(gap) && !/(?:^|[.:!?\n])\s*$/u.test(text.slice(0, offset))) return hit;
+      found = true;
+      return `
+${bullet ? "•" : "☐"} `;
+    });
+    if (!found) return text;
+    return out.replace(/^\n/, "").replace(/^([•☐] )([^\n]*)$/gmu, (_, mark, words2) => mark + upperFirst(/[.!?…].*\S/u.test(words2) ? words2 : words2.replace(/\.$/u, "")));
+  }
   function applyLayoutCommands(text) {
-    return text.replace(PARAGRAPH, "\n\n").replace(LINE, "\n").replace(/[ \t]*\n[ \t]*/g, "\n").replace(new RegExp("\\n+(\\p{Ll})", "gu"), (m, c) => m.slice(0, -1) + c.toUpperCase());
+    return applyListCommands(text.replace(PARAGRAPH, "\n\n").replace(LINE, "\n").replace(/[ \t]*\n[ \t]*/g, "\n").replace(new RegExp("\\n+(\\p{Ll})", "gu"), (m, c) => m.slice(0, -1) + c.toUpperCase()));
   }
   var GREETING = new RegExp("(^|[.!?\\n]\\s*)(hey|hi|hello|yeah|yep|ok|okay|so|well|hallo|servus|moin|ja|nein|also|na)( \\p{L}+)?,\\s+", "giu");
   function applyStyle(text, style2) {
@@ -110,7 +124,7 @@
     }
     if (style2 === "excited") out = out.replace(/(?<![.…])\.(?=\s*$)/u, "!");
     out = upperFirst(out);
-    if (countWords(out) > 3 && /[\p{L}\p{N}]$/u.test(out)) out += style2 === "excited" ? "!" : ".";
+    if (countWords(out) > 3 && /[\p{L}\p{N}]$/u.test(out) && !LIST_LINE.test(out)) out += style2 === "excited" ? "!" : ".";
     return out;
   }
   function wordsPattern(phrase) {
@@ -119,36 +133,42 @@
   var sameForm = (s) => String(s).toLowerCase().replace(/[\s-]+/g, " ").trim();
   var TERM = new RegExp(".\\p{Lu}|\\d", "u");
   function applyDictionary(text, dictionary2) {
-    const words = /* @__PURE__ */ new Map();
+    const words2 = /* @__PURE__ */ new Map();
     for (const { word: raw, from = [], source } of dictionary2) {
       const word = String(raw || "").trim();
       if (!word) continue;
       const forms = source === "learned" && !TERM.test(word) ? from : [word, ...from];
-      for (const form of forms.map(sameForm)) if (form && !words.has(form)) words.set(form, word);
+      for (const form of forms.map(sameForm)) if (form && !words2.has(form)) words2.set(form, word);
     }
-    if (!words.size) return { text, fixes: 0 };
+    if (!words2.size) return { text, fixes: 0 };
     let fixes = 0;
-    const longestFirst = [...words.keys()].sort((a, b) => b.length - a.length).map(wordsPattern).join("|");
+    const longestFirst = [...words2.keys()].sort((a, b) => b.length - a.length).map(wordsPattern).join("|");
     const out = text.replace(new RegExp(`${L}(?:${longestFirst})${R}`, "giu"), (hit) => {
-      const word = words.get(sameForm(hit)) ?? hit;
+      const word = words2.get(sameForm(hit)) ?? hit;
       if (hit !== word) fixes++;
       return word;
     });
     return { text: out, fixes };
   }
-  function applySnippets(text, snippets2) {
+  function fillIn(text, language, now) {
+    if (!/\{(?:date|time)\}/.test(text)) return text;
+    const own = new Intl.DateTimeFormat().resolvedOptions().locale;
+    const locale = !language || own.toLowerCase().startsWith(language) ? own : language;
+    return text.replaceAll("{date}", now.toLocaleDateString(locale, { dateStyle: "long" })).replaceAll("{time}", now.toLocaleTimeString(locale, { timeStyle: "short" }));
+  }
+  function applySnippets(text, snippets2, fill) {
     const list = snippets2.filter((s) => String(s.trigger || "").trim() && s.text).sort((a, b) => b.trigger.length - a.trigger.length);
     if (!list.length) return { text, used: [] };
     const used = [];
     const whole = text.replace(/^[\s"„“]+|[\s.,!?"“”…]+$/gu, "").toLowerCase();
     const exact = list.find((s) => s.trigger.trim().toLowerCase().replace(/\s+/g, " ") === whole.replace(/\s+/g, " "));
-    if (exact) return { text: exact.text, used: [exact.id] };
+    if (exact) return { text: fill(exact.text), used: [exact.id] };
     const re = new RegExp(`${L}(?:${list.map((s) => `(${wordsPattern(s.trigger)})`).join("|")})${R}`, "giu");
     const out = text.replace(re, (hit, ...groups) => {
       const s = list[groups.findIndex((g, i) => i < list.length && g !== void 0)];
       if (!s) return hit;
       used.push(s.id);
-      return s.text;
+      return fill(s.text);
     });
     return { text: out, used };
   }
@@ -160,7 +180,8 @@
     prompt = "",
     removeFillers: dropFillers = true,
     layoutCommands = true,
-    pressEnterCommand = false
+    pressEnterCommand = false,
+    now = /* @__PURE__ */ new Date()
   } = {}) {
     let text = dropNonSpeech(String(raw || "").replace(/\r\n?/g, "\n"), prompt);
     let fixes = 0;
@@ -178,11 +199,51 @@
     text = applyStyle(text.replace(/^[ \t]+|[ \t]+$/g, ""), style2);
     const d = applyDictionary(text, dictionary2);
     fixes += d.fixes;
-    const s = applySnippets(d.text, snippets2);
+    const s = applySnippets(d.text, snippets2, (inserted) => fillIn(inserted, languageCode(language), now));
     const out = /\S/.test(s.text) ? s.text : "";
     return { text: out, words: countWords(out), fixes, snippets: s.used, pressEnter };
   }
   var CALENDAR = new RegExp("^(?:\\p{L}+(?:day|tag)|mittwoch|januar|january|februar|february|märz|march|april|mai|may|juni|june|juli|july|august|september|oktober|october|november|dezember|december)$", "iu");
+
+  // app/voice/usage.mjs
+  var DAY = 24 * 60 * 60 * 1e3;
+  var isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+  function usageRows({ dictation, usage }) {
+    return [
+      ...(dictation?.days || []).map((d) => ({ ...d, source: "dictation" })),
+      ...(usage || []).map((r) => ({ day: r.day, source: r.api_key_id || "playground", requests: r.request_count, seconds: r.audio_seconds, errors: r.error_count }))
+    ];
+  }
+  var localUsage = (days) => ({ days: Object.entries(days).map(([day, d]) => ({ day, requests: d.count, seconds: d.ms / 1e3, errors: 0 })) });
+  function total(rows) {
+    const sum = { requests: 0, seconds: 0, errors: 0 };
+    for (const r of rows) for (const key2 of Object.keys(sum)) sum[key2] += r[key2];
+    return sum;
+  }
+  function periods(rows, days, now = Date.now()) {
+    const start2 = isoDay(now - (days - 1) * DAY), before2 = isoDay(now - (2 * days - 1) * DAY);
+    return { current: rows.filter((r) => r.day >= start2), previous: rows.filter((r) => r.day >= before2 && r.day < start2) };
+  }
+  function buckets(rows, days, now = Date.now()) {
+    const size = days > 45 ? 7 : 1;
+    const list = Array.from({ length: Math.floor(days / size) }, (_, i, n = Math.floor(days / size)) => ({
+      from: isoDay(now - ((n - i) * size - 1) * DAY),
+      to: isoDay(now - (n - i - 1) * size * DAY),
+      dictation: 0,
+      api: 0,
+      requests: 0,
+      errors: 0
+    }));
+    for (const r of rows) {
+      const entry = list.find((b) => r.day >= b.from && r.day <= b.to);
+      if (!entry) continue;
+      entry[r.source === "dictation" ? "dictation" : "api"] += r.seconds;
+      entry.requests += r.requests;
+      entry.errors += r.errors;
+    }
+    return list;
+  }
+  var change = (now, before2) => before2 > 0 ? (now - before2) / before2 : null;
 
   // app/renderer/ui.js
   var $ = (id) => document.getElementById(id);
@@ -205,7 +266,18 @@
     dictionary: "M6.5 3.5H19v14H6.5a2 2 0 0 0-2 2v-14a2 2 0 0 1 2-2zM4.5 19.5a2 2 0 0 0 2 1.5H19v-3.5",
     snippets: "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12",
     style: "M2.5 18 7.5 6l5 12M4.3 14h6.4M21 18v-7M21 14.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
-    scratchpad: "M6 3.5h12A1.5 1.5 0 0 1 19.5 5v9L13.5 20.5H6A1.5 1.5 0 0 1 4.5 19V5A1.5 1.5 0 0 1 6 3.5zM13.5 20.5V14h6M8.5 8.5h7M8.5 12h3",
+    notes: "M6 3.5h12A1.5 1.5 0 0 1 19.5 5v9L13.5 20.5H6A1.5 1.5 0 0 1 4.5 19V5A1.5 1.5 0 0 1 6 3.5zM13.5 20.5V14h6M8.5 8.5h7M8.5 12h3",
+    dashboard: "M4 4h7v9H4zM13.5 4H20v5h-6.5zM13.5 11.5H20V20h-6.5zM4 15.5h7V20H4z",
+    key: "M12.5 8.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM11.4 11.4 20 20M16.4 16.4l2.4-2.4",
+    pin: "M9 4h6l-.7 5.5 3.2 3V14h-11v-1.5l3.2-3zM12 14v6",
+    checklist: "M4 6.5l1.6 1.6L8.5 5M4 16l1.6 1.6 2.9-3.1M12 7h8M12 16.5h8",
+    bullets: "M5 6.5h.01M5 12h.01M5 17.5h.01M9.5 6.5H20M9.5 12H20M9.5 17.5H20",
+    file: "M6.5 3.5h7l4.5 4.5v12.5H6.5zM13.5 3.5V8H18",
+    import: "M12 4v10.5M7.8 10.5 12 14.7l4.2-4.2M4.5 15.5v4h15v-4",
+    export: "M12 14.7V4M7.8 8.2 12 4l4.2 4.2M4.5 15.5v4h15v-4",
+    calendar: "M4.5 6h15v14h-15zM4.5 10.5h15M8.5 3.5V7M15.5 3.5V7",
+    audio: "M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3",
+    stop: "M7 7h10v10H7z",
     compute: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4",
     settings: "M4 7h8.8M17.2 7H20M4 17h2.8M11.2 17H20M17.2 7a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0zM11.2 17a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0z",
     help: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM9.6 9.5a2.5 2.5 0 1 1 3.7 2.2c-.9.5-1.3 1-1.3 1.9M12 16.7v.1",
@@ -261,14 +333,24 @@
     }, h("i"));
   }
   var toastTimer = 0;
-  function toast(text, { error = false } = {}) {
+  var hideToast = () => {
+    $("toast").className = "toast";
+  };
+  function toast(text, { error = false, action = null } = {}) {
     const box = $("toast");
-    box.textContent = text;
-    box.className = `toast show${error ? " toast--error" : ""}`;
+    const hide = hideToast;
+    box.popover = "manual";
+    if (box.showPopover) {
+      if (box.matches(":popover-open")) box.hidePopover();
+      box.showPopover();
+    }
+    box.replaceChildren(text, action ? h("button", { type: "button", onclick: () => {
+      hide();
+      action[1]();
+    } }, action[0]) : "");
+    box.className = `toast show${error ? " toast--error" : ""}${action ? " toast--action" : ""}`;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-      box.className = "toast";
-    }, error ? 6e3 : 3e3);
+    toastTimer = setTimeout(hide, error || action ? 6e3 : 3e3);
   }
   async function attempt(action, arg, { onError = (m) => toast(m, { error: true }) } = {}) {
     const r = await voice[action](arg);
@@ -277,8 +359,8 @@
     return null;
   }
   function openDialog(build, { className = "", onclose = () => {
-  } } = {}) {
-    const dialog = h("dialog", { class: `dialog ${className}` });
+  }, focusFirst = true } = {}) {
+    const dialog = h("dialog", { class: `dialog ${className}`, tabindex: "-1" });
     const close = () => dialog.close();
     dialog.append(build(close));
     dialog.addEventListener("close", () => {
@@ -290,22 +372,68 @@
     });
     document.body.append(dialog);
     dialog.showModal();
+    if (!focusFirst) dialog.focus();
     return dialog;
   }
+  var lastMenu = { anchor: null, closed: 0 };
+  function openMenu(anchor, items2) {
+    if (["ios", "android"].includes(document.body.dataset.platform)) return actionSheet(items2.filter(Boolean));
+    if (lastMenu.anchor === anchor && Date.now() - lastMenu.closed < 250) return void 0;
+    const menu = h("div", { class: "menu", role: "menu", popover: "auto" }, items2.map((item) => item ? h(
+      "button",
+      { type: "button", role: item[3] && "checked" in item[3] ? "menuitemradio" : "menuitem", "aria-checked": item[3] && "checked" in item[3] ? String(item[3].checked) : null, class: item[3]?.danger ? "danger" : "", onclick: () => {
+        menu.hidePopover();
+        item[2]();
+      } },
+      icon(item[0], 17),
+      h("span", {}, item[1]),
+      item[3]?.checked && icon("check", 15)
+    ) : h("hr")));
+    const buttons = [...menu.querySelectorAll("button")];
+    menu.addEventListener("keydown", (e) => {
+      const step2 = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (!step2) return;
+      e.preventDefault();
+      buttons.at((buttons.indexOf(document.activeElement) + step2) % buttons.length).focus();
+    });
+    menu.addEventListener("toggle", (e) => {
+      if (e.newState !== "closed") return;
+      lastMenu = { anchor, closed: Date.now() };
+      menu.remove();
+    });
+    (anchor.closest("dialog") || document.body).append(menu);
+    menu.showPopover();
+    const a = anchor.getBoundingClientRect(), m = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(innerWidth - m.width - 8, a.left + m.width > innerWidth - 8 ? a.right - m.width : a.left))}px`;
+    menu.style.top = `${a.bottom + 5 + m.height > innerHeight - 8 ? Math.max(8, a.top - m.height - 5) : a.bottom + 5}px`;
+    buttons[0]?.focus({ focusVisible: false });
+    return void 0;
+  }
+  var pickFile = (accept) => new Promise((resolve) => {
+    const input = h("input", { type: "file", accept, hidden: true });
+    const done = () => {
+      resolve(input.files[0] || null);
+      input.remove();
+    };
+    input.addEventListener("change", done);
+    input.addEventListener("cancel", done);
+    document.body.append(input);
+    input.click();
+  });
   function actionSheet(actions) {
-    openDialog((close) => h("div", { class: "dialog-body" }, actions.map(([name, label, run]) => h("button", { type: "button", class: "nav-item", onclick: () => {
+    openDialog((close) => h("div", { class: "dialog-body" }, actions.map(([name, label, run, { danger = false, checked = false } = {}]) => h("button", { type: "button", class: `nav-item${danger ? " danger" : ""}`, onclick: () => {
       close();
       run();
-    } }, icon(name, 20), label))), { className: "dialog--actions" });
+    } }, icon(name, 20), label, checked && icon("check", 18)))), { className: "dialog--actions", focusFirst: false });
   }
-  function confirmDialog({ title: title2, text, confirm, danger = false }) {
+  function confirmDialog({ title, text, confirm, danger = false }) {
     return new Promise((resolve) => {
       let answer = false;
       openDialog(
         (close) => h(
           "div",
           { class: "dialog-body" },
-          h("h2", {}, title2),
+          h("h2", {}, title),
           h("p", { class: "soft" }, text),
           h(
             "div",
@@ -321,7 +449,7 @@
       );
     });
   }
-  function formDialog({ title: title2, fields, submit, save: save2 }) {
+  function formDialog({ title, fields, submit, save: save2 }) {
     openDialog((close) => h(
       "form",
       {
@@ -332,7 +460,7 @@
           if (await save2(values) !== false) close();
         }
       },
-      h("h2", {}, title2),
+      h("h2", {}, title),
       fields,
       h(
         "div",
@@ -355,6 +483,662 @@
     return new Date(ms).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
   }
 
+  // app/renderer/charts.js
+  var tile = (label, value, note, unit) => h("div", { class: "tile" }, h("span", {}, label), h("strong", {}, value, unit && h("small", {}, unit)), h("em", {}, note));
+  var block = (title, action, ...content) => h("section", { class: "block" }, h("div", { class: "block-head" }, h("h2", {}, title), action), content);
+  var chartOrTable = (asTable2, flip) => h("button", { type: "button", class: "btn btn-text small", onclick: flip }, asTable2 ? "Show chart" : "Show table");
+  function duration(ms) {
+    const min = Math.round(ms / 6e4);
+    if (min < 1) return ms > 0 ? "< 1 min" : "0 min";
+    return min < 60 ? `${number(min)} min` : `${number(Math.floor(min / 60))} h ${min % 60} min`;
+  }
+  function niceMax(v, least = 10) {
+    if (v <= least) return least;
+    const step2 = 10 ** Math.floor(Math.log10(v));
+    return [1, 2, 4, 5, 10].map((m) => m * step2).find((m) => m >= v);
+  }
+  var tip = null;
+  var hiding = 0;
+  function hideTip() {
+    clearTimeout(hiding);
+    tip?.remove();
+    tip = null;
+  }
+  function showTip(el, title, lines) {
+    hideTip();
+    tip = h("div", { class: "tip", role: "status" }, lines.map(([value, text, key2]) => h("b", {}, key2 && h("i", { class: key2 }), value, text && h("small", {}, text))), h("span", {}, title));
+    document.body.append(tip);
+    const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
+    tip.style.left = `${Math.max(8, Math.min(innerWidth - t.width - 8, r.left + r.width / 2 - t.width / 2))}px`;
+    tip.style.top = `${Math.max(8, r.top - t.height - 7)}px`;
+  }
+  function hover(el, title, ...lines) {
+    const show = () => showTip(el, title, lines);
+    el.addEventListener("pointerenter", show);
+    el.addEventListener("focus", show);
+    el.addEventListener("pointerleave", (e) => {
+      if (e.pointerType === "touch") hiding = setTimeout(hideTip, 1800);
+      else hideTip();
+    });
+    el.addEventListener("blur", hideTip);
+    return el;
+  }
+  function columns(points, series, { label, format = number, least } = {}) {
+    const totals = points.map((p) => p.values.reduce((a, b) => a + b, 0));
+    const max = niceMax(Math.max(0, ...totals), least);
+    const bars = h("div", { class: "bars" }, points.map((p, i) => {
+      const stack = h("div", { class: "stack" }, series.map((_, s) => {
+        const part = h("i", { class: `chart-${s + 1}` });
+        part.style.flexGrow = p.values[s];
+        part.hidden = !p.values[s];
+        return part;
+      }).reverse());
+      stack.style.height = totals[i] ? `max(3px, ${totals[i] / max * 100}%)` : "0";
+      return hover(h("div", { tabindex: "-1" }, stack), p.title, ...series.map((s, n) => [s.unit(p.values[n]), series.length > 1 && s.name, series.length > 1 && `chart-${n + 1}`]));
+    }));
+    const chart = h(
+      "div",
+      {
+        class: "columns",
+        role: "group",
+        tabindex: "0",
+        "aria-label": `${label}. Use the arrow keys to read the values.`,
+        onkeydown: (e) => {
+          const step2 = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+          if (!step2) return;
+          e.preventDefault();
+          const at = [...bars.children].indexOf(document.activeElement);
+          bars.children[at < 0 ? points.length - 1 : Math.max(0, Math.min(points.length - 1, at + step2))].focus();
+        }
+      },
+      [0, 0.5, 1].map((f) => {
+        const line = h("div", { class: "grid" }, h("b", {}, format(max * f)));
+        line.style.bottom = `${f * 100}%`;
+        return line;
+      }),
+      bars
+    );
+    const last = points.length - 1;
+    const marks = [.../* @__PURE__ */ new Set([0, Math.round(last / 3), Math.round(last * 2 / 3), last])];
+    return [
+      series.length > 1 && h("div", { class: "legend" }, series.map((s, n) => h("span", {}, h("i", { class: `chart-${n + 1}` }), s.name))),
+      chart,
+      h("div", { class: "x-axis" }, marks.map((i) => h("span", {}, points[i].axis)))
+    ].filter(Boolean);
+  }
+  var dataTable = (head, rows) => h("div", { class: "table-scroll" }, h(
+    "table",
+    {},
+    h("thead", {}, h("tr", {}, head.map((t) => h("th", {}, t)))),
+    h("tbody", {}, rows.map((r) => h("tr", {}, r.map((v) => h("td", {}, v)))))
+  ));
+  function ranked(entries, { format = number, most = 6, nothing = "Nothing yet." } = {}) {
+    const top = entries.sort((a, b) => b[1] - a[1]).slice(0, most);
+    if (!top.length) return h("p", { class: "muted" }, nothing);
+    return h("div", { class: "rank" }, top.map(([name, value, color = "chart-1"]) => {
+      const bar = h("i", { class: color });
+      bar.style.width = `${value / top[0][1] * 100}%`;
+      return h("div", {}, h("span", { title: name }, name), h("b", {}, format(value)), bar);
+    }));
+  }
+  function meter(used, all, label) {
+    const share = all > 0 ? Math.min(1, used / all) : 1;
+    const bar = h("i", { class: share >= 1 ? "full" : share >= 0.8 ? "high" : "" });
+    bar.style.width = `${share > 0 ? Math.max(2, share * 100) : 0}%`;
+    return h("div", { class: "meter", role: "meter", "aria-label": label, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(share * 100) }, bar);
+  }
+  var words = (n) => plural(n, "word");
+
+  // app/renderer/settings-parts.js
+  var setting = (title, text, ...end) => h("div", { class: "setting" }, h("div", {}, h("strong", {}, title), text && h("small", {}, text)), h("div", { class: "end" }, end));
+  var group = (...rows) => h("div", { class: "group" }, rows);
+  var save = (patch) => attempt("settings", patch);
+  var switchFor = (from, key2, title, text) => setting(title, text, toggle(title, from.settings[key2], (on) => save({ [key2]: on })));
+  var onPhone = (from) => from.platform === "ios" || from.platform === "android";
+  var device = (from) => onPhone(from) ? "device" : "computer";
+  var textSettings = (from) => [
+    h("h4", {}, "Text"),
+    group(
+      switchFor(from, "removeFillers", "Remove filler words", "Such as um, uh, äh and ähm."),
+      switchFor(from, "layoutCommands", "Spoken line breaks and lists", "Say “new line”, “new paragraph”, “bullet point” or “checkbox”."),
+      switchFor(from, "pressEnterCommand", "Spoken Enter key", "End with “press enter” to send a message."),
+      switchFor(from, "trailingSpace", "Add a space at the end", "So the next dictation doesn’t stick to the last word."),
+      switchFor(from, "autoLearn", "Learn from corrections", "Names you correct on Home are added to your dictionary."),
+      from.sharedClipboard && switchFor(from, "restoreClipboard", "Keep my clipboard", "Puts back what you had copied after inserting text.")
+    )
+  ];
+  var CODES = "en de fr es it pt nl pl tr uk ru ar hr sr bs sl sk cs hu ro bg el sv da no fi et lv lt is cy ca gl eu he fa ur hi bn mr ne ta te kn ml pa gu th vi id ms tl zh ja ko hy ka az kk uz mn sw af mk be sq so am".split(" ");
+  var names = new Intl.DisplayNames(["en"], { type: "language" });
+  var languageName = (code) => names.of(code) || code;
+  function chooseLanguages(from, done = () => {
+  }) {
+    const chosen = new Set(from.settings.languages);
+    const list = h("div", { class: "langs" });
+    let q = "";
+    const draw2 = () => list.replaceChildren(...CODES.filter((c) => languageName(c).toLowerCase().includes(q)).map((c) => h("button", {
+      type: "button",
+      "aria-pressed": String(chosen.has(c)),
+      onclick: () => {
+        if (!chosen.delete(c)) chosen.add(c);
+        draw2();
+      }
+    }, languageName(c), chosen.has(c) && icon("check", 16))));
+    draw2();
+    openDialog((close) => h(
+      "div",
+      { class: "dialog-body" },
+      h("h2", {}, "Languages you speak"),
+      h("p", { class: "soft" }, "Choose only the ones you dictate in. With none selected, the language is detected each time."),
+      h("input", { type: "search", class: "input", placeholder: "Search", "aria-label": "Search languages", oninput: (e) => {
+        q = e.target.value.toLowerCase();
+        draw2();
+      } }),
+      list,
+      h(
+        "div",
+        { class: "dialog-actions" },
+        h("button", { type: "button", class: "btn", onclick: () => {
+          chosen.clear();
+          draw2();
+        } }, "Clear"),
+        h("button", { type: "button", class: "btn btn-dark", onclick: async () => {
+          await save({ languages: [...chosen] });
+          close();
+          done();
+        } }, "Save")
+      )
+    ));
+  }
+  var languageSummary = (codes) => codes.length ? codes.map(languageName).join(", ") : "Detected automatically";
+  function signInForm(done = () => {
+  }) {
+    const error = h("p", { class: "error", role: "alert" });
+    let byKey = false;
+    const root = h("div", { class: "sign-in" });
+    const finish2 = (r) => {
+      if (r?.keys) chooseKey(r.keys);
+      else if (r) done();
+    };
+    const submit = (action, values) => async (e) => {
+      e.preventDefault();
+      const button3 = e.currentTarget.querySelector("[type=submit]");
+      const data = values(new FormData(e.currentTarget));
+      button3.disabled = true;
+      error.textContent = "";
+      const r = await attempt(action, data, { onError: (m) => {
+        error.textContent = m;
+      } });
+      button3.disabled = false;
+      finish2(r);
+    };
+    function chooseKey(keys) {
+      error.textContent = keys.length ? "" : "Your plan doesn’t allow an API key for this device. Ask J.A.R. Medical for help.";
+      const day = (v) => new Date(v).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+      root.replaceChildren(
+        h("p", {}, h("strong", {}, "All API keys of your plan are in use.")),
+        h("p", { class: "soft" }, "Choose one that you no longer need. It stops working, and this device gets a new one."),
+        h("div", { class: "card keys-list" }, keys.map((k) => h(
+          "div",
+          { class: "line" },
+          h("div", {}, h("strong", {}, k.name || k.prefix), h("small", {}, k.last_used_at ? `Last used ${day(k.last_used_at)}` : `Created ${day(k.created_at)}, not used yet`)),
+          h("button", { type: "button", class: "btn", onclick: async (e) => {
+            e.currentTarget.disabled = true;
+            const r = await attempt("signIn", { replace: k.id }, { onError: (m) => {
+              error.textContent = m;
+              draw2();
+            } });
+            finish2(r);
+          } }, "Replace")
+        ))),
+        error,
+        h("div", { class: "links" }, h("button", { type: "button", class: "btn btn-text", onclick: () => {
+          void voice.cancelLogin?.();
+          error.textContent = "";
+          draw2();
+        } }, "Back"))
+      );
+    }
+    const portal = (hash, text) => h("button", { type: "button", class: "btn btn-text", onclick: () => window.jarCompute.openPortal(hash) }, text);
+    function draw2() {
+      const swap = h("button", { type: "button", class: "btn btn-text", onclick: () => {
+        byKey = !byKey;
+        error.textContent = "";
+        draw2();
+      } }, byKey ? "Sign in with email" : "Use an API key");
+      const links = (...items2) => h("div", { class: "links" }, items2);
+      const social = (label) => h("button", { type: "button", class: "btn", onclick: async () => {
+        error.textContent = "";
+        root.replaceChildren(
+          h("p", {}, "Finish signing in with " + label + " in your browser."),
+          h("button", { type: "button", class: "btn", onclick: () => voice.cancelLogin() }, "Cancel")
+        );
+        const r = await attempt("signIn", { provider: label.toLowerCase() }, { onError: (m) => {
+          error.textContent = m;
+        } });
+        if (r) finish2(r);
+        else draw2();
+      } }, "Continue with " + label);
+      root.replaceChildren(byKey ? h(
+        "form",
+        { onsubmit: submit("useKey", (f) => ({ key: f.get("key") })) },
+        h(
+          "label",
+          { class: "field" },
+          h("span", {}, "API key"),
+          h("input", { class: "input", name: "key", type: "password", autocomplete: "off", required: true, placeholder: "jar_sk_…" }),
+          h("small", {}, "Create one on jar-medical.tech, for example if you sign in there with Google.")
+        ),
+        error,
+        h("button", { type: "submit", class: "btn btn-dark" }, "Use this key"),
+        links(swap, portal("signin", "Open jar-medical.tech"))
+      ) : h(
+        "form",
+        { onsubmit: submit("signIn", (f) => ({ email: f.get("email"), password: f.get("password") })) },
+        voice.cancelLogin && h("div", { class: "row" }, social("Google"), social("GitHub")),
+        h("label", { class: "field" }, h("span", {}, "Email"), h("input", { class: "input", name: "email", type: "email", autocomplete: "email", required: true })),
+        h("label", { class: "field" }, h("span", {}, "Password"), h("input", { class: "input", name: "password", type: "password", autocomplete: "current-password", required: true })),
+        error,
+        h("button", { type: "submit", class: "btn btn-dark" }, "Sign in"),
+        links(portal("register", "Create account"), portal("forgot", "Forgot password?"), swap)
+      ));
+    }
+    draw2();
+    return root;
+  }
+  function accountSettings(from, openDashboard, ...more) {
+    const { account: account2 } = from;
+    if (!account2) return [h("p", { class: "soft" }, "Sign in with your jar-medical.tech account. The app creates its own API key and doesn’t keep your password."), signInForm(() => toast("Signed in"))];
+    const status = h("small", {}, "Checking the connection…");
+    void voice.status().then((s) => {
+      status.textContent = s.online ? `Service reachable (${s.pingMs} ms)` : "Service not reachable right now";
+    });
+    return [
+      group(
+        setting(
+          account2.email || "Connected with an API key",
+          `Key ${account2.prefix}…, ${from.keySaved ? from.platform === "darwin" ? "stored locally on this Mac" : "stored in your system’s keychain" : "kept until you quit, because this system has no keychain"}`,
+          h("button", { type: "button", class: "btn", onclick: () => voice.signOut() }, "Sign out")
+        ),
+        h("div", { class: "setting" }, h("div", {}, h("strong", {}, "Transcription service"), status)),
+        setting("Dashboard", "Your usage, your API keys and your plan", h("button", { type: "button", class: "btn", onclick: openDashboard }, "Open"))
+      ),
+      ...more
+    ];
+  }
+  async function changeRetention(from, select) {
+    const value = select.value;
+    if (value !== "forever" && !await confirmDialog({
+      title: value === "never" ? "Turn history off?" : "Keep only 24 hours?",
+      text: value === "never" ? "Your existing history is deleted now, and new dictations are not kept." : "Older dictations are deleted now.",
+      confirm: "Change and delete",
+      danger: true
+    })) {
+      select.value = from.settings.retention;
+      return;
+    }
+    await save({ retention: value });
+  }
+  async function restore(from) {
+    const file = await pickFile(".json,application/json");
+    if (!file) return;
+    if (file.size > 6e7) return void toast("This file isn’t a JAR Auris backup.", { error: true });
+    const added = await attempt("restore", { text: await file.text() });
+    if (!added) return;
+    const parts = [[added.notes, "note"], [added.dictionary, "word"], [added.snippets, "snippet"], [added.history, "dictation"]].filter(([n]) => n).map(([n, one]) => plural(n, one));
+    toast(parts.length ? `Restored: ${parts.join(", ")}` : `Everything in this backup was already on this ${device(from)}`);
+  }
+  function privacySettings(from) {
+    const keep = h(
+      "select",
+      { class: "select", "aria-label": "Keep history", onchange: (e) => changeRetention(from, e.target), value: from.settings.retention },
+      h("option", { value: "forever" }, "Until I delete it"),
+      h("option", { value: "24h" }, "For 24 hours"),
+      h("option", { value: "never" }, "Don’t keep it")
+    );
+    const seesApp = from.platform !== "ios";
+    return [
+      h("h4", {}, `On this ${device(from)}`),
+      group(
+        setting("Keep dictation history", "Text only. Recordings are kept only until a failed dictation has worked.", keep),
+        setting("Export history", "Saves your dictations as a CSV file.", h("button", { type: "button", class: "btn", onclick: async () => {
+          const name = await attempt("export");
+          if (typeof name === "string") toast(`Saved ${name}`);
+        } }, "Export…")),
+        setting(
+          "Backup",
+          "Notes, dictionary, snippets, history and settings in one file. Your account is not in it. Restoring adds what is missing and deletes nothing.",
+          h("button", { type: "button", class: "btn", onclick: () => restore(from) }, "Restore…"),
+          h("button", { type: "button", class: "btn", onclick: async () => {
+            const name = await attempt("backup");
+            if (typeof name === "string") toast(`Saved ${name}`);
+          } }, "Save…")
+        ),
+        setting("Delete history", "Your statistics stay.", h("button", { type: "button", class: "btn btn-text danger", onclick: async () => {
+          if (await confirmDialog({ title: "Delete all dictations?", text: `This removes the whole history from this ${device(from)}. It can’t be undone.`, confirm: "Delete all", danger: true })) {
+            await voice.clearHistory();
+            toast("History deleted");
+          }
+        } }, "Delete…"))
+      ),
+      h("h4", {}, "What is sent"),
+      h("p", { class: "soft" }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. The service can store the audio and the text, and the J.A.R. team decides how long.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ""}`),
+      h("p", { class: "soft footnote" }, "Don’t dictate confidential information such as patient data.")
+    ];
+  }
+
+  // app/renderer/dashboard.js
+  var PERIODS = [[7, "7 days"], [30, "30 days"], [90, "90 days"], [180, "6 months"]];
+  var PLANS = [
+    { id: "free", name: "Free", summary: "For trying things out and school projects.", minutes: 60, keys: 2, rpm: 10 },
+    { id: "starter", name: "Starter", summary: "For a first pilot.", minutes: 1e3, keys: 5, rpm: 30 },
+    { id: "pro", name: "Pro", summary: "For applications in regular use.", minutes: 5e3, keys: 10, rpm: 60 },
+    { id: "organisation", name: "Organisation", summary: "For ambulance services, hospitals and authorities, also on your own hardware.", minutes: null, keys: 25, rpm: 120 }
+  ];
+  var REQUESTS = { open: "Open", contacted: "Answered", closed: "Closed" };
+  var planOf = (id) => PLANS.find((p) => p.id === id) || PLANS[0];
+  var minutes = (seconds) => {
+    const m = seconds / 60;
+    return m > 0 && m < 10 ? m.toFixed(1).replace(/\.0$/, "") : number(m);
+  };
+  var longDay = (v) => new Date(v).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+  var shortDay = (v) => new Date(v).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  var website = (page, label) => h("button", { type: "button", class: "btn btn-text", onclick: () => window.jarCompute.openPortal(page) }, label, icon("external", 14));
+  function createDashboard(root, shell2) {
+    let tab = "overview";
+    let days = 30;
+    let data = null;
+    let loadedAt = 0;
+    let loading = 0;
+    let asTable2 = false;
+    let who = null;
+    const body = h("div", { class: "dash" });
+    const tabs = h("div", { class: "tabs", role: "tablist" });
+    const TABS2 = { overview: ["Overview", overview], keys: ["API keys", keys], plan: ["Plan", plan], account: ["Account", account2] };
+    root.append(shell2.head([!shell2.phone && h("button", { type: "button", class: "btn", onclick: () => window.jarCompute.openPortal("dashboard") }, "Open the website", icon("external", 15))].filter(Boolean)), tabs, body);
+    async function load() {
+      const mine = ++loading;
+      body.classList.add("loading");
+      const r = await voice.dashboard({ action: "load", days });
+      if (mine !== loading) return;
+      body.classList.remove("loading");
+      loadedAt = Date.now();
+      data = r.ok ? r.value : { days, errors: { all: r.error }, signedIn: false };
+      draw2();
+    }
+    async function act(action, arg, done, options) {
+      const r = await attempt("dashboard", { action, ...arg }, options);
+      if (r === null) return null;
+      if (done) toast(done);
+      void load();
+      return r;
+    }
+    function draw2() {
+      hideTip();
+      const { account: signedIn } = shell2.state();
+      tabs.hidden = !signedIn;
+      tabs.replaceChildren(...Object.entries(TABS2).map(([id, [label]]) => h("button", { type: "button", role: "tab", "aria-selected": String(id === tab), onclick: () => {
+        tab = id;
+        draw2();
+      } }, label)));
+      if (!signedIn) {
+        body.replaceChildren(h(
+          "div",
+          { class: "empty" },
+          h("strong", {}, "Sign in to see your dashboard"),
+          h("p", {}, "Your usage, your API keys and your plan at jar-medical.tech."),
+          h("button", { type: "button", class: "btn btn-dark", onclick: shell2.signIn }, "Sign in")
+        ));
+        return;
+      }
+      if (!data) return void body.replaceChildren(h("p", { class: "muted" }, "Loading…"));
+      body.replaceChildren(...TABS2[tab][1]().flat().filter(Boolean));
+    }
+    function askSignIn() {
+      const dialog = openDialog((close) => h(
+        "div",
+        { class: "dialog-body" },
+        h("h2", {}, "Sign in again"),
+        h("p", { class: "soft" }, "JAR Auris needs your sign-in once more to show your keys and your plan. Your notes and your history stay."),
+        signInForm(() => {
+          close();
+          toast("Signed in");
+          void load();
+        }),
+        h("div", { class: "dialog-actions" }, h("button", { type: "button", class: "btn", onclick: close }, "Cancel"))
+      ), { onclose: () => void voice.cancelLogin?.() });
+      return dialog;
+    }
+    const needsSignIn = () => h(
+      "div",
+      { class: "notice" },
+      icon("account", 20),
+      h("div", {}, h("strong", {}, "Sign in once more"), h("span", { class: "soft" }, "Then your API keys, your plan and your profile are shown here.")),
+      h("button", { type: "button", class: "btn", onclick: askSignIn }, "Sign in")
+    );
+    const failed = (text) => h("div", { class: "notice" }, icon("alert", 20), h("div", {}, text), h("button", { type: "button", class: "btn", onclick: load }, "Try again"));
+    const missing = (part) => !data.signedIn ? needsSignIn() : failed(data.errors[part] || "This isn’t available right now.");
+    const sourceName = (id) => ({ dictation: "Dictation with JAR Auris", playground: "Playground" })[id] || data.keys?.find((k) => k.id === id)?.name || "Deleted key";
+    function allowance(title, used, all, note) {
+      const left = all === null ? null : Math.max(0, all - used);
+      return h(
+        "section",
+        { class: "block allowance" },
+        h("div", { class: "block-head" }, h("h2", {}, title)),
+        h("p", { class: "left" }, h("strong", {}, left === null ? minutes(used) : minutes(left)), left === null ? " minutes used, no limit" : ` of ${minutes(all)} minutes left`),
+        all !== null && meter(used, all, `${minutes(used)} of ${minutes(all)} minutes used`),
+        h("p", { class: "muted small" }, note)
+      );
+    }
+    const monthNote = (b) => `${b.bonus_seconds > 0 ? `Plus ${plural(Math.floor(b.bonus_seconds / 60), "free minute")}. ` : ""}Starts again on ${longDay(b.period_end)}.`;
+    function overview() {
+      const local = !data.dictation && !data.errors.dictation;
+      const rows = usageRows({ dictation: data.dictation || (local ? localUsage(shell2.state().insights.days) : null), usage: data.usage });
+      const { current: current2, previous } = periods(rows, days);
+      const now = total(current2), before2 = total(previous);
+      const list = buckets(rows, days);
+      const both = list.some((b) => b.dictation) && list.some((b) => b.api);
+      const series = both ? ["dictation", "api"] : [list.some((b) => b.api) ? "api" : "dictation"];
+      const names2 = { dictation: "Dictation", api: "Your API keys" };
+      const range = (b) => b.from === b.to ? shortDay(b.from) : `${shortDay(b.from)} – ${shortDay(b.to)}`;
+      const trend = (a, b) => {
+        const c = change(a, b);
+        return c === null ? "nothing to compare yet" : `${c >= 0 ? "+" : "−"}${number(Math.abs(c) * 100)}% vs. the ${days} days before`;
+      };
+      const rate = (t) => t.requests ? t.errors / t.requests : 0;
+      const limit = data.dictation?.allowance;
+      const flip = () => {
+        asTable2 = !asTable2;
+        draw2();
+      };
+      const bySource = /* @__PURE__ */ new Map();
+      for (const r of current2) bySource.set(r.source, (bySource.get(r.source) || 0) + r.seconds);
+      return [
+        !data.signedIn && needsSignIn(),
+        Object.keys(data.errors).length > 0 && data.signedIn && failed([...new Set(Object.values(data.errors))].join(" ")),
+        h(
+          "div",
+          { class: "two" },
+          limit && allowance("Dictation", limit.usedSeconds, limit.limitSeconds, limit.limitSeconds !== null && limit.remainingSeconds <= 0 ? "Used up. Write to us to get more." : "All your devices together."),
+          data.billing && allowance(`API, ${planOf(data.billing.plan_id).name} plan`, Math.min(data.billing.used_seconds, data.billing.included_seconds ?? Infinity), data.billing.included_seconds, data.billing.included_seconds === null ? "For your own applications." : monthNote(data.billing))
+        ),
+        h(
+          "div",
+          { class: "filters" },
+          h("div", { class: "segments", role: "group", "aria-label": "Period" }, PERIODS.map(([n, label]) => h("button", { type: "button", "aria-pressed": String(n === days), onclick: () => {
+            days = n;
+            draw2();
+            void load();
+          } }, label))),
+          h("button", { type: "button", class: "btn", disabled: !now.requests, onclick: async () => {
+            const name = await attempt("dashboard", { action: "export", days });
+            if (typeof name === "string") toast(`Saved ${name}`);
+          } }, icon("export", 15), shell2.phone ? "CSV" : "Save as CSV…")
+        ),
+        h(
+          "div",
+          { class: "tiles tiles--three" },
+          tile("Minutes", minutes(now.seconds), trend(now.seconds, before2.seconds)),
+          tile("Requests", number(now.requests), trend(now.requests, before2.requests)),
+          tile("Failed", `${(rate(now) * 100).toFixed(rate(now) > 0 && rate(now) < 0.1 ? 1 : 0)}%`, plural(now.errors, "request"))
+        ),
+        block(
+          days > 45 ? "Minutes per week" : "Minutes per day",
+          now.requests > 0 && chartOrTable(asTable2, flip),
+          !now.requests ? h("p", { class: "muted" }, "Nothing was transcribed in this period.") : asTable2 ? dataTable([days > 45 ? "Week" : "Day", ...series.map((s) => names2[s]), "Requests", "Failed"], [...list].reverse().map((b) => [range(b), ...series.map((s) => minutes(b[s])), number(b.requests), number(b.errors)])) : columns(
+            list.map((b, i) => ({ title: range(b), axis: i === list.length - 1 && days <= 45 ? "Today" : shortDay(b.from), values: series.map((s) => b[s] / 60) })),
+            series.map((s) => ({ name: names2[s], unit: (m) => `${minutes(m * 60)} min` })),
+            { label: "Minutes", format: (v) => minutes(v * 60), least: 2 }
+          )
+        ),
+        bySource.size > 1 && block("Where they come from", "", ranked([...bySource].map(([id, seconds]) => [sourceName(id), seconds, both && id !== "dictation" ? "chart-2" : "chart-1"]), { format: (s) => `${minutes(s)} min`, most: 8 })),
+        h("p", { class: "muted small footnote" }, local ? "The dictations are those of this device. " : "", "Only numbers are stored for this, no recordings and no texts. Days are counted in UTC."),
+        h("div", { class: "links" }, website("playground", "Playground"), website("docs", "API documentation"), website("support", "Help"))
+      ];
+    }
+    function keys() {
+      if (!data.keys) return [missing("keys")];
+      const active = data.keys.filter((k) => !k.revoked_at), old = data.keys.filter((k) => k.revoked_at);
+      const own = shell2.state().account?.prefix;
+      const most = data.billing?.max_keys;
+      const row = (k) => h(
+        "div",
+        { class: "line" },
+        h(
+          "div",
+          {},
+          h("strong", {}, k.name || "Key without a name"),
+          k.prefix === own && !k.revoked_at && h("span", { class: "tag tag--on" }, "This device"),
+          h("small", {}, [`${k.prefix}…`, `created ${longDay(k.created_at)}`, k.revoked_at ? `revoked ${longDay(k.revoked_at)}` : k.last_used_at && `last used ${longDay(k.last_used_at)}`].filter(Boolean).join(" · "))
+        ),
+        !k.revoked_at && h("button", { type: "button", class: "btn btn-text danger", onclick: () => revoke(k) }, "Revoke")
+      );
+      return [
+        h(
+          "div",
+          { class: "toolbar" },
+          h("p", { class: "soft" }, most ? `${active.length} of ${most} keys in use` : plural(active.length, "key")),
+          h("button", { type: "button", class: "btn btn-dark", disabled: most > 0 && active.length >= most, onclick: create }, icon("plus", 15), "New key")
+        ),
+        active.length ? h("div", { class: "card keys-list" }, active.map(row)) : h("div", { class: "empty" }, h("strong", {}, "No API keys yet"), "Create one for your own application."),
+        old.length > 0 && h("details", { class: "more" }, h("summary", {}, `Revoked keys (${old.length})`), h("div", { class: "card keys-list" }, old.slice(0, 50).map(row))),
+        h("p", { class: "muted small footnote" }, "With a key, your own application can use the J.A.R. transcription service. Keep it secret, like a password."),
+        h("div", { class: "links" }, website("docs", "API documentation"))
+      ];
+    }
+    function create() {
+      formDialog({
+        title: "New API key",
+        submit: "Create",
+        fields: [field("Name", h("input", { class: "input", name: "name", maxlength: 60, required: true, autofocus: true, placeholder: "My application" }), "So you recognise it later.")],
+        save: async ({ name }) => {
+          const r = await act("createKey", { name });
+          if (r) setTimeout(() => showKey(r.key));
+          return Boolean(r);
+        }
+      });
+    }
+    function showKey(key2) {
+      openDialog((close) => h(
+        "div",
+        { class: "dialog-body" },
+        h("h2", {}, "Your new API key"),
+        h("p", { class: "soft" }, "Copy it now. It is not shown again."),
+        h("code", { class: "secret" }, key2),
+        h("div", { class: "dialog-actions" }, h("button", { type: "button", class: "btn", onclick: close }, "Done"), h("button", { type: "button", class: "btn btn-dark", autofocus: true, onclick: async () => {
+          if (await attempt("copy", { text: key2 })) toast("Copied");
+        } }, icon("copy", 15), "Copy"))
+      ));
+    }
+    async function revoke(k) {
+      const own = k.prefix === shell2.state().account?.prefix;
+      if (await confirmDialog({ title: `Revoke “${k.name}”?`, text: own ? "This device uses this key. You will be signed out and can’t dictate until you sign in again." : "Applications that use this key stop working at once. This can’t be undone.", confirm: "Revoke", danger: true })) await act("revokeKey", { id: k.id }, "Key revoked");
+    }
+    function plan() {
+      if (!data.billing) return [missing("billing")];
+      const b = data.billing;
+      const now = planOf(b.plan_id);
+      const asked = data.planRequests || [];
+      const code = h("input", { class: "input", name: "code", placeholder: "JAR-XXXX-XXXX-XXXX", "aria-label": "Free code", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", maxlength: 40, required: true });
+      const error = h("p", { class: "error", role: "alert" });
+      return [
+        allowance(`${now.name} plan`, Math.min(b.used_seconds, b.included_seconds ?? Infinity), b.included_seconds, b.included_seconds === null ? "For your own applications." : monthNote(b)),
+        h("section", { class: "block" }, h("div", { class: "block-head" }, h("h2", {}, "Redeem a free code")), h("form", { class: "row", onsubmit: async (e) => {
+          e.preventDefault();
+          error.textContent = "";
+          const r = await act("redeem", { code: code.value }, null, { onError: (m) => {
+            error.textContent = m;
+          } });
+          if (r) toast(`${plural(r.minutes, "free minute")} added`);
+        } }, code, h("button", { type: "submit", class: "btn btn-dark" }, "Redeem")), error, h("p", { class: "muted small" }, "Free minutes are added to your plan and used only after it.")),
+        h("div", { class: "plans" }, PLANS.map((p) => h(
+          "section",
+          { class: `plan${p === now ? " plan--now" : ""}` },
+          h("strong", {}, p.name),
+          h("small", {}, p.summary),
+          h("b", {}, p.id === "free" ? "Free of charge" : "Price on request"),
+          h("ul", {}, [p.minutes ? `${number(p.minutes)} minutes a month` : "Minutes by agreement", plural(p.keys, "API key"), `${p.rpm} requests a minute`].map((t) => h("li", {}, icon("check", 15), t))),
+          p === now ? h("button", { type: "button", class: "btn", disabled: true }, "Your plan") : p.id !== "free" && (asked.some((r) => r.plan_id === p.id && r.status === "open") ? h("button", { type: "button", class: "btn", disabled: true }, "Requested") : h("button", { type: "button", class: "btn btn-dark", onclick: () => ask2(p) }, "Request"))
+        ))),
+        asked.length > 0 && block("Your requests", "", dataTable(["Plan", "Sent", "Status"], asked.map((r) => [planOf(r.plan_id).name, longDay(r.created_at), REQUESTS[r.status] || r.status]))),
+        h("p", { class: "muted small footnote" }, "The plan is about the API for your own applications. Dictation with JAR Auris has its own minutes, see Overview.")
+      ];
+    }
+    function ask2(p) {
+      formDialog({
+        title: `Request the ${p.name} plan`,
+        submit: "Send request",
+        fields: [
+          h("p", { class: "soft" }, `We reply to ${data.profile?.email || data.email}. The request is not binding and costs nothing.`),
+          field("Message", h("textarea", { class: "area", name: "message", maxlength: 1e3, placeholder: "What would you like to use speech recognition for?" }), "Optional.")
+        ],
+        save: async ({ message }) => Boolean(await act("requestPlan", { plan: p.id, message }, "Request sent"))
+      });
+    }
+    function account2() {
+      if (!data.profile) return [missing("profile")];
+      const p = data.profile;
+      return [
+        h(
+          "form",
+          { class: "block", onsubmit: async (e) => {
+            e.preventDefault();
+            const f = new FormData(e.currentTarget);
+            await act("saveProfile", { name: f.get("name"), organization: f.get("organization") }, "Saved");
+          } },
+          h("div", { class: "block-head" }, h("h2", {}, "Profile")),
+          h("p", { class: "soft" }, `Signed in as ${p.email}`),
+          field("Name", h("input", { class: "input", name: "name", maxlength: 120, required: true, autocomplete: "name", value: p.full_name || "" })),
+          field("Organisation", h("input", { class: "input", name: "organization", maxlength: 120, required: true, autocomplete: "organization", value: p.organization || "" })),
+          h("div", { class: "row form-end" }, h("button", { type: "submit", class: "btn btn-dark" }, "Save"))
+        ),
+        h(
+          "section",
+          { class: "block" },
+          h("div", { class: "block-head" }, h("h2", {}, "More with this account")),
+          h("div", { class: "line" }, h("div", {}, h("strong", {}, "Courses and demos"), h("small", {}, data.courses ? `${plural(data.courses, "course")} unlocked` : "Training for partner organisations")), website("", "Open")),
+          h("div", { class: "line" }, h("div", {}, h("strong", {}, "Research"), h("small", {}, "Research projects and their material")), website("research", "Open")),
+          h("div", { class: "line" }, h("div", {}, h("strong", {}, "Password, sign-in methods, deleting the account"), h("small", {}, "You can change these on the website.")), website("dashboard", "Open"))
+        )
+      ];
+    }
+    return {
+      update() {
+        const { account: now } = shell2.state();
+        const key2 = JSON.stringify(now);
+        if (key2 !== who) {
+          who = key2;
+          data = null;
+          loadedAt = 0;
+          draw2();
+        }
+        if (now && Date.now() - loadedAt > 6e4) {
+          loadedAt = Date.now();
+          void load();
+        }
+      }
+    };
+  }
+
   // app/renderer/insights.js
   var key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   var short = (d) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -369,52 +1153,13 @@
       return d;
     });
   }
-  function duration(ms) {
-    const min = Math.round(ms / 6e4);
-    if (min < 1) return ms > 0 ? "< 1 min" : "0 min";
-    return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
-  }
-  function niceMax(v) {
-    if (v <= 10) return 10;
-    const step2 = 10 ** Math.floor(Math.log10(v));
-    return [1, 2, 4, 5, 10].map((m) => m * step2).find((m) => m >= v);
-  }
-  var tile = (label, value, note, unit) => h("div", { class: "tile" }, h("span", {}, label), h("strong", {}, value, unit && h("small", {}, unit)), h("em", {}, note));
-  var tip = null;
-  function hover(el, value, text) {
-    el.addEventListener("pointerenter", () => {
-      tip?.remove();
-      tip = h("div", { class: "tip" }, h("b", {}, value), h("span", {}, text));
-      document.body.append(tip);
-      const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
-      tip.style.left = `${Math.max(8, Math.min(innerWidth - t.width - 8, r.left + r.width / 2 - t.width / 2))}px`;
-      tip.style.top = `${Math.max(8, r.top - t.height - 7)}px`;
-    });
-    el.addEventListener("pointerleave", () => {
-      tip?.remove();
-      tip = null;
-    });
-    return el;
-  }
   function dailyColumns(days) {
-    const range = daysBack(30);
-    const values = range.map((d) => days[key(d)]?.words || 0);
-    const max = niceMax(Math.max(...values));
-    const chart = h(
-      "div",
-      { class: "columns", role: "img", "aria-label": `Words per day for the last 30 days, highest ${number(Math.max(...values))}` },
-      [0, 0.5, 1].map((f) => {
-        const line = h("div", { class: "grid" }, h("b", {}, number(max * f)));
-        line.style.bottom = `${f * 100}%`;
-        return line;
-      }),
-      h("div", { class: "bars" }, range.map((d, i) => {
-        const bar = h("i");
-        bar.style.height = values[i] ? `max(3px, ${values[i] / max * 100}%)` : "0";
-        return hover(h("div", {}, bar), plural(values[i], "word"), d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }));
-      }))
-    );
-    return [chart, h("div", { class: "x-axis" }, [0, 10, 20, 29].map((i) => h("span", {}, i === 29 ? "Today" : short(range[i]))))];
+    const points = daysBack(30).map((d, i) => ({
+      title: d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }),
+      axis: i === 29 ? "Today" : short(d),
+      values: [days[key(d)]?.words || 0]
+    }));
+    return columns(points, [{ unit: words }], { label: "Words per day" });
   }
   var weeksShown = () => innerWidth < 600 ? 20 : 40;
   function calendar(days) {
@@ -437,60 +1182,29 @@
           labelled = column;
         }
       }
-      const words = days[key(d)]?.words || 0;
-      const cell = h("i", { class: words ? `lvl${Math.min(4, Math.ceil(words / top * 4))}` : "" });
+      const count = days[key(d)]?.words || 0;
+      const cell = h("i", { class: count ? `lvl${Math.min(4, Math.ceil(count / top * 4))}` : "" });
       cell.style.gridColumn = column;
       cell.style.gridRow = i % 7 + 2;
-      cells.push(hover(cell, plural(words, "word"), d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })));
+      cells.push(hover(cell, d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }), [words(count)]));
     });
     return [
       h("div", { class: "calendar", role: "img", "aria-label": `Activity over the last ${weeks} weeks` }, cells),
       h("div", { class: "scale" }, "Less", ["", "lvl1", "lvl2", "lvl3", "lvl4"].map((c) => h("i", { class: c })), "More")
     ];
   }
-  function ranked(entries) {
-    const top = entries.sort((a, b) => b[1] - a[1]).slice(0, 6);
-    if (!top.length) return h("p", { class: "muted" }, "Nothing dictated yet.");
-    return h("div", { class: "rank" }, top.map(([name, words]) => {
-      const bar = h("i");
-      bar.style.width = `${words / top[0][1] * 100}%`;
-      return h("div", {}, h("span", { title: name }, name), h("b", {}, number(words)), bar);
-    }));
-  }
-  var table = (days) => h("div", { class: "table-scroll" }, h(
-    "table",
-    {},
-    h("thead", {}, h("tr", {}, ["Day", "Words", "Dictations", "Spoken"].map((t) => h("th", {}, t)))),
-    h("tbody", {}, Object.keys(days).filter((d) => days[d].count).sort().reverse().map((d) => h(
-      "tr",
-      {},
-      h("td", {}, (/* @__PURE__ */ new Date(`${d}T12:00:00`)).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })),
-      h("td", {}, number(days[d].words)),
-      h("td", {}, number(days[d].count)),
-      h("td", {}, duration(days[d].ms))
-    )))
-  ));
+  var table = (days) => dataTable(["Day", "Words", "Dictations", "Spoken"], Object.keys(days).filter((d) => days[d].count).sort().reverse().map((d) => [
+    (/* @__PURE__ */ new Date(`${d}T12:00:00`)).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+    number(days[d].words),
+    number(days[d].count),
+    duration(days[d].ms)
+  ]));
   var asTable = false;
   function renderInsights(root, s, where) {
-    tip?.remove();
+    hideTip();
     const saved = Math.max(0, s.words / TYPING_WPM * 6e4 - s.ms);
     const jar = s.backends["jar-compute"] || 0;
     const cloud = s.requests - jar;
-    const block = (title2, ...content) => h("section", { class: "block" }, h("div", { class: "block-head" }, h("h2", {}, title2)), content);
-    const daily = h(
-      "section",
-      { class: "block" },
-      h(
-        "div",
-        { class: "block-head" },
-        h("h2", {}, "Words per day"),
-        h("button", { type: "button", class: "btn btn-text small", onclick: () => {
-          asTable = !asTable;
-          renderInsights(root, s, where);
-        } }, asTable ? "Show chart" : "Show table")
-      ),
-      asTable ? table(s.days) : dailyColumns(s.days)
-    );
     root.replaceChildren(
       where.head || h("header", { class: "page-head" }, h("h1", {}, "Insights")),
       h(
@@ -501,15 +1215,18 @@
         tile("Current streak", number(s.streak), `longest: ${plural(s.longestStreak, "day")}`, s.streak === 1 ? "day" : "days"),
         tile("Time saved", duration(saved), `compared with typing ${TYPING_WPM} words/min`)
       ),
-      daily,
-      block("Activity", calendar(s.days)),
+      block("Words per day", chartOrTable(asTable, () => {
+        asTable = !asTable;
+        renderInsights(root, s, where);
+      }), asTable ? table(s.days) : dailyColumns(s.days)),
+      block("Activity", "", calendar(s.days)),
       where.apps ? h(
         "div",
         { class: "two" },
-        block("Where you dictate", ranked(Object.entries(s.categories).map(([k, v]) => [CATEGORY[k] || k, v]))),
-        block("Most used apps", ranked(Object.entries(s.apps)))
+        block("Where you dictate", "", ranked(Object.entries(s.categories).map(([k, v]) => [CATEGORY[k] || k, v]), { nothing: "Nothing dictated yet." })),
+        block("Most used apps", "", ranked(Object.entries(s.apps), { nothing: "Nothing dictated yet." }))
       ) : "",
-      block("J.A.R. API usage", h(
+      block("Transcription", "", h(
         "div",
         { class: "tiles" },
         tile("Requests", number(s.requests), `from ${where.device}`),
@@ -520,118 +1237,800 @@
     );
   }
 
+  // app/voice/notes.mjs
+  var TODO = "☐";
+  var DONE = "☑";
+  var BULLET = "•";
+  var MARK = /^([ \t]*)(☐|☑|•|(\d{1,3})\.)[ \t]+/u;
+  var FENCE = /^([ \t]*)(?:☐|☑|•|\d{1,3}\.|#{1,3})[ \t]+/u;
+  var bare = (line) => line.replace(FENCE, "").trim();
+  var oneLine = (text, max) => text.replace(/\s+/g, " ").trim().slice(0, max);
+  function firstLine(text) {
+    for (let at = 0; at < text.length; ) {
+      const end = text.indexOf("\n", at);
+      const line = bare(text.slice(at, end < 0 ? text.length : Math.min(end, at + 2e3)));
+      if (line) return { line, rest: end < 0 ? text.length : end + 1 };
+      if (end < 0) break;
+      at = end + 1;
+    }
+    return { line: "", rest: text.length };
+  }
+  var noteTitle = ({ title = "", text = "" }) => oneLine(title || firstLine(text).line, 120) || "Empty note";
+  function notePreview({ title = "", text = "" }) {
+    const rest = title.trim() ? text : text.slice(firstLine(text).rest);
+    return oneLine(rest.slice(0, 600).split("\n").map(bare).filter(Boolean).join(" · "), 140);
+  }
+  var TAG = new RegExp("(?:^|[\\s(])#(\\p{L}[\\p{L}\\p{N}_-]{1,39})", "gu");
+  var noteTags = ({ title = "", text = "" }) => [...new Set([...`${title}
+${text}`.matchAll(TAG)].map((m) => m[1].toLowerCase()))];
+  function matchesNote({ title = "", text = "" }, query) {
+    const words2 = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const all = `${title}
+${text}`.toLowerCase();
+    return words2.every((w) => all.includes(w));
+  }
+  function sortNotes(notes2, by = "edited") {
+    const order = by === "title" ? (a, b) => noteTitle(a).localeCompare(noteTitle(b), void 0, { numeric: true, sensitivity: "base" }) : by === "created" ? (a, b) => (b.created ?? b.at) - (a.created ?? a.at) : (a, b) => b.at - a.at;
+    return [...notes2].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || order(a, b));
+  }
+  var lineAt = (value, at) => {
+    const from = value.lastIndexOf("\n", at - 1) + 1;
+    const end = value.indexOf("\n", at);
+    return { from, to: end < 0 ? value.length : end };
+  };
+  var edit = (from, to, insert, start2 = from + insert.length, end = start2) => ({ from, to, insert, start: start2, end });
+  function enterInList(value, at) {
+    const { from, to } = lineAt(value, at);
+    const line = value.slice(from, to);
+    const m = MARK.exec(line) || MARK.exec(`${line} `);
+    if (!m || at < from + Math.min(m[0].length, line.length)) return null;
+    if (!line.slice(m[0].length).trim()) return edit(from, to, "");
+    const next2 = m[3] ? `${Number(m[3]) + 1}.` : m[2] === DONE ? TODO : m[2];
+    return edit(at, at, `
+${m[1]}${next2} `);
+  }
+  function typedList(value, at) {
+    const { from } = lineAt(value, at);
+    const m = /^([ \t]*)(?:([-*])|\[ ?\]) $/.exec(value.slice(from, at));
+    return m && edit(from, at, `${m[1]}${m[2] ? BULLET : TODO} `);
+  }
+  function toggleList(value, start2, end, mark) {
+    const from = lineAt(value, start2).from;
+    const { to } = lineAt(value, end > start2 && value[end - 1] === "\n" ? end - 1 : end);
+    const lines = value.slice(from, to).split("\n");
+    const same = (line) => {
+      const m = MARK.exec(`${line} `);
+      return m && (m[2] === mark || mark === TODO && m[2] === DONE);
+    };
+    const filled = lines.length === 1 ? lines : lines.filter((l) => l.trim());
+    const off = filled.length > 0 && filled.every(same);
+    const next2 = lines.map((line) => {
+      if (!line.trim() && lines.length > 1) return line;
+      const m = MARK.exec(line);
+      const indent = /^[ \t]*/.exec(line)[0];
+      const words2 = line.slice(m ? m[0].length : indent.length);
+      return off ? indent + words2 : same(line) ? line : `${indent}${mark} ${words2}`;
+    }).join("\n");
+    if (start2 === end) return edit(from, to, next2, Math.max(from, start2 + next2.length - (to - from)));
+    return edit(from, to, next2, from, from + next2.length);
+  }
+  function toggleCheck(value, at) {
+    const { from, to } = lineAt(value, at);
+    const m = MARK.exec(`${value.slice(from, to)} `);
+    if (!m || m[2] !== TODO && m[2] !== DONE) return null;
+    const box = from + m[1].length;
+    if (at < box || at > box + 1) return null;
+    return edit(box, box + 1, m[2] === TODO ? DONE : TODO, Math.min(to, box + 2));
+  }
+  function countTodos(text) {
+    const done = (text.match(/^[ \t]*☑/gmu) || []).length;
+    return { done, all: done + (text.match(/^[ \t]*☐/gmu) || []).length };
+  }
+  function fromMarkdown(source, name = "") {
+    let text = String(source).replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+    const heading = /^\s*#[ \t]+(.+)(?:\n+|$)/.exec(text);
+    if (heading) text = text.slice(heading[0].length);
+    text = text.replace(/^([ \t]*)[-*+][ \t]+\[ \][ \t]+/gm, `$1${TODO} `).replace(/^([ \t]*)[-*+][ \t]+\[[xX]\][ \t]+/gm, `$1${DONE} `).replace(/^([ \t]*)[-*+][ \t]+/gm, `$1${BULLET} `);
+    return { title: oneLine(heading?.[1] || name, 200), text: text.trimEnd() };
+  }
+  var items = (...lines) => lines.map((l) => `${TODO} ${l}`).join("\n");
+  var TEMPLATES = [
+    { id: "todo", name: "To-do list", title: "To do", text: `${TODO} ` },
+    { id: "meeting", name: "Meeting notes", title: "Meeting, {date}", text: `Who was there
+${BULLET} 
+
+What we talked about
+${BULLET} 
+
+Decisions
+${BULLET} 
+
+Next steps
+${TODO} ` },
+    { id: "debrief", name: "Exercise debrief", title: "Exercise debrief, {date}", text: `What was planned
+
+
+What happened
+
+
+Went well
+${BULLET} 
+
+To improve
+${BULLET} 
+
+Next steps
+${TODO} ` },
+    { id: "log", name: "Daily log", title: "{date}", text: `${items("", "", "")}
+
+Notes
+` }
+  ];
+  var fromTemplate = ({ title, text }, date) => ({ title: title.replace("{date}", date), text });
+
+  // app/renderer/audio.js
+  var RATE = 16e3;
+  function toWav(blocks) {
+    const samples = blocks.reduce((n, b) => n + b.length, 0);
+    const wav = new DataView(new ArrayBuffer(44 + samples * 2));
+    const ascii = (at2, s) => {
+      for (let i = 0; i < s.length; i++) wav.setUint8(at2 + i, s.charCodeAt(i));
+    };
+    ascii(0, "RIFF");
+    wav.setUint32(4, 36 + samples * 2, true);
+    ascii(8, "WAVEfmt ");
+    wav.setUint32(16, 16, true);
+    wav.setUint16(20, 1, true);
+    wav.setUint16(22, 1, true);
+    wav.setUint32(24, RATE, true);
+    wav.setUint32(28, RATE * 2, true);
+    wav.setUint16(32, 2, true);
+    wav.setUint16(34, 16, true);
+    ascii(36, "data");
+    wav.setUint32(40, samples * 2, true);
+    let at = 44;
+    for (const block2 of blocks) {
+      for (let i = 0; i < block2.length; i++, at += 2) {
+        const v = Math.max(-1, Math.min(1, block2[i]));
+        wav.setInt16(at, v < 0 ? v * 32768 : v * 32767, true);
+      }
+    }
+    return new Uint8Array(wav.buffer);
+  }
+  var Meter = class {
+    constructor(bars, { min = 3, max = 20 } = {}) {
+      Object.assign(this, { bars: [...bars], min, max, target: 0, level: 0, frame: 0 });
+      this.calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    }
+    push(level) {
+      this.target = Math.min(1, Math.sqrt(Math.max(0, level - 3e-3)) * 3.2);
+    }
+    start() {
+      if (this.frame) return;
+      const draw2 = (t) => {
+        this.level += (this.target - this.level) * (this.target > this.level ? 0.45 : 0.14);
+        this.target *= 0.94;
+        const mid = (this.bars.length - 1) / 2;
+        this.bars.forEach((bar, i) => {
+          const shape = 1 - Math.abs(i - mid) / (mid + 1) * 0.55;
+          const wave = this.calm ? 0.8 : 0.62 + 0.38 * Math.sin(t / 90 + i * 1.7) * Math.cos(t / 210 + i);
+          bar.style.height = `${(this.min + (this.max - this.min) * this.level * shape * wave).toFixed(1)}px`;
+        });
+        this.frame = requestAnimationFrame(draw2);
+      };
+      this.frame = requestAnimationFrame(draw2);
+    }
+    stop() {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+      this.level = this.target = 0;
+      for (const bar of this.bars) bar.style.height = "";
+    }
+  };
+
+  // app/renderer/recording.js
+  var PIECE = 110 * RATE;
+  var SEARCH = 25 * RATE;
+  var WINDOW = Math.round(0.3 * RATE);
+  var MAX_MINUTES = 180;
+  var MAX_BYTES = 400 * 1024 * 1024;
+  function cuts(samples, { piece = PIECE, search = SEARCH, window: window2 = WINDOW } = {}) {
+    const at = [0];
+    while (samples.length - at.at(-1) > piece) {
+      const end = at.at(-1) + piece;
+      let best = end, least = Infinity;
+      for (let from = end - search; from + window2 <= end; from += window2 / 2 | 0) {
+        let sum = 0;
+        for (let i = from; i < from + window2; i += 4) sum += Math.abs(samples[i]);
+        if (sum <= least) {
+          least = sum;
+          best = from + (window2 >> 1);
+        }
+      }
+      at.push(best);
+    }
+    return [...at, samples.length];
+  }
+  async function decode(file) {
+    if (file.size > MAX_BYTES) throw new Error("This file is too large. Recordings of up to 400 MB work.");
+    let audio;
+    try {
+      audio = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await file.arrayBuffer());
+    } catch {
+      throw new Error("This recording can’t be read. MP3, M4A, WAV, FLAC, Ogg and WebM work.");
+    }
+    if (audio.duration < 0.3) throw new Error("This recording is empty.");
+    if (audio.duration > MAX_MINUTES * 60) throw new Error("This recording is too long. Up to three hours work.");
+    const samples = new Float32Array(audio.length);
+    for (let c = 0; c < audio.numberOfChannels; c++) {
+      const channel = audio.getChannelData(c);
+      for (let i = 0; i < samples.length; i++) samples[i] += channel[i] / audio.numberOfChannels;
+    }
+    return samples;
+  }
+  async function transcribeFile(file, { signal, allowance, onProgress, onText }) {
+    const samples = await decode(file);
+    const minutes2 = Math.max(1, Math.round(samples.length / RATE / 60));
+    const left = Number.isFinite(allowance?.remainingSeconds) ? Math.floor(allowance.remainingSeconds / 60) : null;
+    if (left !== null && samples.length / RATE > allowance.remainingSeconds && !await confirmDialog({
+      title: "This may not be enough",
+      text: `The recording is ${plural(minutes2, "minute")} long, and you have ${plural(left, "minute")} left. The text stops when they are used up.`,
+      confirm: "Start anyway"
+    })) return false;
+    const at = cuts(samples);
+    let found = false;
+    for (let i = 0; i < at.length - 1; i++) {
+      if (signal.aborted) throw new Error("Stopped.");
+      onProgress(i, at.length - 1);
+      const piece = samples.subarray(at[i], at[i + 1]);
+      if (piece.length < RATE / 5) continue;
+      const r = await voice.transcribe({ wav: toWav([piece]), ms: Math.round(piece.length / RATE * 1e3) });
+      if (!r.ok) throw new Error(r.error);
+      if (r.value) {
+        found = true;
+        await onText(r.value);
+      }
+    }
+    onProgress(at.length - 1, at.length - 1);
+    if (!found) throw new Error("No speech was found in this recording.");
+    return true;
+  }
+
   // app/renderer/notes.js
-  var title = (text) => text.trim().split("\n")[0].slice(0, 80) || "Empty note";
+  var TRASH_DAYS = 30;
+  var TEXT_FILES = ".txt,.md,.markdown,text/plain,text/markdown";
+  var longDate = () => (/* @__PURE__ */ new Date()).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  var isText = (file) => /\.(txt|md|markdown)$/i.test(file.name) || file.type.startsWith("text/");
+  var plain = ({ title, text }) => `${title} ${text}`.replace(/[☐☑•]/gu, " ");
   function createNotes(root, { floating = false, phone = false } = {}) {
+    let state4 = { settings: {} };
     let notes2 = [];
     let id = null;
+    let q = "";
+    let tag = null;
     let timer = 0;
     let saving = Promise.resolve();
-    const area = h("textarea", { placeholder: "Type or dictate a quick note…", "aria-label": "Note", spellcheck: "false", autofocus: true, oninput: () => {
+    let problem = "";
+    const find = (which) => notes2.find((n) => n.id === which);
+    const live = () => notes2.filter((n) => !n.deleted);
+    const current2 = () => find(id);
+    const sorted = (list2) => sortNotes(list2, state4.settings.notesSort);
+    async function put(entry) {
+      const r = await voice.save({ kind: "notes", entry });
+      if (r.ok) notes2 = [r.value, ...notes2.filter((n) => n.id !== r.value.id)];
+      return r;
+    }
+    async function putOrTell(entry) {
+      const r = await put(entry);
+      if (!r.ok) toast(r.error, { error: true });
+      return r.ok ? r.value : null;
+    }
+    let shift = false;
+    const title = h("input", {
+      class: "note-title",
+      type: "text",
+      placeholder: "Title",
+      "aria-label": "Title",
+      maxlength: 200,
+      autocomplete: "off",
+      oninput: () => changed(),
+      onkeydown: (e) => {
+        if (e.key === "Enter" && !e.isComposing || e.key === "ArrowDown") {
+          e.preventDefault();
+          area.focus();
+          area.setSelectionRange(0, 0);
+        }
+      }
+    });
+    const area = h("textarea", {
+      placeholder: phone ? "Type, or tap Dictate" : "Type or dictate…",
+      "aria-label": "Note",
+      spellcheck: "false",
+      onkeydown: (e) => {
+        shift = e.shiftKey;
+        const meta = e.metaKey || e.ctrlKey;
+        if (meta && shift && e.code === "KeyL") {
+          e.preventDefault();
+          list(TODO);
+        }
+        if (meta && shift && e.code === "Digit7") {
+          e.preventDefault();
+          list(BULLET);
+        }
+      },
+      onbeforeinput: (e) => {
+        if (e.inputType !== "insertLineBreak" || shift || e.isComposing || area.selectionStart !== area.selectionEnd) return;
+        const next2 = enterInList(area.value, area.selectionStart);
+        if (next2) {
+          e.preventDefault();
+          apply(next2);
+        }
+      },
+      oninput: (e) => {
+        if (e.inputType === "insertText" && e.data === " ") {
+          const next2 = typedList(area.value, area.selectionStart);
+          if (next2) return apply(next2);
+        }
+        return changed();
+      },
+      onpointerdown: () => {
+        hadFocus = document.activeElement === area;
+      },
+      onclick: (e) => {
+        if (area.readOnly || area.selectionStart !== area.selectionEnd || e.offsetX > parseFloat(getComputedStyle(area).paddingLeft) + 60) return;
+        const next2 = toggleCheck(area.value, area.selectionStart);
+        if (!next2) return;
+        const { scrollTop } = area;
+        apply(next2);
+        area.scrollTop = scrollTop;
+        if (phone && !hadFocus) area.blur();
+      }
+    });
+    let hadFocus = false;
+    function apply({ from, to, insert, start: start2, end }) {
+      area.focus();
+      area.setSelectionRange(from, to);
+      const ok = insert ? document.execCommand("insertText", false, insert) : from === to || document.execCommand("delete");
+      if (!ok) area.setRangeText(insert, from, to);
+      area.setSelectionRange(start2, end);
+      changed();
+    }
+    function list(mark) {
+      if (!area.readOnly) apply(toggleList(area.value, area.selectionStart, area.selectionEnd, mark));
+    }
+    const isEmpty = () => !title.value.trim() && !area.value.trim();
+    function changed() {
       clearTimeout(timer);
       timer = setTimeout(save2, 400);
-    } });
-    const info = h("span");
+      describe();
+    }
     function save2() {
       clearTimeout(timer);
       timer = 0;
       saving = saving.then(async () => {
-        if (id === null && !area.value.trim()) return;
-        const r = await voice.save({ kind: "notes", entry: { id, text: area.value } });
+        if (area.readOnly || id === null && isEmpty()) return;
+        const r = await put({ id, title: title.value, text: area.value });
+        problem = r.ok ? "" : r.error;
         if (r.ok && id !== r.value.id) {
           id = r.value.id;
           draw2();
         }
+        describe();
       });
       return saving;
     }
-    async function open(next2) {
+    async function leave() {
       if (timer) void save2();
       await saving;
-      id = next2;
-      area.value = notes2.find((n) => n.id === id)?.text || "";
-      draw2();
-      show("note");
-      area.focus();
+      if (id && isEmpty() && !current2()?.deleted) await voice.remove({ kind: "notes", id });
     }
+    function fill(note) {
+      id = note?.id ?? null;
+      title.value = note?.title || "";
+      area.value = note?.text || "";
+      title.readOnly = area.readOnly = Boolean(note?.deleted);
+      draw2();
+    }
+    async function open(next2, { focus = true } = {}) {
+      await leave();
+      fill(find(next2));
+      show("note");
+      area.scrollTop = 0;
+      if (!focus || area.readOnly) return;
+      const word = q.trim().toLowerCase().split(/\s+/)[0];
+      const at = word ? area.value.toLowerCase().indexOf(word) : -1;
+      area.focus();
+      if (at >= 0) {
+        area.setSelectionRange(at, at + word.length);
+        area.blur();
+        area.focus();
+      }
+    }
+    const create = (note) => open(null).then(() => {
+      if (!note) return;
+      title.value = note.title;
+      area.value = note.text;
+      const at = note.text.search(/(?<=[☐•] )(?=\n|$)/u);
+      area.setSelectionRange(at < 0 ? 0 : at, at < 0 ? 0 : at);
+      void save2();
+      draw2();
+    });
     function show(view) {
       if (phone) root.dataset.view = view;
     }
-    async function remove() {
-      if (area.value.trim() && !await confirmDialog({ title: "Delete this note?", text: "It can’t be restored.", confirm: "Delete", danger: true })) return;
+    async function close() {
+      const list2 = shown();
+      const at = list2.findIndex((n) => n.id === id);
+      const next2 = list2[at + 1] || list2[at - 1];
+      if (phone) {
+        fill(null);
+        show("list");
+      } else fill(next2);
+    }
+    async function trash() {
       clearTimeout(timer);
       timer = 0;
       await saving;
-      if (id) await voice.remove({ kind: "notes", id });
-      if (phone) {
-        id = null;
-        area.value = "";
-        show("list");
-      } else await open(notes2.find((n) => n.id !== id)?.id ?? null);
+      if (id && !isEmpty()) await save2();
+      const gone = id;
+      if (!gone || isEmpty()) return close();
+      await close();
+      if (await putOrTell({ id: gone, deleted: true })) toast("Note deleted", { action: ["Undo", () => restore2(gone)] });
+      return draw2();
     }
-    const list = h("div", { class: "notes-list" });
+    async function restore2(which) {
+      if (await putOrTell({ id: which, deleted: false })) await open(which);
+    }
+    async function removeForGood(which) {
+      if (!await confirmDialog({ title: "Delete this note for good?", text: "It can’t be restored.", confirm: "Delete", danger: true })) return;
+      if (which === id) await close();
+      await voice.remove({ kind: "notes", id: which });
+    }
+    async function emptyTrash() {
+      const count = notes2.length - live().length;
+      if (!await confirmDialog({ title: `Delete ${plural(count, "note")} for good?`, text: "They can’t be restored.", confirm: "Delete all", danger: true })) return;
+      if (current2()?.deleted) await close();
+      await voice.remove({ kind: "trash" });
+    }
+    async function importFiles(files) {
+      let last = null;
+      for (const file of files) {
+        if (!isText(file)) {
+          toast(`“${file.name}” can’t be imported. Text and Markdown files work.`, { error: true });
+          continue;
+        }
+        if (file.size > 1e6) {
+          toast(`“${file.name}” is too large for a note.`, { error: true });
+          continue;
+        }
+        last = await putOrTell(fromMarkdown(await file.text(), file.name.replace(/\.\w+$/, ""))) || last;
+      }
+      if (last) {
+        await open(last.id);
+        toast("Imported");
+      }
+    }
+    async function transcribe(file) {
+      await open(null, { focus: false });
+      title.value = file.name.replace(/\.\w+$/, "");
+      await save2();
+      const note = id;
+      const status = h("span", { role: "status" }, "Opening the recording…");
+      const bar = h("i");
+      const stop = new AbortController();
+      const box = h(
+        "div",
+        { class: "progress" },
+        icon("audio", 18),
+        h("div", {}, status, h("div", { class: "progress-bar" }, bar)),
+        h("button", { type: "button", class: "btn", onclick: () => {
+          stop.abort();
+          void voice.stopTranscribing();
+        } }, "Stop")
+      );
+      editor.append(box);
+      try {
+        const done = await transcribeFile(file, {
+          signal: stop.signal,
+          allowance: state4.insights?.allowance,
+          onProgress: (done2, all) => {
+            status.textContent = all > 1 ? `Transcribing, part ${Math.min(done2 + 1, all)} of ${all}` : "Transcribing…";
+            bar.style.width = `${done2 / all * 100}%`;
+          },
+          onText: async (text) => {
+            if (id !== note) {
+              const kept = find(note);
+              if (kept) await put({ id: note, text: [kept.text.trimEnd(), text].filter(Boolean).join("\n\n") });
+              return;
+            }
+            area.setRangeText(area.value.trim() ? `
+
+${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
+            area.scrollTop = area.scrollHeight;
+            await save2();
+          }
+        });
+        if (done) toast("The recording is transcribed");
+      } catch (err) {
+        if (!stop.signal.aborted) toast(err.message, { error: true });
+      } finally {
+        box.remove();
+        if (find(note) && !find(note).text.trim()) {
+          if (id === note) await close();
+          await voice.remove({ kind: "notes", id: note });
+        }
+      }
+    }
+    const saveAs = async (as) => {
+      await save2();
+      const name = await attempt("exportNote", { id, as });
+      if (typeof name === "string") toast(`Saved ${name}`);
+    };
+    async function exportAll() {
+      await save2();
+      const name = await attempt("exportNotes");
+      if (typeof name === "string") toast(`Saved ${name}`);
+    }
+    const keepFocus = { onmousedown: (e) => e.preventDefault() };
+    const checkButton = iconButton("checklist", "Checklist", () => list(TODO), keepFocus);
+    const bulletButton = iconButton("bullets", "Bulleted list", () => list(BULLET), keepFocus);
+    const pinButton = iconButton("pin", "Pin to the top", async () => {
+      await save2();
+      if (id && await putOrTell({ id, pinned: !current2()?.pinned })) draw2();
+    });
+    const copyText = async () => {
+      if (await attempt("copy", { text: [title.value.trim(), area.value.trimEnd()].filter(Boolean).join("\n\n") })) toast("Copied");
+    };
+    const moreButton = iconButton("more", "More", () => openMenu(moreButton, current2()?.deleted ? [
+      ["copy", "Copy the text", copyText],
+      ["original", "Restore", () => restore2(id)],
+      null,
+      ["trash", "Delete for good", () => removeForGood(id), { danger: true }]
+    ] : [
+      ...floating ? [["checklist", "Checklist", () => list(TODO)], ["bullets", "Bulleted list", () => list(BULLET)]] : [],
+      ["calendar", "Insert date and time", () => {
+        const now = (/* @__PURE__ */ new Date()).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+        apply({ from: area.selectionStart, to: area.selectionEnd, insert: now, start: area.selectionStart + now.length, end: area.selectionStart + now.length });
+      }],
+      ["copy", "Copy the text", copyText],
+      ...floating ? [] : [
+        ["plus", "Duplicate", async () => {
+          const copy = await putOrTell({ title: title.value && `${title.value} (copy)`, text: area.value });
+          if (copy) await open(copy.id);
+        }],
+        null,
+        !phone && ["file", "Save as PDF…", () => saveAs("pdf")],
+        ["export", phone ? "Share as Markdown" : "Save as Markdown…", () => saveAs("md")],
+        ["export", phone ? "Share as text" : "Save as text…", () => saveAs("txt")]
+      ].filter((x) => x !== false),
+      null,
+      ["trash", "Delete", trash, { danger: true }]
+    ]));
+    const newButton = iconButton("plus", "New note", () => create(), { "data-new-note": true });
+    const listButton = iconButton("more", "Notes menu", () => openMenu(listButton, [
+      ...TEMPLATES.map((t) => ["notes", t.name, () => create(fromTemplate(t, longDate()))]),
+      null,
+      ["import", "Import a text file…", async () => {
+        const file = await pickFile(TEXT_FILES);
+        if (file) await importFiles([file]);
+      }],
+      !phone && ["audio", "Transcribe a recording…", async () => {
+        const file = await pickFile("audio/*,video/mp4,video/webm,.m4a,.opus");
+        if (file) await transcribe(file);
+      }],
+      live().length > 0 && ["export", phone ? "Share all notes" : "Save all notes…", exportAll],
+      null,
+      ...[["edited", "Last edited first"], ["created", "Newest first"], ["title", "By title"]].map(([by, label]) => ["bullets", label, () => attempt("settings", { notesSort: by }), { checked: state4.settings.notesSort === by }])
+    ].filter((x) => x !== false)));
+    const dictate = h("button", {
+      type: "button",
+      class: "btn dictate",
+      ...keepFocus,
+      onclick: () => {
+        if (![title, area].includes(document.activeElement)) area.focus();
+        void voice.dictate({ action: "toggle" });
+      }
+    });
+    const byline = h("p", { class: "byline", role: "status" });
+    const starters = h("div", { class: "starters" }, TEMPLATES.map((t) => h("button", { type: "button", class: "chip", onclick: () => create(fromTemplate(t, longDate())) }, t.name)));
+    const bin = h(
+      "div",
+      { class: "notice bin", hidden: true },
+      icon("trash", 18),
+      h("span"),
+      h("button", { type: "button", class: "btn btn-text danger", onclick: () => removeForGood(id) }, "Delete for good"),
+      h("button", { type: "button", class: "btn", onclick: () => restore2(id) }, "Restore")
+    );
+    const items2 = h("div", { class: "notes-list", onkeydown: (e) => {
+      const step2 = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      const rows = [...items2.querySelectorAll(".note")];
+      const at = rows.indexOf(document.activeElement);
+      if (step2 && at >= 0) {
+        e.preventDefault();
+        rows[at + step2]?.focus();
+      }
+    } });
+    const tags = h("div", { class: "tags" });
     const picker = h("select", { class: "select", "aria-label": "Open note", onchange: () => open(picker.value || null) });
-    const newButton = iconButton("plus", "New note", () => open(null));
-    const deleteButton = iconButton("trash", "Delete note", remove);
+    const search = h("input", { type: "search", class: "input", placeholder: "Search notes", "aria-label": "Search notes", oninput: () => {
+      q = search.value;
+      drawList();
+    } });
+    const editor = h("div", { class: "editor" });
     if (floating) {
-      root.append(h("div", { class: "scratch-bar" }, picker, newButton, deleteButton), h("div", { class: "editor" }, area));
+      root.append(h("div", { class: "scratch-bar" }, picker, newButton, moreButton), editor);
+      editor.append(title, area);
     } else {
       root.append(h(
         "div",
         { class: "notes" },
-        h("div", { class: "notes-side" }, h("header", {}, h("h1", {}, phone ? "Notes" : "Scratchpad"), newButton), list),
-        h("div", { class: "editor" }, h(
+        h(
           "div",
-          { class: "editor-bar" },
-          phone && iconButton("back", "All notes", () => {
-            if (timer) void save2();
-            area.blur();
-            show("list");
-          }),
-          info,
-          !phone && iconButton("float", "Open in a small window", () => voice.dictate({ action: "scratchpad" })),
-          deleteButton
-        ), area)
+          { class: "notes-side" },
+          h("header", {}, h("h1", {}, "Notes"), h("div", { class: "row" }, newButton, listButton)),
+          h("div", { class: "search" }, icon("search", 16), search),
+          tags,
+          items2
+        ),
+        editor
       ));
+      editor.append(h(
+        "div",
+        { class: "editor-bar" },
+        phone && iconButton("back", "All notes", async () => {
+          area.blur();
+          title.blur();
+          show("list");
+          await leave();
+          fill(null);
+        }),
+        h("div", { class: "tools" }, checkButton, bulletButton),
+        h(
+          "div",
+          { class: "tools" },
+          !phone && dictate,
+          pinButton,
+          !phone && iconButton("float", "Open in a small window", () => voice.dictate({ action: "scratchpad" })),
+          moreButton
+        )
+      ), bin, title, byline, area, starters);
+      root.addEventListener("dragover", (e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          root.classList.add("dropping");
+        }
+      });
+      root.addEventListener("dragleave", (e) => {
+        if (!root.contains(e.relatedTarget)) root.classList.remove("dropping");
+      });
+      root.addEventListener("drop", (e) => {
+        e.preventDefault();
+        root.classList.remove("dropping");
+        const files = [...e.dataTransfer.files];
+        const sound = files.find((f) => /^(audio|video)\//.test(f.type));
+        if (sound) void transcribe(sound);
+        else if (files.length) void importFiles(files);
+      });
       show("list");
     }
-    function draw2() {
-      const note = notes2.find((n) => n.id === id);
-      info.textContent = note ? `Edited ${dayLabel(note.at).toLowerCase()}` : "New note";
-      deleteButton.disabled = !note;
-      if (phone && !notes2.length) list.replaceChildren(h("div", { class: "empty" }, h("strong", {}, "No notes yet"), "Tap + and dictate your first one."));
-      else list.replaceChildren(...notes2.map((n) => h(
-        "button",
-        { type: "button", class: "note", "aria-current": String(n.id === id), onclick: () => open(n.id) },
-        h("strong", {}, title(n.text)),
-        h("small", {}, dayLabel(n.at))
-      )));
-      picker.replaceChildren(...note ? [] : [h("option", { value: "" }, "New note")], ...notes2.map((n) => h("option", { value: n.id }, title(n.text))));
-      picker.value = id || "";
+    window.addEventListener("blur", () => {
+      if (timer) void save2();
+    });
+    window.addEventListener("pagehide", () => {
+      if (timer) void save2();
+    });
+    const shown = () => sorted(live().filter((n) => (!tag || noteTags(n).includes(tag)) && matchesNote(n, q)));
+    function describe() {
+      const note = current2();
+      const words2 = countWords(plain({ title: title.value, text: area.value }));
+      const todo = countTodos(area.value);
+      byline.classList.toggle("error", Boolean(problem));
+      byline.textContent = problem ? `Not saved. ${problem}` : [
+        note ? `${note.deleted ? "Deleted" : "Edited"} ${dayLabel(note.deleted || note.at).toLowerCase()}, ${time(note.deleted || note.at)}` : "New note",
+        words2 > 0 && plural(words2, "word"),
+        todo.all > 0 && `${todo.done} of ${todo.all} done`
+      ].filter(Boolean).join(" · ");
+      starters.hidden = Boolean(id) || !isEmpty();
+      pinButton.disabled = isEmpty();
     }
+    function row(n) {
+      const todo = countTodos(n.text);
+      return h(
+        "button",
+        { type: "button", class: "note", "aria-current": String(n.id === id), onclick: () => open(n.id, { focus: !phone }) },
+        h("strong", {}, noteTitle(n)),
+        notePreview(n) && h("span", {}, notePreview(n)),
+        h("small", {}, n.pinned && !n.deleted && icon("pin", 12), n.deleted ? `Deleted ${dayLabel(n.deleted).toLowerCase()}` : dayLabel(state4.settings.notesSort === "created" ? n.created ?? n.at : n.at), todo.all > 0 && ` · ${todo.done}/${todo.all}`)
+      );
+    }
+    let trashOpen = false;
+    function drawList() {
+      const list2 = shown();
+      const counts = /* @__PURE__ */ new Map();
+      for (const n of live()) for (const t of noteTags(n)) counts.set(t, (counts.get(t) || 0) + 1);
+      if (tag && !counts.has(tag)) tag = null;
+      const names2 = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t]) => t);
+      tags.replaceChildren(...[.../* @__PURE__ */ new Set([...tag ? [tag] : [], ...names2])].slice(0, 8).map((t) => h("button", { type: "button", class: "chip", "aria-pressed": String(t === tag), onclick: () => {
+        tag = t === tag ? null : t;
+        drawList();
+      } }, `#${t}`)));
+      tags.hidden = !names2.length;
+      const pinned = list2.filter((n) => n.pinned), others = list2.filter((n) => !n.pinned);
+      const binned = notes2.filter((n) => n.deleted && matchesNote(n, q)).sort((a, b) => b.deleted - a.deleted);
+      const top = items2.scrollTop;
+      items2.replaceChildren(...[
+        pinned.length > 0 && h("h3", {}, "Pinned"),
+        ...pinned.map(row),
+        pinned.length > 0 && others.length > 0 && h("h3", {}, "Notes"),
+        ...others.map(row),
+        !list2.length && h("div", { class: "empty" }, h("strong", {}, q || tag ? "No matches" : "No notes yet"), q || tag ? "Try another word." : phone ? "Tap + and dictate your first one." : "Write or dictate your first one."),
+        binned.length > 0 && !tag && h(
+          "details",
+          { open: trashOpen || Boolean(current2()?.deleted), ontoggle: (e) => {
+            trashOpen = e.currentTarget.open;
+          } },
+          h("summary", {}, `Recently deleted (${binned.length})`),
+          binned.map(row),
+          h("button", { type: "button", class: "btn btn-text danger", onclick: emptyTrash }, "Delete all for good")
+        )
+      ].filter(Boolean));
+      items2.scrollTop = top;
+    }
+    function draw2() {
+      const note = current2();
+      if (floating) {
+        picker.replaceChildren(...note ? [] : [h("option", { value: "" }, "New note")], ...sorted(live()).map((n) => h("option", { value: n.id }, noteTitle(n))));
+        picker.value = id || "";
+        title.hidden = !title.value && !note?.title;
+        return;
+      }
+      drawList();
+      pinButton.setAttribute("aria-pressed", String(Boolean(note?.pinned)));
+      pinButton.title = note?.pinned ? "Unpin" : "Pin to the top";
+      bin.hidden = !note?.deleted;
+      if (note?.deleted) bin.children[1].textContent = `Deleted for good on ${new Date(note.deleted + TRASH_DAYS * 864e5).toLocaleDateString("en-US", { month: "long", day: "numeric" })}.`;
+      for (const button3 of [checkButton, bulletButton, pinButton]) button3.hidden = Boolean(note?.deleted);
+      editor.classList.toggle("editor--bin", Boolean(note?.deleted));
+      describe();
+    }
+    let phase2 = null;
     let first = true;
     return {
       update(next2) {
-        notes2 = [...next2].sort((a, b) => b.at - a.at);
+        state4 = next2;
+        notes2 = next2.notes;
         if (first) {
           first = false;
-          if (!phone) {
-            id = notes2[0]?.id ?? null;
-            area.value = notes2[0]?.text || "";
-          }
+          if (!phone) fill(sorted(live())[0]);
         } else if (!timer && id) {
-          const note = notes2.find((n) => n.id === id);
-          if (!note && phone) {
-            id = null;
-            area.value = "";
-            show("list");
-          } else if (!note) {
-            id = notes2[0]?.id ?? null;
-            area.value = notes2[0]?.text || "";
-          } else if (document.activeElement !== area && area.value !== note.text) area.value = note.text;
+          const note = current2();
+          if (!note) {
+            if (phone) show("list");
+            fill(phone ? null : sorted(live())[0]);
+          } else if (note.deleted ? !area.readOnly : area.readOnly) fill(note);
+          else if (![title, area].includes(document.activeElement)) {
+            if (area.value !== note.text) area.value = note.text;
+            if (title.value !== (note.title || "")) title.value = note.title || "";
+          }
+        }
+        if (state4.dictation && state4.dictation.phase !== phase2) {
+          phase2 = state4.dictation.phase;
+          dictate.replaceChildren(icon(phase2 === "recording" ? "stop" : "mic", 16), { recording: "Finish", processing: "Writing…" }[phase2] || "Dictate");
+          dictate.classList.toggle("on", phase2 === "recording");
+          dictate.disabled = phase2 === "processing";
         }
         draw2();
-      }
+      },
+      create,
+      async open(which) {
+        await open(which);
+      },
+      search() {
+        if (phone) show("list");
+        search.focus();
+        search.select();
+      },
+      saved: () => save2()
     };
   }
 
@@ -644,16 +2043,37 @@
   var updatePages = (next2) => {
     state = next2;
   };
-  var onPhone = () => state.platform === "ios" || state.platform === "android";
-  var here = () => onPhone() ? "this device" : "this computer";
-  var pageHead = (title2, ...actions) => h("header", { class: "page-head" }, h("h1", {}, title2), h("div", { class: "row" }, actions));
+  var onPhone2 = () => state.platform === "ios" || state.platform === "android";
+  var here = () => onPhone2() ? "this device" : "this computer";
+  async function removeEntry(kind, { id, ...entry }, name) {
+    await voice.remove({ kind, id });
+    toast(`Deleted “${name}”`, { action: ["Undo", () => attempt("save", { kind, entry })] });
+  }
+  function allowanceNotice() {
+    const left = state.insights.allowance;
+    if (!left || !state.account || left.remainingSeconds > left.limitSeconds * 0.15) return null;
+    const minutes2 = Math.floor(left.remainingSeconds / 60);
+    return h(
+      "div",
+      { class: "notice" },
+      icon("alert", 20),
+      h(
+        "div",
+        {},
+        h("strong", {}, left.remainingSeconds <= 0 ? "Your free minutes are used up" : minutes2 ? `${plural(minutes2, "free minute")} left` : "Less than one free minute left"),
+        h("span", { class: "soft" }, left.remainingSeconds <= 0 ? "Dictations are kept and can be sent later. Write to J.A.R. Medical to get more minutes." : "Write to J.A.R. Medical to get more.")
+      ),
+      h("button", { type: "button", class: "btn", onclick: () => window.jarCompute.openPortal("support") }, "Get more")
+    );
+  }
+  var pageHead = (title, ...actions) => h("header", { class: "page-head" }, h("h1", {}, title), h("div", { class: "row" }, actions));
   var searchBox = (label, oninput) => h(
     "div",
     { class: "search" },
     icon("search", 16),
     h("input", { type: "search", class: "input", placeholder: label, "aria-label": label, oninput: (e) => oninput(e.target.value) })
   );
-  var empty = (title2, text) => h("div", { class: "empty" }, h("strong", {}, title2), text);
+  var empty = (title, text) => h("div", { class: "empty" }, h("strong", {}, title), text);
   var home = {
     q: "",
     limit: 60,
@@ -687,20 +2107,20 @@
         h("span", { title: "Average speaking speed" }, icon("speed", 16), i.wpm ? `${i.wpm} wpm` : "– wpm")
       ));
       if (shell.headButton) this.head.append(shell.headButton);
-      this.notices.replaceChildren(...shell.problems());
+      this.notices.replaceChildren(...[...shell.problems(), allowanceNotice()].filter(Boolean));
       this.banner.replaceChildren(...shell.banner());
     },
     async load() {
       if (!this.list || this.editing) return;
-      const { total, items } = await voice.history({ q: this.q, limit: this.limit });
+      const { total: total2, items: items2 } = await voice.history({ q: this.q, limit: this.limit });
       if (this.editing) return;
-      if (!total) {
+      if (!total2) {
         const off = state.settings.retention === "never";
         this.list.replaceChildren(this.q ? empty("No matches", "Try another word.") : off ? empty("History is off", `Dictations aren’t kept on ${here()}. You can change this in Settings, Data and privacy.`) : empty("Nothing here yet", "Your dictations will show up here, so nothing gets lost."));
         return;
       }
       const days = /* @__PURE__ */ new Map();
-      for (const e of items) {
+      for (const e of items2) {
         const day = dayLabel(e.at);
         if (!days.has(day)) days.set(day, []);
         days.get(day).push(e);
@@ -708,7 +2128,7 @@
       this.list.replaceChildren(...[...days].flatMap(([label, entries]) => [
         h("div", { class: "day" }, label),
         h("div", { class: "card" }, entries.map((e) => this.row(e)))
-      ]), total > items.length ? h("p", {}, h("button", { type: "button", class: "btn btn-text", onclick: () => {
+      ]), total2 > items2.length ? h("p", {}, h("button", { type: "button", class: "btn btn-text", onclick: () => {
         this.limit += 100;
         void this.load();
       } }, "Show more")) : "");
@@ -738,6 +2158,13 @@
       const actions = [
         ["copy", "Copy", copy],
         ["edit", "Correct", () => this.edit(row, e)],
+        ["notes", "Save as a note", async () => {
+          const note = await attempt("save", { kind: "notes", entry: { text: e.text } });
+          if (note) toast("Saved as a note", { action: ["Open", () => {
+            shell.go("notes");
+            void notes.view.open(note.id);
+          }] });
+        }],
         e.raw && e.raw !== e.text && ["original", "Copy the unedited transcript", async () => {
           if (await act("copy-raw")) toast("Unedited transcript copied");
         }],
@@ -747,8 +2174,8 @@
         "div",
         { class: "entry" },
         h("time", {}, time(e.at)),
-        h("div", {}, h("p", { class: "said", onclick: onPhone() && copy }, e.text), e.app?.name && h("p", { class: "meta" }, e.app.name)),
-        h("div", { class: "acts" }, onPhone() ? iconButton("more", "More", () => actionSheet(actions)) : actions.map((a) => iconButton(...a)))
+        h("div", {}, h("p", { class: "said", onclick: onPhone2() && copy }, e.text), e.app?.name && h("p", { class: "meta" }, e.app.name)),
+        h("div", { class: "acts" }, onPhone2() ? iconButton("more", "More", () => actionSheet(actions)) : actions.map((a) => iconButton(...a)))
       );
       return row;
     },
@@ -782,7 +2209,7 @@
     build(root) {
       this.list = h("div");
       root.append(
-        pageHead("Dictionary", h("button", { type: "button", class: "btn btn-dark", onclick: () => this.edit() }, "Add word")),
+        pageHead("Dictionary", h("button", { type: "button", class: "btn", onclick: () => this.addSeveral() }, "Add several"), h("button", { type: "button", class: "btn btn-dark", onclick: () => this.edit() }, "Add word")),
         h(
           "div",
           { class: "banner" },
@@ -798,14 +2225,26 @@
       );
     },
     update() {
-      const words = state.dictionary.filter((e) => `${e.word} ${e.from.join(" ")}`.toLowerCase().includes(this.q));
-      this.list.replaceChildren(words.length ? h("div", { class: "card" }, words.map((e) => h(
+      const words2 = state.dictionary.filter((e) => `${e.word} ${e.from.join(" ")}`.toLowerCase().includes(this.q));
+      this.list.replaceChildren(words2.length ? h("div", { class: "card" }, words2.map((e) => h(
         "div",
         { class: "line" },
         h("div", {}, e.word, e.from.length > 0 && h("span", { class: "muted" }, ` · replaces ${e.from.join(", ")}`)),
         e.source === "learned" && h("span", { class: "tag", title: "Added from one of your corrections" }, "Learned"),
-        h("div", { class: "acts" }, iconButton("edit", `Edit ${e.word}`, () => this.edit(e)), iconButton("trash", `Delete ${e.word}`, () => voice.remove({ kind: "dictionary", id: e.id })))
+        h("div", { class: "acts" }, iconButton("edit", `Edit ${e.word}`, () => this.edit(e)), iconButton("trash", `Delete ${e.word}`, () => removeEntry("dictionary", e, e.word)))
       ))) : this.q ? empty("No matches", "Try another word.") : empty("No words yet", "Add a word, or correct a dictation on Home and it is added for you."));
+    },
+    addSeveral() {
+      formDialog({
+        title: "Add several words",
+        submit: "Add",
+        fields: [field("Words and names", h("textarea", { class: "area", name: "text", required: true, autofocus: true, maxlength: 5e4, rows: 8, placeholder: "Suprarenin\nAnna Meyer\nMANV" }), "One on each line, or separated by commas. You can paste a list.")],
+        save: async (v) => {
+          const r = await attempt("addWords", v);
+          if (r) toast(r.added ? `${plural(r.added, "word")} added${r.known ? `, ${number(r.known)} already there` : ""}` : "All of them are already in your dictionary");
+          return Boolean(r);
+        }
+      });
     },
     edit(entry) {
       formDialog({
@@ -834,7 +2273,8 @@
             "div",
             { class: "row" },
             h("span", { class: "chip" }, h("b", {}, "my office address"), " → street, postcode, city"),
-            h("span", { class: "chip" }, h("b", {}, "meeting link"), " → https://…")
+            h("span", { class: "chip" }, h("b", {}, "meeting link"), " → https://…"),
+            h("span", { class: "chip" }, h("b", {}, "report header"), " → Report, {date}")
           )
         ),
         h("div", { class: "toolbar" }, searchBox("Search snippets", (q) => {
@@ -845,16 +2285,13 @@
       );
     },
     update() {
-      const items = state.snippets.filter((s) => `${s.trigger} ${s.text}`.toLowerCase().includes(this.q));
-      this.list.replaceChildren(items.length ? h("div", { class: "card" }, items.map((s) => h(
+      const items2 = state.snippets.filter((s) => `${s.trigger} ${s.text}`.toLowerCase().includes(this.q));
+      this.list.replaceChildren(items2.length ? h("div", { class: "card" }, items2.map((s) => h(
         "div",
         { class: "line" },
         h("div", {}, h("strong", {}, s.trigger), h("span", { class: "full" }, s.text)),
-        h("div", { class: "acts" }, iconButton("edit", `Edit ${s.trigger}`, () => this.edit(s)), iconButton("trash", `Delete ${s.trigger}`, () => this.remove(s)))
+        h("div", { class: "acts" }, iconButton("edit", `Edit ${s.trigger}`, () => this.edit(s)), iconButton("trash", `Delete ${s.trigger}`, () => removeEntry("snippets", s, s.trigger)))
       ))) : this.q ? empty("No matches", "Try another word.") : empty("No snippets yet", "Add a phrase and the text it stands for."));
-    },
-    async remove(entry) {
-      if (await confirmDialog({ title: `Delete “${entry.trigger}”?`, text: "The phrase and its text are removed.", confirm: "Delete", danger: true })) void voice.remove({ kind: "snippets", id: entry.id });
     },
     edit(entry) {
       formDialog({
@@ -862,7 +2299,7 @@
         submit: entry ? "Save" : "Add",
         fields: [
           field("When I say", h("input", { class: "input", name: "trigger", maxlength: 80, required: true, autofocus: true, placeholder: "my office address", value: entry?.trigger || "" })),
-          field("Insert", h("textarea", { class: "area", name: "text", required: true, maxlength: 1e4, value: entry?.text || "" }))
+          field("Insert", h("textarea", { class: "area", name: "text", required: true, maxlength: 1e4, value: entry?.text || "" }), "Write {date} or {time} where the current date or time belongs.")
         ],
         save: async (v) => Boolean(await attempt("save", { kind: "snippets", entry: { id: entry?.id, ...v } }))
       });
@@ -921,10 +2358,10 @@
   };
   var notes = {
     build(root) {
-      this.view = createNotes(root, { phone: onPhone() });
+      this.view = createNotes(root, { phone: onPhone2() });
     },
     update() {
-      this.view.update(state.notes);
+      this.view.update(state);
     }
   };
   var insights = {
@@ -935,224 +2372,12 @@
       renderInsights(this.root, state.insights, { device: here(), apps: state.platform !== "ios", head: shell.insightsHead });
     }
   };
-
-  // app/renderer/settings-parts.js
-  var setting = (title2, text, ...end) => h("div", { class: "setting" }, h("div", {}, h("strong", {}, title2), text && h("small", {}, text)), h("div", { class: "end" }, end));
-  var group = (...rows) => h("div", { class: "group" }, rows);
-  var save = (patch) => attempt("settings", patch);
-  var switchFor = (from, key2, title2, text) => setting(title2, text, toggle(title2, from.settings[key2], (on) => save({ [key2]: on })));
-  var onPhone2 = (from) => from.platform === "ios" || from.platform === "android";
-  var device = (from) => onPhone2(from) ? "device" : "computer";
-  var textSettings = (from) => [
-    h("h4", {}, "Text"),
-    group(
-      switchFor(from, "removeFillers", "Remove filler words", "Such as um, uh, äh and ähm."),
-      switchFor(from, "layoutCommands", "Spoken line breaks", "Say “new line” or “new paragraph”."),
-      switchFor(from, "pressEnterCommand", "Spoken Enter key", "End with “press enter” to send a message."),
-      switchFor(from, "trailingSpace", "Add a space at the end", "So the next dictation doesn’t stick to the last word."),
-      switchFor(from, "autoLearn", "Learn from corrections", "Names you correct on Home are added to your dictionary."),
-      from.sharedClipboard && switchFor(from, "restoreClipboard", "Keep my clipboard", "Puts back what you had copied after inserting text.")
-    )
-  ];
-  var CODES = "en de fr es it pt nl pl tr uk ru ar hr sr bs sl sk cs hu ro bg el sv da no fi et lv lt is cy ca gl eu he fa ur hi bn mr ne ta te kn ml pa gu th vi id ms tl zh ja ko hy ka az kk uz mn sw af mk be sq so am".split(" ");
-  var names = new Intl.DisplayNames(["en"], { type: "language" });
-  var languageName = (code) => names.of(code) || code;
-  function chooseLanguages(from, done = () => {
-  }) {
-    const chosen = new Set(from.settings.languages);
-    const list = h("div", { class: "langs" });
-    let q = "";
-    const draw2 = () => list.replaceChildren(...CODES.filter((c) => languageName(c).toLowerCase().includes(q)).map((c) => h("button", {
-      type: "button",
-      "aria-pressed": String(chosen.has(c)),
-      onclick: () => {
-        if (!chosen.delete(c)) chosen.add(c);
-        draw2();
-      }
-    }, languageName(c), chosen.has(c) && icon("check", 16))));
-    draw2();
-    openDialog((close) => h(
-      "div",
-      { class: "dialog-body" },
-      h("h2", {}, "Languages you speak"),
-      h("p", { class: "soft" }, "Choose only the ones you dictate in. With none selected, the language is detected each time."),
-      h("input", { type: "search", class: "input", placeholder: "Search", "aria-label": "Search languages", oninput: (e) => {
-        q = e.target.value.toLowerCase();
-        draw2();
-      } }),
-      list,
-      h(
-        "div",
-        { class: "dialog-actions" },
-        h("button", { type: "button", class: "btn", onclick: () => {
-          chosen.clear();
-          draw2();
-        } }, "Clear"),
-        h("button", { type: "button", class: "btn btn-dark", onclick: async () => {
-          await save({ languages: [...chosen] });
-          close();
-          done();
-        } }, "Save")
-      )
-    ));
-  }
-  var languageSummary = (codes) => codes.length ? codes.map(languageName).join(", ") : "Detected automatically";
-  function signInForm(done = () => {
-  }) {
-    const error = h("p", { class: "error", role: "alert" });
-    let byKey = false;
-    const root = h("div");
-    const submit = (action, values) => async (e) => {
-      e.preventDefault();
-      const button3 = e.currentTarget.querySelector("[type=submit]");
-      const data = values(new FormData(e.currentTarget));
-      button3.disabled = true;
-      error.textContent = "";
-      const ok = await attempt(action, data, { onError: (m) => {
-        error.textContent = m;
-      } });
-      button3.disabled = false;
-      if (ok) done();
-    };
-    const portal = (hash, text) => h("button", { type: "button", class: "btn btn-text", onclick: () => window.jarCompute.openPortal(hash) }, text);
-    function draw2() {
-      const swap = h("button", { type: "button", class: "btn btn-text", onclick: () => {
-        byKey = !byKey;
-        error.textContent = "";
-        draw2();
-      } }, byKey ? "Sign in with email" : "Use an API key");
-      const links = (...items) => h("div", { class: "links" }, items);
-      const social = (label) => h("button", { type: "button", class: "btn", onclick: async () => {
-        error.textContent = "";
-        root.replaceChildren(
-          h("p", {}, "Finish signing in with " + label + " in your browser."),
-          h("button", { type: "button", class: "btn", onclick: () => voice.cancelLogin() }, "Cancel")
-        );
-        const ok = await attempt("signIn", { provider: label.toLowerCase() }, { onError: (m) => {
-          error.textContent = m;
-        } });
-        if (ok) done();
-        else draw2();
-      } }, "Continue with " + label);
-      root.replaceChildren(byKey ? h(
-        "form",
-        { onsubmit: submit("useKey", (f) => ({ key: f.get("key") })) },
-        h(
-          "label",
-          { class: "field" },
-          h("span", {}, "API key"),
-          h("input", { class: "input", name: "key", type: "password", autocomplete: "off", required: true, placeholder: "jar_sk_…" }),
-          h("small", {}, "Create one on jar-medical.tech, for example if you sign in there with Google.")
-        ),
-        error,
-        h("button", { type: "submit", class: "btn btn-dark" }, "Use this key"),
-        links(swap, portal("signin", "Open jar-medical.tech"))
-      ) : h(
-        "form",
-        { onsubmit: submit("signIn", (f) => ({ email: f.get("email"), password: f.get("password") })) },
-        voice.cancelLogin && h("div", { class: "row" }, social("Google"), social("GitHub")),
-        h("label", { class: "field" }, h("span", {}, "Email"), h("input", { class: "input", name: "email", type: "email", autocomplete: "email", required: true })),
-        h("label", { class: "field" }, h("span", {}, "Password"), h("input", { class: "input", name: "password", type: "password", autocomplete: "current-password", required: true })),
-        error,
-        h("button", { type: "submit", class: "btn btn-dark" }, "Sign in"),
-        links(portal("register", "Create account"), portal("forgot", "Forgot password?"), swap)
-      ));
-    }
-    draw2();
-    return root;
-  }
-  function accountSettings(from, ...more) {
-    const { account: account2 } = from;
-    if (!account2) return [h("p", { class: "soft" }, "Sign in with your jar-medical.tech account. The app creates its own API key and doesn’t keep your password."), signInForm(() => toast("Signed in"))];
-    const status = h("small", {}, "Checking the connection…");
-    void voice.status().then((s) => {
-      status.textContent = s.online ? `Service reachable (${s.pingMs} ms)` : "Service not reachable right now";
-    });
-    return [
-      group(
-        setting(
-          account2.email || "Connected with an API key",
-          `Key ${account2.prefix}…, ${from.keySaved ? from.platform === "darwin" ? "stored locally on this Mac" : "stored in your system’s keychain" : "kept until you quit, because this system has no keychain"}`,
-          h("button", { type: "button", class: "btn", onclick: () => voice.signOut() }, "Sign out")
-        ),
-        h("div", { class: "setting" }, h("div", {}, h("strong", {}, "Transcription service"), status))
-      ),
-      ...more,
-      h("p", { class: "muted small footnote" }, "You can see and revoke your keys on jar-medical.tech.")
-    ];
-  }
-  async function changeRetention(from, select) {
-    const value = select.value;
-    if (value !== "forever" && !await confirmDialog({
-      title: value === "never" ? "Turn history off?" : "Keep only 24 hours?",
-      text: value === "never" ? "Your existing history is deleted now, and new dictations are not kept." : "Older dictations are deleted now.",
-      confirm: "Change and delete",
-      danger: true
-    })) {
-      select.value = from.settings.retention;
-      return;
-    }
-    await save({ retention: value });
-  }
-  function privacySettings(from) {
-    const keep = h(
-      "select",
-      { class: "select", "aria-label": "Keep history", onchange: (e) => changeRetention(from, e.target), value: from.settings.retention },
-      h("option", { value: "forever" }, "Until I delete it"),
-      h("option", { value: "24h" }, "For 24 hours"),
-      h("option", { value: "never" }, "Don’t keep it")
-    );
-    const seesApp = from.platform !== "ios";
-    return [
-      h("h4", {}, `On this ${device(from)}`),
-      group(
-        setting("Keep dictation history", "Text only. Recordings are kept only until a failed dictation has worked.", keep),
-        setting("Export history", "Saves your dictations as a CSV file.", h("button", { type: "button", class: "btn", onclick: async () => {
-          const name = await attempt("export");
-          if (typeof name === "string") toast(`Saved ${name}`);
-        } }, "Export…")),
-        setting("Delete history", "Your statistics stay.", h("button", { type: "button", class: "btn btn-text danger", onclick: async () => {
-          if (await confirmDialog({ title: "Delete all dictations?", text: `This removes the whole history from this ${device(from)}. It can’t be undone.`, confirm: "Delete all", danger: true })) {
-            await voice.clearHistory();
-            toast("History deleted");
-          }
-        } }, "Delete…"))
-      ),
-      h("h4", {}, "What is sent"),
-      h("p", { class: "soft" }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. The service can store the audio and the text, and the J.A.R. team decides how long.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ""}`),
-      h("p", { class: "soft footnote" }, "Don’t dictate confidential information such as patient data.")
-    ];
-  }
-
-  // app/renderer/audio.js
-  var Meter = class {
-    constructor(bars, { min = 3, max = 20 } = {}) {
-      Object.assign(this, { bars: [...bars], min, max, target: 0, level: 0, frame: 0 });
-      this.calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    }
-    push(level) {
-      this.target = Math.min(1, Math.sqrt(Math.max(0, level - 3e-3)) * 3.2);
-    }
-    start() {
-      if (this.frame) return;
-      const draw2 = (t) => {
-        this.level += (this.target - this.level) * (this.target > this.level ? 0.45 : 0.14);
-        this.target *= 0.94;
-        const mid = (this.bars.length - 1) / 2;
-        this.bars.forEach((bar, i) => {
-          const shape = 1 - Math.abs(i - mid) / (mid + 1) * 0.55;
-          const wave = this.calm ? 0.8 : 0.62 + 0.38 * Math.sin(t / 90 + i * 1.7) * Math.cos(t / 210 + i);
-          bar.style.height = `${(this.min + (this.max - this.min) * this.level * shape * wave).toFixed(1)}px`;
-        });
-        this.frame = requestAnimationFrame(draw2);
-      };
-      this.frame = requestAnimationFrame(draw2);
-    }
-    stop() {
-      cancelAnimationFrame(this.frame);
-      this.frame = 0;
-      this.level = this.target = 0;
-      for (const bar of this.bars) bar.style.height = "";
+  var dashboard = {
+    build(root) {
+      this.view = createDashboard(root, { state: () => state, phone: onPhone2(), signIn: () => shell.signIn(), head: (actions) => shell.dashboardHead || pageHead("Dashboard", ...actions) });
+    },
+    update() {
+      this.view.update();
     }
   };
 
@@ -1163,25 +2388,25 @@
   var clock = 0;
   var noticeTimer = 0;
   var field2 = null;
-  var isField = (el) => el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement && ["text", "search", ""].includes(el.type);
+  var isField = (el) => !el.readOnly && (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement && ["text", "search", ""].includes(el.type));
   document.addEventListener("focusin", (e) => {
     if (isField(e.target)) field2 = e.target;
   });
-  function target() {
-    if (field2?.isConnected && field2.offsetParent) return field2;
-    const note = $("page-notes").querySelector(".editor textarea");
-    if (!note || $("page-notes").hidden) return null;
-    if (!note.offsetParent) $("page-notes").querySelector(".notes-side .icon-btn").click();
-    return note;
+  async function target() {
+    if (field2?.isConnected && field2.offsetParent && !field2.readOnly && (field2 instanceof HTMLTextAreaElement || field2 === document.activeElement)) return field2;
+    const page = $("page-notes");
+    if (page.hidden) return null;
+    if (page.dataset.view === "list") await notes.view.create();
+    const note = page.querySelector(".editor textarea");
+    return note.readOnly ? null : note;
   }
   var ANSWERS = {
     async cursor() {
-      const el = target();
-      await Promise.resolve();
+      const el = await target();
       return el && { before: el.value.slice(Math.max(0, el.selectionStart - 20), el.selectionStart), after: el.value.slice(el.selectionEnd, el.selectionEnd + 1) };
     },
-    insert({ text, pressEnter }) {
-      const el = target();
+    async insert({ text, pressEnter }) {
+      const el = await target();
       if (!el) return { pasted: false };
       el.setRangeText(text + (pressEnter && el instanceof HTMLTextAreaElement ? "\n" : ""), el.selectionStart, el.selectionEnd, "end");
       el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1206,6 +2431,7 @@
       h("button", { type: "button", class: "icon-btn", "aria-label": "Close", onclick: hideNotice }, icon("close", 16))
     );
     $("notice").hidden = false;
+    hideToast();
     clearTimeout(noticeTimer);
     noticeTimer = setTimeout(hideNotice, notice.ttl);
   }
@@ -1213,7 +2439,7 @@
     const act = (action) => () => voice.dictate({ action });
     const bars = h("span", { class: "rec-bars", "aria-hidden": "true" }, Array.from({ length: 15 }, () => h("i")));
     const time2 = h("span", { class: "rec-time", role: "timer" });
-    const meter = new Meter(bars.children, { min: 4, max: 26 });
+    const meter2 = new Meter(bars.children, { min: 4, max: 26 });
     const buttons = [
       h("button", { type: "button", class: "rec-start", onclick: act("toggle") }, icon("mic", 21), "Dictate"),
       h("button", { type: "button", class: "rec-cancel", "aria-label": "Cancel", onclick: act("cancel") }, icon("close", 18)),
@@ -1232,11 +2458,11 @@
       if (state4.phase !== "idle" && phase === "idle") hideNotice();
       if (state4.phase === "recording" && phase !== "recording") {
         startedAt = Date.now();
-        meter.start();
+        meter2.start();
         clock = setInterval(tick, 250);
         tick();
       } else if (state4.phase !== "recording" && phase === "recording") {
-        meter.stop();
+        meter2.stop();
         clearInterval(clock);
       }
       phase = state4.phase;
@@ -1244,7 +2470,7 @@
       changed();
     }
     voice.on("dictation", show);
-    voice.on("level", (level) => meter.push(level));
+    voice.on("level", (level) => meter2.push(level));
     voice.on("notice", (notice) => showNotice(notice, open));
     voice.on("ask", async ({ id, name, arg }) => voice.answer({ id, value: await ANSWERS[name](arg) }));
     return show;
@@ -1264,14 +2490,14 @@
   };
   var button = (label, onclick, dark = true) => h("button", { type: "button", class: `btn${dark ? " btn-dark" : ""}`, onclick }, label);
   var ask = (kind) => () => voice.permission({ kind });
-  var check = (ok, title2, text, end) => h(
+  var check = (ok, title, text, end) => h(
     "div",
     { class: `ob-check${ok ? " ok" : ""}` },
     icon(ok ? "check" : "lock", 22),
-    h("div", {}, h("strong", {}, title2), h("span", { class: "soft small" }, text)),
+    h("div", {}, h("strong", {}, title), h("span", { class: "soft small" }, text)),
     !ok && end
   );
-  var numbered = (...items) => h("ol", { class: "ob-list" }, items.map((item) => h("li", {}, item)));
+  var numbered = (...items2) => h("ol", { class: "ob-list" }, items2.map((item) => h("li", {}, item)));
   var account = {
     ready: () => Boolean(state2.account),
     body: () => [
@@ -1400,11 +2626,11 @@
   function problems() {
     const p = state3.permissions;
     const list = [];
-    const add = (title2, text, label, onclick) => list.push(h(
+    const add = (title, text, label, onclick) => list.push(h(
       "div",
       { class: "notice" },
       icon("alert", 20),
-      h("div", {}, h("strong", {}, title2), h("span", { class: "soft" }, text)),
+      h("div", {}, h("strong", {}, title), h("span", { class: "soft" }, text)),
       button2(label, onclick)
     ));
     if (!state3.account) add("Sign in to start dictating", "With your J.A.R. Medical account.", "Sign in", () => go("settings"));
@@ -1416,6 +2642,7 @@
   }
   var BUBBLE_SIZES = [[0.7, "Small"], [0.85, "Normal"], [1, "Large"], [1.15, "Extra large"]];
   var question = (q, a) => h("details", {}, h("summary", {}, q), h("p", {}, a));
+  var say = (words2, result) => h("div", { class: "line" }, h("div", {}, words2), h("span", { class: "muted" }, result));
   var settings = {
     drawn: "",
     build(root) {
@@ -1434,7 +2661,7 @@
       this.root.replaceChildren(...[
         subHead("Settings"),
         h("h4", {}, "Account"),
-        ...accountSettings(state3),
+        ...accountSettings(state3, () => go("dashboard")),
         h("h4", {}, "Dictation"),
         group(
           setting("Languages", languageSummary(state3.settings.languages), button2("Change", () => chooseLanguages(state3))),
@@ -1449,9 +2676,11 @@
         h(
           "div",
           { class: "card" },
-          h("div", { class: "line" }, h("div", {}, "“new line” or “neue Zeile”"), h("span", { class: "muted" }, "New line")),
-          h("div", { class: "line" }, h("div", {}, "“new paragraph” or “neuer Absatz”"), h("span", { class: "muted" }, "Blank line")),
-          h("div", { class: "line" }, h("div", {}, "“press enter” or “Enter drücken”, at the end"), h("span", { class: "muted" }, state3.settings.pressEnterCommand ? "Sends" : "Off"))
+          say("“new line” or “neue Zeile”", "New line"),
+          say("“new paragraph” or “neuer Absatz”", "Blank line"),
+          say("“bullet point” or “Stichpunkt”", "List"),
+          say("“checkbox” or “Kontrollkästchen”", "Checklist"),
+          say("“press enter” or “Enter drücken”, at the end", state3.settings.pressEnterCommand ? "Sends" : "Off")
         ),
         h("h2", {}, "If something doesn’t work"),
         ...ios() ? [
@@ -1464,19 +2693,26 @@
         ],
         question("Words are recognised wrongly", "Add them to the Dictionary, and choose your languages above. A single language is recognised more reliably than automatic detection."),
         question("A dictation failed", "The recording stays on this phone. Open Home and tap Retry."),
+        question("How do I get my notes onto another device?", "Settings, On this device, Backup. The file contains your notes, dictionary, snippets and history. Restore it on the other phone or computer."),
         h("div", { class: "row foot" }, button2("Run setup again", () => startSetup(state3, () => go("home"))), h("span", { class: "muted small" }, `Version ${state3.version}`))
       ]);
     }
   };
-  var TABS = { home: ["Home", home], dictionary: ["Dictionary", dictionary], snippets: ["Snippets", snippets], style: ["Style", style], notes: ["Notes", notes, "scratchpad"] };
-  var PAGES = { ...TABS, insights: ["Insights", insights], settings: ["Settings", settings] };
-  var subHead = (title2) => h("header", { class: "page-head page-head--sub" }, iconButton("back", "Back", () => go("home")), h("h1", {}, title2));
+  var TABS = { home: ["Home", home], notes: ["Notes", notes], dictionary: ["Dictionary", dictionary], snippets: ["Snippets", snippets], style: ["Style", style] };
+  var PAGES = { ...TABS, insights: ["Insights", insights], dashboard: ["Dashboard", dashboard], settings: ["Settings", settings] };
+  var subHead = (title, ...more) => h("header", { class: "page-head page-head--sub" }, iconButton("back", "Back", () => goBack()), h("h1", {}, title), ...more);
   var current = null;
+  var before = [];
   function showRecorder() {
     $("recorder").hidden = !TABS[current] && $("recorder").dataset.phase === "idle";
   }
-  function go(name) {
+  function goBack() {
+    go(before.pop() || "home", true);
+  }
+  function go(name, back = false) {
     const changed = name !== current;
+    if (TABS[name]) before = [];
+    else if (changed && !back && current) before.push(current);
     current = name;
     for (const id of Object.keys(PAGES)) $(`page-${id}`).hidden = id !== name;
     for (const id of Object.keys(TABS)) {
@@ -1505,7 +2741,7 @@
       if (!setupBack) return false;
       setupBack.click();
     } else if (current === "notes" && $("page-notes").dataset.view === "note") $("page-notes").querySelector(".editor-bar .icon-btn").click();
-    else if (current !== "home") go("home");
+    else if (current !== "home") goBack();
     else return false;
     return true;
   };
@@ -1518,10 +2754,18 @@
   }
   window.addEventListener("resize", fit);
   async function start() {
-    setUpPages({ banner, problems, headButton: iconButton("settings", "Settings", () => go("settings")), insightsHead: subHead("Insights") });
+    setUpPages({
+      banner,
+      problems,
+      go,
+      signIn: () => go("settings"),
+      headButton: iconButton("settings", "Settings", () => go("settings")),
+      insightsHead: subHead("Insights", h("button", { type: "button", class: "btn", onclick: () => go("dashboard") }, "Dashboard")),
+      dashboardHead: subHead("Dashboard")
+    });
     setState(await voice.state());
     document.body.dataset.platform = state3.platform;
-    $("tabs").append(...Object.entries(TABS).map(([id, [label, , picture = id]]) => h("button", { type: "button", id: `tab-${id}`, onclick: () => go(id) }, icon(picture, 22), label)));
+    $("tabs").append(...Object.entries(TABS).map(([id, [label]]) => h("button", { type: "button", id: `tab-${id}`, onclick: () => go(id) }, icon(id, 22), label)));
     $("page-home").addEventListener("click", (e) => {
       if (e.target.closest(".stats")) go("insights");
     });

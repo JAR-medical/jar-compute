@@ -4,10 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { ApiError } from '../app/voice/api.mjs';
-import { DictationController } from '../app/voice/controller.mjs';
+import { DictationController, TAP_MS } from '../app/voice/controller.mjs';
 import { VoiceStore } from '../app/voice/store.mjs';
 
-function setup(t, { replies = [], audio = {}, settings = {}, app = { id: 'com.apple.mail', name: 'Mail' } } = {}) {
+function setup(t, { replies = [], audio = {}, settings = {}, signedIn = true, app = { id: 'com.apple.mail', name: 'Mail' } } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-voice-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = new VoiceStore(dir);
@@ -17,6 +17,7 @@ function setup(t, { replies = [], audio = {}, settings = {}, app = { id: 'com.ap
   const c = new DictationController({
     store,
     now: () => clock.t,
+    signedIn: () => signedIn,
     getApp: async () => app,
     recorder: {
       start: async (id) => { calls.recorder.push('start'); if (audio.startError) throw new Error(audio.startError); },
@@ -50,6 +51,23 @@ test('hold, speak, release inserts the text once and records it', async (t) => {
   assert.equal(store.history[0].category, 'email');
   const i = store.insights();
   assert.deepEqual([i.words, i.fixes, i.requests, i.streak, i.categories.email], [4, 1, 1, 1, 4]);
+});
+
+test('signed out, nothing is recorded and the user hears why at once', async (t) => {
+  const { c, calls, press } = setup(t, { signedIn: false });
+  const said = () => calls.notices.map((n) => [n.text, n.action]);
+  c.handle({ ev: 'down', id: 'ptt' });
+  c.handle({ ev: 'other' }); // Fn+Arrow
+  c.handle({ ev: 'up', id: 'ptt' });
+  press('ptt', 80);
+  await new Promise((r) => setTimeout(r, TAP_MS + 60));
+  assert.deepEqual(said(), []);
+  c.handle({ ev: 'down', id: 'ptt' });
+  await new Promise((r) => setTimeout(r, TAP_MS + 60));
+  c.handle({ ev: 'up', id: 'ptt' });
+  c.toggleHands();
+  assert.deepEqual(said(), Array(2).fill(['Sign in to start dictating.', 'account']));
+  assert.deepEqual([calls.recorder, c.getState().phase], [[], 'idle']);
 });
 
 test('double tap starts hands-free, another press ends it', async (t) => {

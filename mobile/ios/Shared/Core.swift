@@ -25,7 +25,7 @@ final class Core {
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as! String,
         ]
         #if DEBUG
-        if let server = Testing.server { start["baseUrl"] = server }
+        if let server = Testing.server { start["baseUrl"] = server; start["accountUrl"] = server }
         #endif
         core.invokeMethod("start", withArguments: [Core.json(start)])
     }

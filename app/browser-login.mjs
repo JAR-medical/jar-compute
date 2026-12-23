@@ -129,5 +129,5 @@ export async function browserLogin(provider, openExternal, signal, request = fet
   if (!response.ok || !email || !data.user.email_confirmed_at || !data.access_token) {
     throw new Error('Could not verify your JAR account. Try signing in again.');
   }
-  return { email, accessToken: data.access_token };
+  return { email, accessToken: data.access_token, refreshToken: data.refresh_token || null, expiresIn: Number(data.expires_in) || 3600, userId: data.user.id || null };
 }

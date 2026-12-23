@@ -5,11 +5,16 @@ export const DEFAULT_SUPABASE_URL = 'https://kocfxyrqajrleihfbevq.supabase.co';
 export const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_cJxJTjEmeBrrjnh9lu7ABA_Ps0wzLYz';
 export const JAR_MEDICAL_PORTAL_URL = 'https://jar-medical.tech/corporate/';
 
-/** The account website, optionally at 'signin', 'register' or 'forgot'. */
+export const DASHBOARD_URL = 'https://dashboard.jar-medical.tech/';
+const WEBSITES = { '': JAR_MEDICAL_PORTAL_URL, dashboard: DASHBOARD_URL, research: 'https://research.jar-medical.tech/' };
+
+/** The websites the app may open: the account at 'signin', 'register' or 'forgot', the dashboard and one of its pages, and research. */
 export function portalUrl(section = '') {
   const clean = String(section || '').replace(/^#/, '');
-  if (!['', 'signin', 'register', 'forgot'].includes(clean)) throw new Error('Unsupported portal section.');
-  return clean ? `${JAR_MEDICAL_PORTAL_URL}#${clean}` : JAR_MEDICAL_PORTAL_URL;
+  if (Object.hasOwn(WEBSITES, clean)) return WEBSITES[clean];
+  if (['signin', 'register', 'forgot'].includes(clean)) return `${JAR_MEDICAL_PORTAL_URL}#${clean}`;
+  if (['docs', 'playground', 'billing', 'support'].includes(clean)) return `${DASHBOARD_URL}#${clean}`;
+  throw new Error('Unsupported portal section.');
 }
 
 export function parseSupabaseUrl(value) {
@@ -104,6 +109,8 @@ export async function signInWithSupabasePassword({
 
   return {
     accessToken: payload.access_token,
+    refreshToken: typeof payload.refresh_token === 'string' ? payload.refresh_token : null,
+    expiresIn: Number(payload.expires_in) || 3600,
     email: String(payload.user?.email || cleanEmail).trim().toLowerCase(),
     userId: typeof payload.user?.id === 'string' ? payload.user.id : null,
   };
@@ -160,7 +167,7 @@ async function callAccountRpc(name, body, { accessToken, supabaseUrl, publishabl
   const payload = await res.json().catch(() => null);
   if (!res.ok) {
     if (/limit-reached/.test(String(payload?.message || ''))) {
-      throw new Error('Your account already has five active API keys. Remove one on jar-medical.tech, then sign in again.');
+      throw Object.assign(new Error('Your plan has no free API key left. Remove one on jar-medical.tech, then sign in again.'), { code: 'limit-reached' });
     }
     throw new Error('jar-medical.tech could not create an API key for this app.');
   }
@@ -168,15 +175,17 @@ async function callAccountRpc(name, body, { accessToken, supabaseUrl, publishabl
 }
 
 /**
- * Signs in once and exchanges the short-lived session for a personal transcription API key
- * (the same kind the user can create on jar-medical.tech). The session is ended right after.
- * `replaceKeyId` revokes the key this device used before, so repeated sign-ins don't pile up.
+ * Signs in once and exchanges the session for a personal transcription API key (the same kind the
+ * user can create on jar-medical.tech). The session is ended right after, unless `keepSession` is set.
+ * `replaceKeyIds` revokes the key this device used before, so repeated sign-ins don't pile up.
+ * If the plan allows no further key, the error has the code 'limit-reached' and, with `keepSession`, the session.
  */
 export async function createAccountApiKey({
   email,
   password,
   name,
-  replaceKeyId = null,
+  replaceKeyIds = [],
+  keepSession = false,
   onAuthenticated,
   authenticate,
   supabaseUrl = DEFAULT_SUPABASE_URL,
@@ -186,13 +195,21 @@ export async function createAccountApiKey({
   const opts = { supabaseUrl, publishableKey, fetchImpl };
   const session = authenticate ? await authenticate() : await signInWithSupabasePassword({ email, password, ...opts });
   const auth = { ...opts, accessToken: session.accessToken };
+  let keep = false;
   try {
-    if (replaceKeyId) await callAccountRpc('revoke_api_key', { p_key_id: replaceKeyId }, auth).catch(() => {});
+    for (const id of replaceKeyIds) await callAccountRpc('revoke_api_key', { p_key_id: id }, auth).catch(() => {});
     const created = await callAccountRpc('create_api_key', { p_name: String(name || '').slice(0, 60) }, auth);
     if (!/^jar_sk_[0-9a-f]{40,128}$/.test(created?.key || '')) throw new Error('jar-medical.tech returned an invalid API key.');
     await onAuthenticated?.(session);
-    return { email: session.email, key: created.key, keyId: created.id || null, prefix: created.key.slice(0, 14) };
+    keep = keepSession;
+    return { email: session.email, key: created.key, keyId: created.id || null, prefix: created.key.slice(0, 14), session };
+  } catch (err) {
+    if (keepSession && err.code === 'limit-reached') {
+      keep = true;
+      err.session = session;
+    }
+    throw err;
   } finally {
-    await signOutSupabaseSession(auth);
+    if (!keep) await signOutSupabaseSession(auth);
   }
 }

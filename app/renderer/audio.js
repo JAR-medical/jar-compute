@@ -1,6 +1,33 @@
 /** Microphone capture shared by the dictation bar and the microphone test. */
 
-const RATE = 16000;
+export const RATE = 16000;
+
+/** Blocks of samples as a WAV file with 16 bits per sample. */
+export function toWav(blocks) {
+  const samples = blocks.reduce((n, b) => n + b.length, 0);
+  const wav = new DataView(new ArrayBuffer(44 + samples * 2));
+  const ascii = (at, s) => { for (let i = 0; i < s.length; i++) wav.setUint8(at + i, s.charCodeAt(i)); };
+  ascii(0, 'RIFF');
+  wav.setUint32(4, 36 + samples * 2, true);
+  ascii(8, 'WAVEfmt ');
+  wav.setUint32(16, 16, true);
+  wav.setUint16(20, 1, true); // PCM
+  wav.setUint16(22, 1, true); // mono
+  wav.setUint32(24, RATE, true);
+  wav.setUint32(28, RATE * 2, true);
+  wav.setUint16(32, 2, true);
+  wav.setUint16(34, 16, true);
+  ascii(36, 'data');
+  wav.setUint32(40, samples * 2, true);
+  let at = 44;
+  for (const block of blocks) {
+    for (let i = 0; i < block.length; i++, at += 2) {
+      const v = Math.max(-1, Math.min(1, block[i]));
+      wav.setInt16(at, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+    }
+  }
+  return new Uint8Array(wav.buffer);
+}
 
 async function openStream(microphone) {
   const base = { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true };
@@ -70,28 +97,7 @@ export class Recorder {
     const blocks = this.blocks;
     this.blocks = [];
     const samples = blocks.reduce((n, b) => n + b.length, 0);
-    const wav = new DataView(new ArrayBuffer(44 + samples * 2));
-    const ascii = (at, s) => { for (let i = 0; i < s.length; i++) wav.setUint8(at + i, s.charCodeAt(i)); };
-    ascii(0, 'RIFF');
-    wav.setUint32(4, 36 + samples * 2, true);
-    ascii(8, 'WAVEfmt ');
-    wav.setUint32(16, 16, true);
-    wav.setUint16(20, 1, true); // PCM
-    wav.setUint16(22, 1, true); // mono
-    wav.setUint32(24, RATE, true);
-    wav.setUint32(28, RATE * 2, true);
-    wav.setUint16(32, 2, true);
-    wav.setUint16(34, 16, true);
-    ascii(36, 'data');
-    wav.setUint32(40, samples * 2, true);
-    let at = 44;
-    for (const block of blocks) {
-      for (let i = 0; i < block.length; i++, at += 2) {
-        const v = Math.max(-1, Math.min(1, block[i]));
-        wav.setInt16(at, v < 0 ? v * 0x8000 : v * 0x7fff, true);
-      }
-    }
-    return { wav: new Uint8Array(wav.buffer), durationMs: Math.round((samples / RATE) * 1000), peak: this.peak };
+    return { wav: toWav(blocks), durationMs: Math.round((samples / RATE) * 1000), peak: this.peak };
   }
 }
 

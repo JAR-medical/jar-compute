@@ -106,3 +106,24 @@ test('helpers', () => {
   assert.deepEqual(['swedish', 'Chinese', 'estonian', 'slovak', 'de-DE', 'yue', ''].map(languageCode), ['sv', 'zh', 'et', 'sk', 'de', 'yue', '']);
   assert.equal(countWords("Don't count - dashes, 12.5 mg"), 5);
 });
+
+test('lists can be dictated', () => {
+  assert.equal(run('Bullet point milk. Bullet point eggs.'), '• Milk\n• Eggs');
+  assert.equal(run('Shopping list, bullet point milk, bullet point eggs'), 'Shopping list\n• Milk\n• Eggs');
+  assert.equal(run('bullet point milk bullet point eggs'), '• Milk\n• Eggs');
+  assert.equal(run('Kontrollkästchen Zelte aufbauen, Kontrollkästchen Material prüfen', { language: 'de' }), '☐ Zelte aufbauen\n☐ Material prüfen');
+  assert.equal(run('Checkbox send the plan to the whole team.'), '☐ Send the plan to the whole team');
+  assert.equal(run('Bullet point we met Dr. Meyer. He agreed.'), '• We met Dr. Meyer. He agreed.', 'whole sentences keep their punctuation');
+  assert.equal(run('Bullet point milk', { layoutCommands: false }), 'Bullet point milk');
+});
+
+test('ordinary words are not turned into lists', () => {
+  for (const said of ['That is a good bullet point for the talk.', 'The first bullet point is the most important one.', 'Please tick the check box at the bottom.', 'Das ist ein guter Stichpunkt.']) assert.equal(run(said), said);
+});
+
+test('snippets can contain the current date and time', () => {
+  const now = new Date(2026, 11, 23, 9, 5);
+  const snippets = [{ id: 'a', trigger: 'stand', text: 'Stand {date}, {time} {other}' }];
+  assert.equal(run('Stand', { snippets, language: 'de', now }), 'Stand 23. Dezember 2026, 09:05 {other}');
+  assert.match(run('stand', { snippets, language: 'en', now }), /^Stand .*2026, .*9:05/);
+});
