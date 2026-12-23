@@ -378,8 +378,13 @@ form > .btn {
 .sign-in form > .row {
   margin-top: 14px;
 }
-.sign-in .links {
+.sign-in .links,
+.sign-in > .keys-list,
+.sign-in > p + .btn {
   margin-top: 12px;
+}
+.sign-in > p:first-child {
+  margin-top: 14px;
 }
 .icon-btn {
   display: grid;
@@ -1538,6 +1543,15 @@ form.block .input {
   border-radius: 3px;
   background: var(--accent-fill);
   transition: width 0.3s;
+}
+.progress-bar.busy i {
+  width: 30% !important;
+  animation: to-and-fro 1.5s ease-in-out infinite alternate;
+}
+@keyframes to-and-fro {
+  to {
+    transform: translateX(233%);
+  }
 }
 .dropping {
   outline: 2px dashed var(--accent);

@@ -49,17 +49,18 @@ export function hover(el, title, ...lines) {
  * series: [{ name, unit(value) => text }]
  */
 export function columns(points, series, { label, format = number, least } = {}) {
+  const color = (n) => series[n].color || `chart-${n + 1}`;
   const totals = points.map((p) => p.values.reduce((a, b) => a + b, 0));
   const max = niceMax(Math.max(0, ...totals), least);
   const bars = h('div', { class: 'bars' }, points.map((p, i) => {
     const stack = h('div', { class: 'stack' }, series.map((_, s) => {
-      const part = h('i', { class: `chart-${s + 1}` });
+      const part = h('i', { class: color(s) });
       part.style.flexGrow = p.values[s];
       part.hidden = !p.values[s];
       return part;
     }).reverse());
     stack.style.height = totals[i] ? `max(3px, ${(totals[i] / max) * 100}%)` : '0';
-    return hover(h('div', { tabindex: '-1' }, stack), p.title, ...series.map((s, n) => [s.unit(p.values[n]), series.length > 1 && s.name, series.length > 1 && `chart-${n + 1}`]));
+    return hover(h('div', { tabindex: '-1' }, stack), p.title, ...series.map((s, n) => [s.unit(p.values[n]), series.length > 1 && s.name, series.length > 1 && color(n)]));
   }));
   // One stop for the Tab key. The arrow keys go through the columns.
   const chart = h('div', { class: 'columns', role: 'group', tabindex: '0', 'aria-label': `${label}. Use the arrow keys to read the values.`,
@@ -74,7 +75,7 @@ export function columns(points, series, { label, format = number, least } = {}) 
   const last = points.length - 1;
   const marks = [...new Set([0, Math.round(last / 3), Math.round((last * 2) / 3), last])];
   return [
-    series.length > 1 && h('div', { class: 'legend' }, series.map((s, n) => h('span', {}, h('i', { class: `chart-${n + 1}` }), s.name))),
+    series.length > 1 && h('div', { class: 'legend' }, series.map((s, n) => h('span', {}, h('i', { class: color(n) }), s.name))),
     chart, h('div', { class: 'x-axis' }, marks.map((i) => h('span', {}, points[i].axis))),
   ].filter(Boolean);
 }

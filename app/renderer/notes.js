@@ -219,7 +219,7 @@ export function createNotes(root, { floating = false, phone = false } = {}) {
       const done = await transcribeFile(file, {
         signal: stop.signal,
         allowance: state.insights?.allowance,
-        onProgress: (done, all) => { status.textContent = all > 1 ? `Transcribing, part ${Math.min(done + 1, all)} of ${all}` : 'Transcribing…'; bar.style.width = `${(done / all) * 100}%`; },
+        onProgress: (done, all) => { status.textContent = all > 1 ? `Transcribing, part ${Math.min(done + 1, all)} of ${all}` : 'Transcribing…'; bar.style.width = `${(done / all) * 100}%`; bar.parentElement.classList.toggle('busy', done === 0); },
         onText: async (text) => {
           if (id !== note) { // the user is reading another note
             const kept = find(note);

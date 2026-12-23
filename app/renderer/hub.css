@@ -185,7 +185,8 @@ p { margin: 0; text-wrap: pretty; }
 .links { display: flex; flex-wrap: wrap; gap: 0 14px; margin: 8px 0 0 -5px; font-size: 13px; }
 form > .btn { min-width: 128px; }
 .sign-in form > .row { margin-top: 14px; }
-.sign-in .links { margin-top: 12px; }
+.sign-in .links, .sign-in > .keys-list, .sign-in > p + .btn { margin-top: 12px; }
+.sign-in > p:first-child { margin-top: 14px; }
 .icon-btn { display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 8px; background: none; color: var(--muted); }
 .icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .icon-btn:disabled { opacity: 0.4; cursor: default; }
@@ -427,6 +428,9 @@ form.block .input { max-width: 420px; }
 .progress > div { flex: 1; min-width: 0; font-size: 13px; }
 .progress-bar { height: 6px; margin-top: 6px; border-radius: 3px; background: var(--accent-soft); overflow: hidden; }
 .progress-bar i { display: block; width: 0; height: 100%; border-radius: 3px; background: var(--accent-fill); transition: width 0.3s; }
+/* Until the first part is done, nobody knows how long it takes */
+.progress-bar.busy i { width: 30% !important; animation: to-and-fro 1.5s ease-in-out infinite alternate; }
+@keyframes to-and-fro { to { transform: translateX(233%); } }
 .dropping { outline: 2px dashed var(--accent); outline-offset: -8px; }
 .scratch { background: var(--scratch, #fffdf8); display: flex; flex-direction: column; }
 .scratch-bar { -webkit-app-region: drag; display: flex; align-items: center; gap: 2px; min-height: 40px; padding: 4px 8px 0 16px; }

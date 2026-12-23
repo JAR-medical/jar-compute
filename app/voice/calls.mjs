@@ -178,7 +178,10 @@ export function createCalls({ store, api, controller, secret, session, access, b
       historyChanged();
       changed();
     },
-    export: () => saveFile(`JAR Auris history ${today()}.csv`, csv([['time', 'app', 'language', 'words', 'text'],
-      ...store.history.filter((e) => e.status === 'ok').map((e) => [new Date(e.at).toISOString(), e.app?.name, e.language, e.words, e.text])])),
+    export() {
+      if (!store.history.length) throw new Error('There are no dictations yet.');
+      return saveFile(`JAR Auris history ${today()}.csv`, csv([['time', 'app', 'language', 'words', 'text'],
+      ...store.history.filter((e) => e.status === 'ok').map((e) => [new Date(e.at).toISOString(), e.app?.name, e.language, e.words, e.text])]));
+    },
   };
 }

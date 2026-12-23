@@ -100,6 +100,7 @@ export function createDashboard(root, shell) {
     const both = list.some((b) => b.dictation) && list.some((b) => b.api);
     const series = both ? ['dictation', 'api'] : [list.some((b) => b.api) ? 'api' : 'dictation'];
     const names = { dictation: 'Dictation', api: 'Your API keys' };
+    const colorOf = (source) => (source === 'dictation' ? 'chart-1' : 'chart-2'); // whatever else is shown
     const range = (b) => (b.from === b.to ? shortDay(b.from) : `${shortDay(b.from)} – ${shortDay(b.to)}`);
     const trend = (a, b) => { const c = change(a, b); return c === null ? 'nothing to compare yet' : `${c >= 0 ? '+' : '−'}${number(Math.abs(c) * 100)}% vs. the ${days} days before`; };
     const rate = (t) => (t.requests ? t.errors / t.requests : 0);
@@ -123,8 +124,8 @@ export function createDashboard(root, shell) {
         !now.requests ? h('p', { class: 'muted' }, 'Nothing was transcribed in this period.')
           : asTable ? dataTable([days > 45 ? 'Week' : 'Day', ...series.map((s) => names[s]), 'Requests', 'Failed'], [...list].reverse().map((b) => [range(b), ...series.map((s) => minutes(b[s])), number(b.requests), number(b.errors)]))
             : columns(list.map((b, i) => ({ title: range(b), axis: i === list.length - 1 && days <= 45 ? 'Today' : shortDay(b.from), values: series.map((s) => b[s] / 60) })),
-              series.map((s) => ({ name: names[s], unit: (m) => `${minutes(m * 60)} min` })), { label: 'Minutes', format: (v) => minutes(v * 60), least: 2 })),
-      bySource.size > 1 && block('Where they come from', '', ranked([...bySource].map(([id, seconds]) => [sourceName(id), seconds, both && id !== 'dictation' ? 'chart-2' : 'chart-1']), { format: (s) => `${minutes(s)} min`, most: 8 })),
+              series.map((s) => ({ name: names[s], color: colorOf(s), unit: (m) => `${minutes(m * 60)} min` })), { label: 'Minutes', format: (v) => minutes(v * 60), least: 2 })),
+      bySource.size > 1 && block('Where they come from', '', ranked([...bySource].map(([id, seconds]) => [sourceName(id), seconds, colorOf(id)]), { format: (s) => `${minutes(s)} min`, most: 8 })),
       h('p', { class: 'muted small footnote' }, local ? 'The dictations are those of this device. ' : '', 'Only numbers are stored for this, no recordings and no texts. Days are counted in UTC.'),
       h('div', { class: 'links' }, website('playground', 'Playground'), website('docs', 'API documentation'), website('support', 'Help')),
     ];
