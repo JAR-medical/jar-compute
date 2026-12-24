@@ -1,6 +1,6 @@
 /** Settings window on computers, plus the controls that the setup shares with it. */
 import { Meter, Recorder } from './audio.js';
-import { accountSettings, chooseLanguages, group, languageSummary, privacySettings, save, setting, switchFor, textSettings, versionName } from './settings-parts.js';
+import { accountSettings, chooseLanguages, group, languageSummary, modelSetting, privacySettings, save, setting, switchFor, textSettings, versionName } from './settings-parts.js';
 import { $, attempt, h, icon, iconButton, keycaps, openDialog, voice } from './ui.js';
 
 let state = null;
@@ -136,6 +136,7 @@ const SECTIONS = {
         shortcut('scratchpad', 'Open Scratchpad', 'A small window for quick notes.')),
       group(
         setting('Microphone', state.settings.microphone?.label || 'System default', h('button', { type: 'button', class: 'btn', onclick: chooseMicrophone }, 'Change')),
+        modelSetting(state),
         setting('Languages', languageSummary(state.settings.languages), h('button', { type: 'button', class: 'btn', onclick: () => chooseLanguages(state) }, 'Change'))),
     ];
   }],

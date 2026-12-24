@@ -37,13 +37,21 @@ export async function startStandIn({ port = 0, demo = false } = {}) {
     maxKeys: 5,
     profile: { id: USER.id, email: USER.email, full_name: 'Anna Example', organization: 'J.A.R. Medical', role: 'client' },
     keys: demo ? [key('Field app', 60, { last_used_at: new Date(now - 3600000).toISOString() }), key('Old test', 200, { revoked_at: new Date(now - 90 * DAY).toISOString() })] : [],
-    bonus: 0, planRequests: [], usage: [], codes: { K7QM4XPA9TRW: 60 },
-    dictation: demo ? usageRows(null, 7).map((r) => ({ day: r.day, requests: r.request_count, seconds: r.audio_seconds, errors: r.error_count })) : [],
-    limit: 1800, used: 0, // seconds of dictation
+    bonus: 0, planRequests: [], usage: [], codes: { K7QM4XPA9TRW: { cents: 1000, services: ['compute'] } },
+    models: demo ? ['jar-hypo'] : [], // which of the models to choose are online
+    apart: null, // [{ day, requests, seconds, errors }] like a server that gives dictations 30 minutes of their own
+    limit: 3600, used: 0, // seconds used before the first row of `usage`
     text: demo ? 'The second camera worked too, and we start at nine in front of the main entrance.' : 'Hello world.', language: 'english', status: 200, delay: 0,
     offline: false, usageMissing: false,
   };
-  if (demo) { state.usage = usageRows(state.keys[0].id, 3); state.used = 1240; }
+  if (demo) {
+    state.keys.push(key('JAR Auris (Mac)', 200, { last_used_at: new Date(now - 60000).toISOString() }));
+    // The last days are few enough to leave something of the free minutes.
+    state.usage = [...usageRows(state.keys[0].id, 3), ...usageRows(state.keys[2].id, 7)].map((r) => ({ ...r, audio_seconds: Math.round(r.audio_seconds / 12) }));
+  }
+  const monthStart = () => `${new Date().toISOString().slice(0, 7)}-01`;
+  /** One count for dictations and all other requests, as on the servers. */
+  const usedNow = () => state.used + state.usage.filter((r) => r.day >= monthStart()).reduce((a, r) => a + r.audio_seconds, 0);
 
   const session = () => {
     const access = `access-${crypto.randomUUID()}`, refresh = `refresh-${crypto.randomUUID()}`;
@@ -58,8 +66,7 @@ export async function startStandIn({ port = 0, demo = false } = {}) {
     get_my_billing: () => {
       const d = new Date();
       const start = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)), end = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
-      const used = state.usage.filter((r) => r.day >= start.toISOString().slice(0, 10)).reduce((a, r) => a + r.audio_seconds, 0);
-      return { plan_id: 'free', status: 'none', included_seconds: 3600, used_seconds: used, bonus_seconds: state.bonus, max_keys: state.maxKeys, requests_per_minute: 10, period_start: start.toISOString(), period_end: end.toISOString(), billing_interval: null, cancel_at_period_end: false, has_customer: false };
+      return { plan_id: 'free', status: 'none', included_seconds: state.limit, used_seconds: usedNow(), bonus_seconds: state.bonus, max_keys: state.maxKeys, requests_per_minute: 10, period_start: start.toISOString(), period_end: end.toISOString(), billing_interval: null, cancel_at_period_end: false, has_customer: false };
     },
     create_api_key: ({ p_name: name }) => {
       if (active().length >= state.maxKeys) return problem(400, 'limit-reached', 'P0001');
@@ -71,10 +78,10 @@ export async function startStandIn({ port = 0, demo = false } = {}) {
     revoke_api_key: ({ p_key_id: id }) => { const k = state.keys.find((e) => e.id === id); if (k) k.revoked_at ??= new Date().toISOString(); return null; },
     redeem_code: ({ p_code: code }) => {
       if (!state.codes[code]) return problem(400, 'code-invalid', 'P0001');
-      const minutes = state.codes[code];
+      const { cents, services } = state.codes[code];
       delete state.codes[code];
-      state.bonus += minutes * 60;
-      return { minutes };
+      state.bonus += Math.round(cents * 3600 / 19);
+      return { minutes: null, euro_cents: cents, services, bonus_seconds: state.bonus };
     },
     request_plan: ({ p_plan_id: plan }) => {
       if (state.planRequests.some((r) => r.plan_id === plan)) return problem(409, 'duplicate', 'P0001');
@@ -117,6 +124,7 @@ export async function startStandIn({ port = 0, demo = false } = {}) {
 
     if (url.pathname === '/reply') { Object.assign(state, body); return send(200, {}); } // what the tests change
     if (url.pathname === '/health') return send(200, { ok: true });
+    if (url.pathname === '/v1/models') return send(200, { models: ['jar-stt-v1', 'jar-hypo', 'jar-hyper'].map((id) => ({ id, available: id === 'jar-stt-v1' || state.models.includes(id) })) });
     if (/^\/(auth|rest)\//.test(url.pathname)) {
       const out = account(req.method, url, body, token);
       return Number.isInteger(out?.status) && 'body' in out ? send(out.status, out.body) : send(out === null ? 204 : 200, out);
@@ -125,18 +133,33 @@ export async function startStandIn({ port = 0, demo = false } = {}) {
     if (url.pathname === '/v1/audio/warmup') return send(200, { ok: true });
     if (url.pathname === '/v1/usage' && !state.usageMissing) {
       const from = isoDay(Number(url.searchParams.get('days')) - 1);
-      return send(200, { allowance: { limit_seconds: state.limit, used_seconds: state.used, remaining_seconds: Math.max(0, state.limit - state.used) }, since: isoDay(399), days: state.dictation.filter((d) => d.day >= from) });
+      if (state.apart) return send(200, { allowance: { limit_seconds: 1800, used_seconds: 1240, remaining_seconds: 560 }, since: isoDay(399), days: state.apart });
+      return send(200, { allowance: { limit_seconds: state.limit, used_seconds: usedNow(), remaining_seconds: Math.max(0, state.limit - usedNow()) }, since: null, days: [],
+        usage: state.usage.filter((r) => r.day >= from).map((r) => ({ day: r.day, api_key_id: r.api_key_id, key_name: state.keys.find((k) => k.id === r.api_key_id)?.name ?? null, requests: r.request_count, seconds: r.audio_seconds, errors: r.error_count })) });
     }
     if (url.pathname === '/v1/audio/transcriptions') {
       if (!/multipart/.test(req.headers['content-type'] || '')) return send(400, { error: 'A file is missing.' });
       if (state.delay) await new Promise((r) => setTimeout(r, state.delay));
-      if (state.used >= state.limit) return send(402, { error: 'quota', code: 'quota_exceeded', quota_seconds: state.limit, used_seconds: state.used, remaining_seconds: 0 });
+      if (usedNow() >= state.limit) return send(402, { error: 'quota', code: 'quota_exceeded', quota_seconds: state.limit, used_seconds: usedNow(), remaining_seconds: 0 });
       if (state.status !== 200) return send(state.status, { error: 'Something went wrong.' });
       const seconds = Math.max(0, (raw.length - 700) / 32000);
-      state.used += seconds;
+      const id = state.keys.find((k) => token.startsWith(k.prefix))?.id ?? null, day = isoDay(0);
+      let row = state.usage.find((r) => r.day === day && r.api_key_id === id);
+      if (!row) state.usage.push(row = { day, api_key_id: id, model: 'jar-stt-v1', request_count: 0, audio_seconds: 0, error_count: 0 });
+      row.request_count += 1;
+      row.audio_seconds += Math.max(1, Math.round(seconds));
       const text = typeof state.text === 'string' ? state.text : state.text.shift() ?? '';
       return send(200, { text, language: state.language, duration: seconds, backend: 'jar-compute' },
-        { 'x-jar-backend': 'jar-compute', 'x-jar-quota-limit-seconds': String(state.limit), 'x-jar-quota-used-seconds': String(state.used), 'x-jar-quota-remaining-seconds': String(Math.max(0, state.limit - state.used)) });
+        { 'x-jar-backend': 'jar-compute', 'x-jar-quota-limit-seconds': String(state.limit), 'x-jar-quota-used-seconds': String(usedNow()), 'x-jar-quota-remaining-seconds': String(Math.max(0, state.limit - usedNow())) });
+    }
+    if (url.pathname === '/v1/transcribe') { // the public API
+      const field = (name) => new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]*)`).exec(raw.toString('latin1'))?.[1];
+      const model = field('model'), language = field('language');
+      if (!/name="audio"; filename=/.test(raw.toString('latin1')) || !['de', 'en'].includes(language)) return send(400, { error: { code: 'invalid_request', message: 'Check the fields.' } });
+      if (!state.models.includes(model)) return send(404, { error: { code: 'model_unavailable', message: `${model} is not available yet.` } });
+      state.asked = { model, language };
+      const seconds = Math.ceil(Math.max(0, (raw.length - 700) / 32000));
+      return send(200, { language, duration: seconds, segments: [{ start: 0, end: seconds, text: `Transcribed by ${model}.` }], model, usage: { audio_seconds: seconds } });
     }
     return send(404, { error: 'Not found' });
   });

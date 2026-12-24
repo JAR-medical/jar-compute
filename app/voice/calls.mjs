@@ -2,7 +2,7 @@ import { createAccountApiKey, signOutSupabaseSession } from '../../shared/supaba
 import { createDashboard } from './account.mjs';
 import { fileName, sortNotes, toMarkdown, withTitle } from './notes.mjs';
 import { learnCorrections } from './text.mjs';
-import { periods, usageRows } from './usage.mjs';
+import { periods, sourceName, usageRows } from './usage.mjs';
 
 // A leading =, +, - or @ would run as a formula in a spreadsheet.
 const cell = (v) => `"${String(v ?? '').replace(/^([=+\-@\t])/, "'$1").replace(/"/g, '""')}"`;
@@ -31,6 +31,8 @@ export function createCalls({ store, api, controller, secret, session, access, b
   return {
     history: (query) => store.queryHistory(query),
     status: () => api.status(),
+    /** The ids of the speech models that can be used right now. */
+    models: () => api.models(),
     stopWaiting,
 
     /**
@@ -96,9 +98,8 @@ export function createCalls({ store, api, controller, secret, session, access, b
     async dashboard({ action, ...arg }) {
       if (action === 'export') {
         const r = await dashboard.load(arg);
-        const names = { dictation: 'Dictation with JAR Auris', playground: 'Playground' };
         const rows = periods(usageRows(r), r.days).current.sort((a, b) => a.day.localeCompare(b.day))
-          .map((u) => [u.day, names[u.source] || r.keys?.find((k) => k.id === u.source)?.name || u.source, u.requests, Math.round(u.seconds), u.errors]);
+          .map((u) => [u.day, sourceName(u, r.keys), u.requests, Math.round(u.seconds), u.errors]);
         if (!rows.length) throw new Error(Object.values(r.errors)[0] || 'There is no usage in this period.');
         return saveFile(`JAR usage ${today()}.csv`, csv([['day', 'source', 'requests', 'seconds', 'failed'], ...rows]));
       }

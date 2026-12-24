@@ -303,6 +303,19 @@
     }
   }
 
+  // app/voice/speech.mjs
+  var MODELS = [
+    { id: "general", name: "General model", text: "Your included minutes first, then your credits. Understands many languages." },
+    { id: "jar-hypo", name: "JAR Hypo", centsPerHour: 19, text: "For German and English. Paid with the credits of your plan." },
+    { id: "jar-hyper", name: "JAR Hyper", centsPerHour: 39, text: "Our largest model, for German and English. Paid with the credits of your plan." }
+  ];
+  var MODEL_LANGUAGES = ["de", "en"];
+  var modelOf = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
+  var isChosen = (id) => modelOf(id) !== MODELS[0];
+  var modelLanguage = ({ modelLanguage: chosen, languages }) => chosen || languages.find((l) => MODEL_LANGUAGES.includes(l)) || MODEL_LANGUAGES[0];
+  var PLAN_CENTS_PER_HOUR = 19;
+  var centsOf = (seconds) => (seconds || 0) * PLAN_CENTS_PER_HOUR / 3600;
+
   // app/voice/account.mjs
   var DAY = 24 * 60 * 60 * 1e3;
   var PERIODS = [7, 30, 90, 180];
@@ -322,7 +335,7 @@
     "code-expired": "This code has expired.",
     "code-used-up": "This code has been used up.",
     "code-already-redeemed": "You have already redeemed a code of this kind.",
-    "code-not-needed": "Your plan has no limit, so you don’t need a code."
+    "code-not-needed": "Your plan has no limit, so you don’t need extra credits."
   };
   var NOT_THERE = ["PGRST202", "PGRST205", "42P01", "42883"];
   var AccountError = class extends Error {
@@ -484,8 +497,8 @@
       async redeem({ code }) {
         const clean2 = parseCode(code);
         if (!clean2) throw new Error("A code has twelve characters after “JAR”, for example JAR-K7QM-4XPA-9TRW.");
-        const { minutes } = await session.rpc("redeem_code", { p_code: clean2 });
-        return { minutes: Number(minutes) || 0 };
+        const { minutes, euro_cents: cents, services } = await session.rpc("redeem_code", { p_code: clean2 });
+        return { cents: Number.isFinite(cents) ? cents : centsOf((Number(minutes) || 0) * 60), services: Array.isArray(services) ? services : [] };
       },
       requestPlan: ({ plan, message }) => session.rpc("request_plan", { p_plan_id: String(plan), p_interval: "month", p_message: String(message || "").trim().slice(0, 1e3) }),
       async saveProfile({ name, organization }) {
@@ -498,6 +511,7 @@
 
   // shared/coordinator-url.mjs
   var PRODUCTION_COORDINATOR = "https://jar-compute.34.185.152.115.sslip.io";
+  var PUBLIC_API = "https://api.jar-medical.tech";
   function parseCoordinatorUrl(value) {
     const url = new URL(value);
     const local = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
@@ -746,6 +760,7 @@ ${bullet ? "•" : "☐"} `;
   }
 
   // app/voice/api.mjs
+  var MAX_WAITS = 3;
   var ApiError = class extends Error {
     constructor(code, message) {
       super(message);
@@ -755,6 +770,7 @@ ${bullet ? "•" : "☐"} `;
   var VoiceApi = class {
     constructor({ baseUrl, getKey, fetchImpl = globalThis.fetch, userAgent = "JAR-Auris", timeoutMs = 24e4, retryDelayMs = 400, now = Date.now }) {
       this.baseUrl = parseCoordinatorUrl(baseUrl);
+      this.publicUrl = this.baseUrl === PRODUCTION_COORDINATOR ? PUBLIC_API : this.baseUrl;
       this.getKey = getKey;
       this.fetch = fetchImpl;
       this.userAgent = userAgent;
@@ -763,10 +779,10 @@ ${bullet ? "•" : "☐"} `;
       this.now = now;
       this._lastWarmAt = -Infinity;
     }
-    async _post(body, { key, headers = {}, signal, timeoutMs = this.timeoutMs }) {
+    async _post(body, { key, headers = {}, signal, timeoutMs = this.timeoutMs, url = `${this.baseUrl}/v1/audio/transcriptions` }) {
       const timeout = AbortSignal.timeout(timeoutMs);
       try {
-        return await this.fetch(`${this.baseUrl}/v1/audio/transcriptions`, {
+        return await this.fetch(url, {
           method: "POST",
           headers: { Authorization: `Bearer ${key}`, "User-Agent": this.userAgent, ...headers },
           body,
@@ -787,7 +803,7 @@ ${bullet ? "•" : "☐"} `;
       if (res.status === 402) {
         const { quota_seconds: limit, used_seconds: used } = body || {};
         return Object.assign(
-          new ApiError("quota", "Your free transcription minutes are used up. Your recording is kept."),
+          new ApiError("quota", "Your included minutes and your credits are used up. Your recording is kept."),
           Number.isFinite(limit) ? { allowance: { limitSeconds: limit, usedSeconds: Number(used) || limit, remainingSeconds: 0 } } : {}
         );
       }
@@ -796,10 +812,82 @@ ${bullet ? "•" : "☐"} `;
       if (res.status >= 500) return new ApiError("server", "The transcription service had a problem.");
       return new ApiError("server", detail || `The transcription service returned an error (${res.status}).`);
     }
+    /** Errors of the public API: { error: { code, message } } */
+    async _failChosen(res, name) {
+      const body = await res.json().catch(() => null);
+      const code = body?.error?.code;
+      if (res.status === 401) return new ApiError("bad-key", "Your API key was rejected. Sign in again in Settings.");
+      if (res.status === 402) return new ApiError("quota", `Your credits for ${name} are used up. Your recording is kept. You can switch to the general model in Settings.`);
+      if (res.status === 404 && code === "model_unavailable") return new ApiError("no-model", `${name} isn’t available right now. Your recording is kept. Choose another model in Settings, then try again.`);
+      if (res.status === 413) return new ApiError("too-large", "This recording is too long to send.");
+      if (res.status === 429) return new ApiError("busy", "Too many requests in this minute. Wait a moment and try again.");
+      if (res.status === 503) return new ApiError("unavailable", `${name} is busy right now. Try again in a moment.`);
+      return new ApiError("server", "The transcription service had a problem.");
+    }
+    /** Sends a request again if the connection was dropped. */
+    async _send(form, options) {
+      try {
+        return await this._post(form(), options);
+      } catch (err) {
+        if (err.code !== "offline") throw err;
+        await new Promise((r) => setTimeout(r, this.retryDelayMs));
+        return this._post(form(), options);
+      }
+    }
+    /** JAR Hypo or JAR Hyper. Never falls back to another model, because each has its own price. */
+    async _transcribeChosen({ wav, model, language, signal, key }) {
+      const { name } = modelOf(model);
+      const form = () => {
+        const fd = new FormData();
+        fd.append("audio", new Blob([wav], { type: "audio/wav" }), "dictation.wav");
+        fd.append("model", model);
+        fd.append("language", language);
+        return fd;
+      };
+      const t0 = Date.now();
+      let res;
+      for (let waits = 0; ; waits++) {
+        res = await this._send(form, { key, signal, url: `${this.publicUrl}/v1/transcribe` });
+        const seconds = res.status === 429 && waits < MAX_WAITS ? Number(res.headers.get("retry-after")) : 0;
+        if (!(seconds > 0 && seconds <= 60)) break;
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, seconds * 1e3);
+          signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+        if (signal?.aborted) throw new Error("Stopped.");
+      }
+      if (!res.ok) throw await this._failChosen(res, name);
+      const data = await res.json().catch(() => null);
+      if (!Array.isArray(data?.segments) || data.model !== model) throw new ApiError("server", "The transcription service sent an unreadable reply.");
+      return {
+        text: data.segments.map((s) => String(s?.text ?? "").trim()).filter(Boolean).join(" "),
+        language: languageCode(data.language) || language,
+        durationMs: Math.round(Number(data.duration || 0) * 1e3),
+        backend: "private-eu",
+        latencyMs: Date.now() - t0
+      };
+    }
+    /** The ids of the models that can be used right now. Throws if the service can't be asked. */
+    async models() {
+      let data = null;
+      try {
+        const res = await this.fetch(`${this.publicUrl}/v1/models`, { headers: { "User-Agent": this.userAgent }, redirect: "error", signal: AbortSignal.timeout(8e3) });
+        if (res.ok) data = await res.json();
+      } catch {
+        throw new ApiError("offline", "Can’t reach the J.A.R. transcription service.");
+      }
+      if (!Array.isArray(data?.models)) throw new ApiError("server", "The transcription service had a problem.");
+      const ready = data.models.filter((m) => m?.available === true).map((m) => m.id);
+      return MODELS.filter((m) => !isChosen(m.id) || ready.includes(m.id)).map((m) => m.id);
+    }
     /** @returns {{text, language, durationMs, backend, latencyMs}} */
-    async transcribe({ wav, language = "", prompt = "", signal = null }) {
+    async transcribe({ wav, language = "", prompt = "", model = "", signal = null }) {
       const key = await this.getKey();
       if (!key) throw new ApiError("no-key", "Sign in to start dictating.");
+      if (isChosen(model)) return this._transcribeChosen({ wav, model, language, signal, key });
       const form = () => {
         const fd = new FormData();
         fd.append("file", new Blob([wav], { type: "audio/wav" }), "dictation.wav");
@@ -810,14 +898,7 @@ ${bullet ? "•" : "☐"} `;
         return fd;
       };
       const t0 = Date.now();
-      let res;
-      try {
-        res = await this._post(form(), { key, signal });
-      } catch (err) {
-        if (err.code !== "offline") throw err;
-        await new Promise((r) => setTimeout(r, this.retryDelayMs));
-        res = await this._post(form(), { key, signal });
-      }
+      const res = await this._send(form, { key, signal });
       if (!res.ok) throw await this._fail(res);
       const data = await res.json().catch(() => null);
       if (typeof data?.text !== "string") throw new ApiError("server", "The transcription service sent an unreadable reply.");
@@ -838,7 +919,7 @@ ${bullet ? "•" : "☐"} `;
         allowance: { limitSeconds: numHeader("x-jar-quota-limit-seconds"), usedSeconds: numHeader("x-jar-quota-used-seconds"), remainingSeconds: numHeader("x-jar-quota-remaining-seconds") }
       };
     }
-    /** Minutes and requests per day of this account, on all its devices. Null if the server doesn't count them yet. */
+    /** What this account used per day, with every key and on all devices. Null if the server doesn't count it yet. */
     async usage(days) {
       const key = await this.getKey();
       if (!key) throw new ApiError("no-key", "Sign in to see your usage.");
@@ -857,11 +938,14 @@ ${bullet ? "•" : "☐"} `;
       const data = await res.json().catch(() => null);
       if (!Array.isArray(data?.days)) throw new ApiError("server", "The transcription service sent an unreadable reply.");
       const num = (v) => Number.isFinite(v) && v > 0 ? v : 0;
+      const rows = (list) => (Array.isArray(list) ? list : []).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d?.day)).map((d) => ({ day: d.day, requests: num(d.requests), seconds: num(d.seconds), errors: num(d.errors), ..."api_key_id" in d ? { source: String(d.api_key_id || "playground"), name: String(d.key_name || "") } : {} }));
       const { limit_seconds: limit, used_seconds: used } = data.allowance || {};
       return {
         since: typeof data.since === "string" ? data.since : null,
         allowance: { limitSeconds: Number.isFinite(limit) ? limit : null, usedSeconds: num(used), remainingSeconds: Number.isFinite(limit) ? Math.max(0, limit - num(used)) : null },
-        days: data.days.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d?.day)).map((d) => ({ day: d.day, requests: num(d.requests), seconds: num(d.seconds), errors: num(d.errors) }))
+        days: rows(data.days),
+        usage: Array.isArray(data.usage) ? rows(data.usage) : null
+        // null = this server counts dictations apart, in `days`
       };
     }
     /** Best-effort hint when dictation begins so the server/GPU wakes before speech ends. */
@@ -978,10 +1062,11 @@ Notes
   var isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
   function usageRows({ dictation, usage }) {
     return [
-      ...(dictation?.days || []).map((d) => ({ ...d, source: "dictation" })),
-      ...(usage || []).map((r) => ({ day: r.day, source: r.api_key_id || "playground", requests: r.request_count, seconds: r.audio_seconds, errors: r.error_count }))
+      ...(dictation?.days || []).map((d) => ({ ...d, source: "dictation", name: "" })),
+      ...usage?.map((r) => ({ day: r.day, source: r.api_key_id || "playground", name: "", requests: r.request_count, seconds: r.audio_seconds, errors: r.error_count })) || dictation?.usage || []
     ];
   }
+  var sourceName = ({ source, name }, keys) => ({ dictation: "JAR Auris", playground: "Playground" })[source] || keys?.find((k) => k.id === source)?.name || name || "Deleted key";
   function periods(rows, days, now = Date.now()) {
     const start = isoDay(now - (days - 1) * DAY2), before = isoDay(now - (2 * days - 1) * DAY2);
     return { current: rows.filter((r) => r.day >= start), previous: rows.filter((r) => r.day >= before && r.day < start) };
@@ -1005,6 +1090,8 @@ Notes
     return {
       history: (query) => store.queryHistory(query),
       status: () => api.status(),
+      /** The ids of the speech models that can be used right now. */
+      models: () => api.models(),
       stopWaiting,
       /**
        * Returns { keys } if the plan has no free API key. The user then picks one, and `replace` is the key to revoke.
@@ -1076,8 +1163,7 @@ Notes
       async dashboard({ action, ...arg }) {
         if (action === "export") {
           const r = await dashboard.load(arg);
-          const names = { dictation: "Dictation with JAR Auris", playground: "Playground" };
-          const rows = periods(usageRows(r), r.days).current.sort((a, b) => a.day.localeCompare(b.day)).map((u) => [u.day, names[u.source] || r.keys?.find((k) => k.id === u.source)?.name || u.source, u.requests, Math.round(u.seconds), u.errors]);
+          const rows = periods(usageRows(r), r.days).current.sort((a, b) => a.day.localeCompare(b.day)).map((u) => [u.day, sourceName(u, r.keys), u.requests, Math.round(u.seconds), u.errors]);
           if (!rows.length) throw new Error(Object.values(r.errors)[0] || "There is no usage in this period.");
           return saveFile(`JAR usage ${today()}.csv`, csv([["day", "source", "requests", "seconds", "failed"], ...rows]));
         }
@@ -1299,7 +1385,7 @@ Notes
           if (this.rec === rec) this.finish();
         }, this.maxRecordingMs)
       );
-      if (this.api?.warm) {
+      if (this.api?.warm && !isChosen(this.store.settings.model)) {
         if (mode === "hands") Promise.resolve().then(() => this.api.warm()).catch(() => {
         });
         else rec.timers.push(setTimeout(() => {
@@ -1401,7 +1487,9 @@ Notes
     }
     /** Asks the service what was said. */
     async _request(wav, prompt, signal) {
-      const allowed = this.store.settings.languages;
+      const { settings } = this.store;
+      if (isChosen(settings.model)) return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), signal });
+      const allowed = settings.languages;
       const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : "", signal });
       if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], signal });
       return r;
@@ -1518,7 +1606,7 @@ Notes
   var DAY3 = 24 * 60 * 60 * 1e3;
   var MAX_HISTORY = 5e3;
   var TRASH_DAYS = 30;
-  var CHOICES = { retention: ["forever", "24h", "never"], theme: ["system", "light", "dark"], notesSort: ["edited", "created", "title"] };
+  var CHOICES = { retention: ["forever", "24h", "never"], theme: ["system", "light", "dark"], notesSort: ["edited", "created", "title"], model: MODELS.map((m) => m.id), modelLanguage: ["", ...MODEL_LANGUAGES] };
   var PORTABLE = ["languages", "styles", "removeFillers", "layoutCommands", "pressEnterCommand", "trailingSpace", "autoLearn", "theme", "notesSort"];
   var DEFAULT_SETTINGS = Object.freeze({
     onboarded: false,
@@ -1534,6 +1622,9 @@ Notes
     // { id, label } or null for the system default
     languages: [],
     // empty = detect automatically
+    model: "general",
+    modelLanguage: "",
+    // for the models that can't detect it, empty = decided by the languages
     launchAtLogin: false,
     showBar: true,
     showInDock: true,
@@ -2188,6 +2279,7 @@ Notes
       },
       history: calls.history,
       status: calls.status,
+      models: attempt(calls.models),
       settings: attempt((patch) => {
         store.updateSettings(patch);
         if ("retention" in patch) historyChanged();

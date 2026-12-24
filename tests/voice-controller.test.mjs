@@ -258,6 +258,24 @@ test('language choice: one is sent, several re-check a wrong guess', async (t) =
   assert.equal(many.calls.inserted[0].text, 'Gut. ');
 });
 
+test('the chosen model is asked with its language, and the free minutes stay as they were', async (t) => {
+  const { store, c, calls, press } = setup(t, { settings: { model: 'jar-hypo', languages: ['fr', 'en'] }, replies: [{ text: 'Hello.', backend: 'private-eu' }, new ApiError('no-model', 'JAR Hypo isn’t available right now.'), { text: 'Hello again.' }] });
+  store.setAllowance({ limitSeconds: 1800, usedSeconds: 60, remainingSeconds: 1740 });
+  press('ptt', 1000);
+  await c.queue;
+  assert.deepEqual([calls.api[0].model, calls.api[0].language, calls.warm], ['jar-hypo', 'en', 0]);
+  assert.equal(store.insights().allowance.remainingSeconds, 1740);
+  // A model that went offline is never replaced by itself. The recording is kept, and is sent to what the user chooses next.
+  press('ptt', 1000);
+  await c.queue;
+  assert.equal(calls.api.length, 2);
+  const failed = store.history.find((e) => e.status === 'failed');
+  store.updateSettings({ model: 'general' });
+  await c.retry(failed.id);
+  assert.equal(calls.api[2].model, undefined);
+  assert.equal(store.find(failed.id).text, 'Hello again.');
+});
+
 test('recording stops by itself at the time limit', async (t) => {
   const { c, calls } = setup(t, { replies: [{ text: 'Long talk.' }] });
   c.maxRecordingMs = 30;

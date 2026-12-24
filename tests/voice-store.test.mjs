@@ -23,6 +23,14 @@ test('settings only accept known values and survive a restart', (t) => {
   assert.deepEqual([again.styles.work, again.styles.email, again.styles.nope], ['casual', 'formal', undefined]);
 });
 
+test('the speech model is one of those we know', (t) => {
+  const s = new VoiceStore(folder(t));
+  assert.equal(s.settings.model, 'general');
+  s.updateSettings({ model: 'jar-hyper', modelLanguage: 'en' });
+  s.updateSettings({ model: 'whisper', modelLanguage: 'fr' });
+  assert.deepEqual([s.settings.model, s.settings.modelLanguage], ['jar-hyper', 'en']);
+});
+
 test('a damaged file is kept aside instead of overwritten', (t) => {
   const dir = folder(t);
   fs.writeFileSync(path.join(dir, 'voice.json'), '{"settings":');

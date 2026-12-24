@@ -1,7 +1,7 @@
 {
   "name": "jar-auris",
   "productName": "JAR Auris",
-  "version": "1.9.2",
+  "version": "1.10.0",
   "description": "Voice dictation and notes for every app",
   "author": "J.A.R. Medical <kontakt@jar-medical.tech>",
   "license": "MIT",
@@ -81,6 +81,7 @@
       "app/voice/notes.mjs",
       "app/voice/secret.mjs",
       "app/voice/shortcuts.mjs",
+      "app/voice/speech.mjs",
       "app/voice/store.mjs",
       "app/voice/text.mjs",
       "app/voice/usage.mjs",

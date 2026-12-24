@@ -46,7 +46,7 @@ export async function transcribeFile(file, { signal, allowance, onProgress, onTe
   const minutes = Math.max(1, Math.round(samples.length / RATE / 60));
   const left = Number.isFinite(allowance?.remainingSeconds) ? Math.floor(allowance.remainingSeconds / 60) : null;
   if (left !== null && samples.length / RATE > allowance.remainingSeconds && !await confirmDialog({
-    title: 'This may not be enough', text: `The recording is ${plural(minutes, 'minute')} long, and you have ${plural(left, 'minute')} left. The text stops when they are used up.`, confirm: 'Start anyway',
+    title: 'This may not be enough', text: `The recording is ${plural(minutes, 'minute')} long, and you have ${plural(left, 'included minute')} left. After that, your credits are used. Without credits, the text stops there.`, confirm: 'Start anyway',
   })) return false;
   const at = cuts(samples);
   let found = false;

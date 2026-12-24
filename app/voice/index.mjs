@@ -413,6 +413,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
   });
   handle('voice:history', calls.history);
   handle('voice:status', calls.status);
+  attempt('voice:models', calls.models);
   attempt('voice:settings', (patch) => {
     const before = { ...store.settings };
     store.updateSettings(patch);

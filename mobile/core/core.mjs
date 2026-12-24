@@ -141,6 +141,7 @@ export function createCore({ role, platform, device, version, baseUrl = PRODUCTI
     answer: ({ id, value }) => { asked.get(id)?.(value); asked.delete(id); },
     history: calls.history,
     status: calls.status,
+    models: attempt(calls.models),
     settings: attempt((patch) => {
       store.updateSettings(patch);
       if ('retention' in patch) historyChanged();

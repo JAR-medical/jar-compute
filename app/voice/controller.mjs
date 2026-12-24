@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import EventEmitter from 'node:events';
 import { categorizeApp } from './apps.mjs';
+import { isChosen, modelLanguage } from './speech.mjs';
 import { buildPrompt, isUnspaced, processTranscript } from './text.mjs';
 
 export const TAP_MS = 280; // shorter holds count as a tap
@@ -118,7 +119,7 @@ export class DictationController extends EventEmitter {
       setTimeout(() => this._notice({ kind: 'hint', text: 'One minute left in this recording.' }), Math.max(0, this.maxRecordingMs - WARN_BEFORE_MS)),
       setTimeout(() => { if (this.rec === rec) this.finish(); }, this.maxRecordingMs),
     );
-    if (this.api?.warm) {
+    if (this.api?.warm && !isChosen(this.store.settings.model)) { // the others can't be woken early
       if (mode === 'hands') Promise.resolve().then(() => this.api.warm()).catch(() => {});
       else rec.timers.push(setTimeout(() => { if (this.rec === rec) Promise.resolve(this.api.warm()).catch(() => {}); }, WARM_DELAY_MS));
     }
@@ -223,7 +224,9 @@ export class DictationController extends EventEmitter {
 
   /** Asks the service what was said. */
   async _request(wav, prompt, signal) {
-    const allowed = this.store.settings.languages;
+    const { settings } = this.store;
+    if (isChosen(settings.model)) return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), signal });
+    const allowed = settings.languages;
     const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : '', signal });
     // The model guessed a language the user doesn't speak. Ask again with their first choice.
     if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], signal });

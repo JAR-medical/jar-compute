@@ -1,7 +1,7 @@
 /** The app on phones: the shared pages with tabs, one settings page, setup and the dictation button. */
 import './bridge.js';
 import { dashboard, dictionary, home, insights, notes, setUpPages, snippets, style, updatePages } from '../../app/renderer/pages.js';
-import { accountSettings, chooseLanguages, group, languageSummary, privacySettings, save, setting, switchFor, textSettings, versionName } from '../../app/renderer/settings-parts.js';
+import { accountSettings, chooseLanguages, group, languageSummary, modelSetting, privacySettings, save, setting, switchFor, textSettings, versionName } from '../../app/renderer/settings-parts.js';
 import { $, h, icon, iconButton, voice } from '../../app/renderer/ui.js';
 import { setUpRecorder } from './recorder.js';
 import { startSetup } from './setup.js';
@@ -52,6 +52,7 @@ const settings = {
       h('h4', {}, 'Account'), ...accountSettings(state, () => go('dashboard')),
       h('h4', {}, 'Dictation'),
       group(
+        modelSetting(state),
         setting('Languages', languageSummary(state.settings.languages), button('Change', () => chooseLanguages(state))),
         ios() && setting('Keyboard', !state.permissions.keyboard ? 'Not added yet' : state.permissions.keyboardSeen ? 'Ready' : 'Added. Allow Full Access, too.', button('Open settings', () => voice.permission({ kind: 'keyboard' }))),
         !ios() && switchFor(state, 'showBubble', 'Dictation button', 'Shown in other apps while you are in a text field. Drag it to another place, or down to the bottom to hide it for 10 minutes.'),

@@ -1,5 +1,6 @@
 /** The account on dashboard.jar-medical.tech: usage, API keys, plan and profile. */
-import { buckets, change, localUsage, periods, total, usageRows } from '../voice/usage.mjs';
+import { centsOf, creditUse, credits, modelOf, money } from '../voice/speech.mjs';
+import { buckets, change, localUsage, periods, sourceName, total, usageRows } from '../voice/usage.mjs';
 import { block, chartOrTable, columns, dataTable, hideTip, meter, ranked, tile } from './charts.js';
 import { signInForm } from './settings-parts.js';
 import { attempt, confirmDialog, field, formDialog, h, icon, number, openDialog, plural, toast, voice } from './ui.js';
@@ -83,15 +84,22 @@ export function createDashboard(root, shell) {
 
   // ---- Overview ----------------------------------------------------------------------------------
 
-  const sourceName = (id) => ({ dictation: 'Dictation with JAR Auris', playground: 'Playground' }[id] || data.keys?.find((k) => k.id === id)?.name || 'Deleted key');
-
-  function allowance(title, used, all, note) {
+  const inMinutes = [minutes, 'minutes'], inCredits = [(seconds) => credits(centsOf(seconds)), 'credits'];
+  function allowance(title, used, all, note, [amount, unit] = inCredits) {
     const left = all === null ? null : Math.max(0, all - used);
     return h('section', { class: 'block allowance' }, h('div', { class: 'block-head' }, h('h2', {}, title)),
-      h('p', { class: 'left' }, h('strong', {}, left === null ? minutes(used) : minutes(left)), left === null ? ' minutes used, no limit' : ` of ${minutes(all)} minutes left`),
-      all !== null && meter(used, all, `${minutes(used)} of ${minutes(all)} minutes used`), h('p', { class: 'muted small' }, note));
+      h('p', { class: 'left' }, h('strong', {}, amount(left === null ? used : left)), left === null ? ` ${unit} used, no limit` : ` of ${amount(all)} ${unit} left`),
+      all !== null && meter(used, all, `${amount(used)} of ${amount(all)} ${unit} used`), h('p', { class: 'muted small' }, note));
   }
-  const monthNote = (b) => `${b.bonus_seconds > 0 ? `Plus ${plural(Math.floor(b.bonus_seconds / 60), 'free minute')}. ` : ''}Starts again on ${longDay(b.period_end)}.`;
+  const SHARED = 'Dictation and your API keys share this.';
+  /** Whether the server counts dictations together with everything else. Older ones give them minutes of their own. */
+  const together = () => Boolean(data.dictation?.usage);
+  const planCredits = (b, title = `${planOf(b.plan_id).name} plan`) => {
+    const used = Math.min(b.used_seconds, b.included_seconds ?? Infinity), what = together() ? SHARED : 'For your own applications, JAR Hypo and JAR Hyper.';
+    return allowance(title, used, b.included_seconds, b.included_seconds === null ? what : [what, together() && `${plural(Math.floor((b.included_seconds - used) / 60), 'minute')} of speech with the general model or JAR Hypo.`,
+      b.bonus_seconds > 0 && `Plus ${credits(centsOf(b.bonus_seconds))} gifted credits. Your code decides what they pay for.`, `Starts again on ${longDay(b.period_end)}.`].filter(Boolean).join(' '));
+  };
+  const usedUp = (limit) => limit.limitSeconds !== null && limit.remainingSeconds <= 0;
 
   function overview() {
     const local = !data.dictation && !data.errors.dictation;
@@ -99,23 +107,20 @@ export function createDashboard(root, shell) {
     const { current, previous } = periods(rows, days);
     const now = total(current), before = total(previous);
     const list = buckets(rows, days);
-    const both = list.some((b) => b.dictation) && list.some((b) => b.api);
-    const series = both ? ['dictation', 'api'] : [list.some((b) => b.api) ? 'api' : 'dictation'];
-    const names = { dictation: 'Dictation', api: 'Your API keys' };
-    const colorOf = (source) => (source === 'dictation' ? 'chart-1' : 'chart-2'); // whatever else is shown
     const range = (b) => (b.from === b.to ? shortDay(b.from) : `${shortDay(b.from)} – ${shortDay(b.to)}`);
     const trend = (a, b) => { const c = change(a, b); return c === null ? 'nothing to compare yet' : `${c >= 0 ? '+' : '−'}${number(Math.abs(c) * 100)}% vs. the ${days} days before`; };
     const rate = (t) => (t.requests ? t.errors / t.requests : 0);
     const limit = data.dictation?.allowance;
     const flip = () => { asTable = !asTable; draw(); };
     const bySource = new Map();
-    for (const r of current) bySource.set(r.source, (bySource.get(r.source) || 0) + r.seconds);
+    for (const r of current) { const name = sourceName(r, data.keys); bySource.set(name, (bySource.get(name) || 0) + r.seconds); }
     return [
       !data.signedIn && needsSignIn(),
       Object.keys(data.errors).length > 0 && data.signedIn && failed([...new Set(Object.values(data.errors))].join(' ')),
-      h('div', { class: 'two' },
-        limit && allowance('Dictation', limit.usedSeconds, limit.limitSeconds, limit.limitSeconds !== null && limit.remainingSeconds <= 0 ? 'Used up. Write to us to get more.' : 'All your devices together.'),
-        data.billing && allowance(`API, ${planOf(data.billing.plan_id).name} plan`, Math.min(data.billing.used_seconds, data.billing.included_seconds ?? Infinity), data.billing.included_seconds, data.billing.included_seconds === null ? 'For your own applications.' : monthNote(data.billing))),
+      together() ? (data.billing ? planCredits(data.billing) : allowance('Your credits', limit.usedSeconds, limit.limitSeconds, usedUp(limit) ? 'Your plan is used up. Gifted credits pay for the rest.' : SHARED))
+        : h('div', { class: 'two' },
+          limit && allowance('Dictation', limit.usedSeconds, limit.limitSeconds, usedUp(limit) ? 'Your free minutes are used up. Dictation now uses your credits.' : 'Free minutes for the general model, all your devices together.', inMinutes),
+          data.billing && planCredits(data.billing, `API, ${planOf(data.billing.plan_id).name} plan`)),
       h('div', { class: 'filters' }, h('div', { class: 'segments', role: 'group', 'aria-label': 'Period' }, PERIODS.map(([n, label]) => h('button', { type: 'button', 'aria-pressed': String(n === days), onclick: () => { days = n; draw(); void load(); } }, label))),
         h('button', { type: 'button', class: 'btn', disabled: !now.requests, onclick: async () => { const name = await attempt('dashboard', { action: 'export', days }); if (typeof name === 'string') toast(`Saved ${name}`); } }, icon('export', 15), shell.phone ? 'CSV' : 'Save as CSV…')),
       h('div', { class: 'tiles tiles--three' },
@@ -124,10 +129,10 @@ export function createDashboard(root, shell) {
         tile('Failed', `${(rate(now) * 100).toFixed(rate(now) > 0 && rate(now) < 0.1 ? 1 : 0)}%`, plural(now.errors, 'request'))),
       block(days > 45 ? 'Minutes per week' : 'Minutes per day', now.requests > 0 && chartOrTable(asTable, flip),
         !now.requests ? h('p', { class: 'muted' }, 'Nothing was transcribed in this period.')
-          : asTable ? dataTable([days > 45 ? 'Week' : 'Day', ...series.map((s) => names[s]), 'Requests', 'Failed'], [...list].reverse().map((b) => [range(b), ...series.map((s) => minutes(b[s])), number(b.requests), number(b.errors)]))
-            : columns(list.map((b, i) => ({ title: range(b), axis: i === list.length - 1 && days <= 45 ? 'Today' : shortDay(b.from), values: series.map((s) => b[s] / 60) })),
-              series.map((s) => ({ name: names[s], color: colorOf(s), unit: (m) => `${minutes(m * 60)} min` })), { label: 'Minutes', format: (v) => minutes(v * 60), least: 2 })),
-      bySource.size > 1 && block('Where they come from', '', ranked([...bySource].map(([id, seconds]) => [sourceName(id), seconds, colorOf(id)]), { format: (s) => `${minutes(s)} min`, most: 8 })),
+          : asTable ? dataTable([days > 45 ? 'Week' : 'Day', 'Minutes', 'Requests', 'Failed'], [...list].reverse().map((b) => [range(b), minutes(b.seconds), number(b.requests), number(b.errors)]))
+            : columns(list.map((b, i) => ({ title: range(b), axis: i === list.length - 1 && days <= 45 ? 'Today' : shortDay(b.from), values: [b.seconds / 60] })),
+              [{ name: 'Minutes', unit: (m) => `${minutes(m * 60)} min` }], { label: 'Minutes', format: (v) => minutes(v * 60), least: 2 })),
+      bySource.size > 1 && block('Where they come from', '', ranked([...bySource], { format: (s) => `${minutes(s)} min`, most: 8 })),
       h('p', { class: 'muted small footnote' }, local ? 'The dictations are those of this device. ' : '', 'Only numbers are stored for this, no recordings and no texts. Days are counted in UTC.'),
       h('div', { class: 'links' }, website('playground', 'Playground'), website('docs', 'API documentation'), website('support', 'Help')),
     ];
@@ -178,19 +183,20 @@ export function createDashboard(root, shell) {
     const code = h('input', { class: 'input', name: 'code', placeholder: 'JAR-XXXX-XXXX-XXXX', 'aria-label': 'Free code', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: 40, required: true });
     const error = h('p', { class: 'error', role: 'alert' });
     return [
-      allowance(`${now.name} plan`, Math.min(b.used_seconds, b.included_seconds ?? Infinity), b.included_seconds, b.included_seconds === null ? 'For your own applications.' : monthNote(b)),
+      planCredits(b),
       h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', {}, 'Redeem a free code')), h('form', { class: 'row', onsubmit: async (e) => {
         e.preventDefault();
         error.textContent = '';
         const r = await act('redeem', { code: code.value }, null, { onError: (m) => { error.textContent = m; } });
-        if (r) toast(`${plural(r.minutes, 'free minute')} added`);
-      } }, code, h('button', { type: 'submit', class: 'btn btn-dark' }, 'Redeem')), error, h('p', { class: 'muted small' }, 'Free minutes are added to your plan and used only after it.')),
+        const use = r && creditUse(r.services);
+        if (r) toast(`${credits(r.cents)} credits worth ${money(r.cents)} added${use ? `, for ${use}` : ''}`);
+      } }, code, h('button', { type: 'submit', class: 'btn btn-dark' }, 'Redeem')), error, h('p', { class: 'muted small' }, '€1 is 10 credits. Gifted credits are used only after your plan or your free minutes.')),
       h('div', { class: 'plans' }, PLANS.map((p) => h('section', { class: `plan${p === now ? ' plan--now' : ''}` }, h('strong', {}, p.name), h('small', {}, p.summary), h('b', {}, p.id === 'free' ? 'Free of charge' : 'Price on request'),
-        h('ul', {}, [p.minutes ? `${number(p.minutes)} minutes a month` : 'Minutes by agreement', plural(p.keys, 'API key'), `${p.rpm} requests a minute`].map((t) => h('li', {}, icon('check', 15), t))),
+        h('ul', {}, [p.minutes ? `${credits(centsOf(p.minutes * 60))} credits a month (${number(p.minutes)} minutes with JAR Hypo)` : 'Credits by agreement', plural(p.keys, 'API key'), `${p.rpm} requests a minute`].map((t) => h('li', {}, icon('check', 15), t))),
         p === now ? h('button', { type: 'button', class: 'btn', disabled: true }, 'Your plan')
           : p.id !== 'free' && (asked.some((r) => r.plan_id === p.id && r.status === 'open') ? h('button', { type: 'button', class: 'btn', disabled: true }, 'Requested') : h('button', { type: 'button', class: 'btn btn-dark', onclick: () => ask(p) }, 'Request'))))),
       asked.length > 0 && block('Your requests', '', dataTable(['Plan', 'Sent', 'Status'], asked.map((r) => [planOf(r.plan_id).name, longDay(r.created_at), REQUESTS[r.status] || r.status]))),
-      h('p', { class: 'muted small footnote' }, 'The plan is about the API for your own applications. Dictation with JAR Auris has its own minutes, see Overview.'),
+      h('p', { class: 'muted small footnote' }, `JAR Hypo costs ${money(modelOf('jar-hypo').centsPerHour)} per hour, JAR Hyper ${money(modelOf('jar-hyper').centsPerHour)}. ${together() ? 'The general model costs as much as JAR Hypo. The plan pays for dictation and for your own applications together.' : 'The plan pays for them and for your own applications. The general model has its own free minutes, see Overview.'}`),
     ];
   }
   function ask(p) {

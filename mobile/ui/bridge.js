@@ -1,5 +1,5 @@
 /** Gives the shared pages the same `jarVoice` as on computers. The calls are answered by pageCalls in ../core/core.mjs. */
-const CALLS = ['state', 'history', 'status', 'settings', 'signIn', 'useKey', 'signOut', 'save', 'remove', 'entry', 'clearHistory', 'export', 'dashboard', 'addWords', 'copy', 'exportNote', 'exportNotes', 'backup', 'restore', 'permission', 'refresh', 'dictate', 'openPortal', 'answer'];
+const CALLS = ['state', 'history', 'status', 'models', 'settings', 'signIn', 'useKey', 'signOut', 'save', 'remove', 'entry', 'clearHistory', 'export', 'dashboard', 'addWords', 'copy', 'exportNote', 'exportNotes', 'backup', 'restore', 'permission', 'refresh', 'dictate', 'openPortal', 'answer'];
 const listeners = {};
 const waiting = new Map();
 let lastId = 0;

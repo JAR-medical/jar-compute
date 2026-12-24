@@ -1,4 +1,5 @@
 /** Settings that computers and phones have in common. */
+import { MODELS, MODEL_LANGUAGES, credits, isChosen, modelLanguage, modelOf, money } from '../voice/speech.mjs';
 import { attempt, confirmDialog, h, icon, openDialog, pickFile, plural, toast, toggle, voice } from './ui.js';
 
 export const setting = (title, text, ...end) => h('div', { class: 'setting' }, h('div', {}, h('strong', {}, title), text && h('small', {}, text)), h('div', { class: 'end' }, end));
@@ -47,6 +48,41 @@ export function chooseLanguages(from, done = () => {}) {
       h('button', { type: 'button', class: 'btn btn-dark', onclick: async () => { await save({ languages: [...chosen] }); close(); done(); } }, 'Save'))));
 }
 export const languageSummary = (codes) => (codes.length ? codes.map(languageName).join(', ') : 'Detected automatically');
+
+// ---- Speech model ------------------------------------------------------------------------------
+
+const price = (model) => `${money(model.centsPerHour)} (${credits(model.centsPerHour)} credits) per hour`;
+export function modelSummary(settings) {
+  const model = modelOf(settings.model);
+  return isChosen(model.id) ? `${model.name}, ${languageName(modelLanguage(settings))}, ${price(model)}` : model.name;
+}
+
+/** Asks the service which models there are, so a new one can be chosen as soon as it is online. */
+export function chooseModel(from) {
+  let chosen = modelOf(from.settings.model).id;
+  let language = modelLanguage(from.settings);
+  let ready = null; // null = not known yet
+  const list = h('div', { class: 'models', role: 'group', 'aria-label': 'Speech model' });
+  const spoken = h('div');
+  const error = h('p', { class: 'error', role: 'alert' });
+  const state = (model) => (!isChosen(model.id) || ready?.includes(model.id) ? '' : ready ? 'Not available yet' : error.textContent ? 'Not known' : 'Checking…');
+  function draw() {
+    list.replaceChildren(...MODELS.map((m) => h('button', {
+      type: 'button', 'aria-pressed': String(chosen === m.id), disabled: Boolean(state(m)) && chosen !== m.id, onclick: () => { chosen = m.id; draw(); },
+    }, h('span', {}, h('strong', {}, m.name), state(m) && h('span', { class: 'tag' }, state(m)), h('small', {}, m.text), isChosen(m.id) && h('small', {}, price(m))), chosen === m.id && icon('check', 16))));
+    spoken.replaceChildren(...(isChosen(chosen) ? [h('label', { class: 'field' }, h('span', {}, 'Language you dictate in'),
+      h('select', { class: 'select', value: language, onchange: (e) => { language = e.target.value; } }, MODEL_LANGUAGES.map((l) => h('option', { value: l }, languageName(l)))),
+      h('small', {}, `${modelOf(chosen).name} doesn’t detect the language. Your dictionary still corrects words, but isn’t sent along.`))] : []));
+  }
+  draw();
+  openDialog((close) => h('div', { class: 'dialog-body' }, h('h2', {}, 'Speech model'),
+    h('p', { class: 'soft' }, 'It turns your voice into text, in dictations and in recordings you open.'), list, spoken, error,
+    h('div', { class: 'dialog-actions' },
+      h('button', { type: 'button', class: 'btn', onclick: close }, 'Cancel'),
+      h('button', { type: 'button', class: 'btn btn-dark', onclick: async () => { if (await save(isChosen(chosen) ? { model: chosen, modelLanguage: language } : { model: chosen })) close(); } }, 'Save'))));
+  void attempt('models', {}, { onError: (m) => { error.textContent = m; } }).then((ids) => { ready = ids; draw(); });
+}
+export const modelSetting = (from) => setting('Speech model', modelSummary(from.settings), h('button', { type: 'button', class: 'btn', onclick: () => chooseModel(from) }, 'Change'));
 
 // ---- Sign-in --------------------------------------------------------------------------------------
 
@@ -165,7 +201,7 @@ export function privacySettings(from) {
         if (await confirmDialog({ title: 'Delete all dictations?', text: `This removes the whole history from this ${device(from)}. It can’t be undone.`, confirm: 'Delete all', danger: true })) { await voice.clearHistory(); toast('History deleted'); }
       } }, 'Delete…'))),
     h('h4', {}, 'What is sent'),
-    h('p', { class: 'soft' }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. The service can store the audio and the text, and the J.A.R. team decides how long.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ''}`),
+    h('p', { class: 'soft' }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. The service can store the audio and the text, and the J.A.R. team decides how long. JAR Hypo and JAR Hyper run on servers in the EU that store neither, and don’t get your dictionary words.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ''}`),
     h('p', { class: 'soft footnote' }, 'Don’t dictate confidential information such as patient data.'),
   ];
 }

@@ -2,12 +2,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { categorizeApp } from './apps.mjs';
+import { MODELS, MODEL_LANGUAGES } from './speech.mjs';
 import { STYLE_IDS } from './text.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 const MAX_HISTORY = 5000;
 const TRASH_DAYS = 30;
-const CHOICES = { retention: ['forever', '24h', 'never'], theme: ['system', 'light', 'dark'], notesSort: ['edited', 'created', 'title'] };
+const CHOICES = { retention: ['forever', '24h', 'never'], theme: ['system', 'light', 'dark'], notesSort: ['edited', 'created', 'title'], model: MODELS.map((m) => m.id), modelLanguage: ['', ...MODEL_LANGUAGES] };
 /** Settings that make sense on another device, too. */
 const PORTABLE = ['languages', 'styles', 'removeFillers', 'layoutCommands', 'pressEnterCommand', 'trailingSpace', 'autoLearn', 'theme', 'notesSort'];
 
@@ -19,6 +20,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   haptics: true, // phones
   microphone: null, // { id, label } or null for the system default
   languages: [], // empty = detect automatically
+  model: 'general',
+  modelLanguage: '', // for the models that can't detect it, empty = decided by the languages
   launchAtLogin: false,
   showBar: true,
   showInDock: true,

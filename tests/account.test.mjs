@@ -7,6 +7,7 @@ import { AccountSession, parseCode } from '../app/voice/account.mjs';
 import { VoiceApi } from '../app/voice/api.mjs';
 import { createCalls } from '../app/voice/calls.mjs';
 import { VoiceStore } from '../app/voice/store.mjs';
+import { buckets, sourceName, total, usageRows } from '../app/voice/usage.mjs';
 import { USER, startStandIn } from './stand-in.mjs';
 
 const box = (value = '') => ({ get: () => value, set: async (next) => { value = next; } });
@@ -153,11 +154,40 @@ test('the dashboard loads the period twice and shows only the own rows', async (
   assert.deepEqual(r.errors, {});
   const from = new Date(Date.now() - 59 * 86400000).toISOString().slice(0, 10);
   assert.ok(r.usage.length > 30 && r.usage.every((row) => row.day >= from));
-  assert.ok(r.dictation.days.every((row) => row.day >= from));
+  assert.ok(r.dictation.usage.length > 30 && r.dictation.usage.every((row) => row.day >= from));
   assert.equal(r.profile.full_name, 'Anna Example');
   assert.equal(r.keys.length, state.keys.length);
-  assert.equal(store.stats.allowance.limitSeconds, 1800);
+  assert.equal(store.stats.allowance.limitSeconds, 3600);
+  assert.equal(store.stats.allowance.usedSeconds, r.billing.used_seconds, 'one count for dictations and API keys');
   assert.equal((await calls.dashboard({ action: 'load', days: 12 })).days, 30, 'only the offered periods');
+});
+
+test('dictations and requests with other keys are one usage', async (t) => {
+  const { state, calls, saved } = await setUp(t);
+  await signIn(calls);
+  const day = new Date().toISOString().slice(0, 10), [own] = state.keys;
+  state.keys.push({ ...own, id: 'bbbb', name: 'Field app', prefix: 'jar_sk_other' });
+  const row = (id, request_count, audio_seconds) => ({ day, api_key_id: id, model: 'm', request_count, audio_seconds, error_count: 0 });
+  state.usage = [row(own.id, 2, 60), row('bbbb', 3, 90), row(null, 1, 30)];
+  const r = await calls.dashboard({ action: 'load', days: 30 });
+  const signedIn = usageRows(r), withKey = usageRows({ dictation: r.dictation });
+  for (const rows of [signedIn, withKey]) {
+    assert.deepEqual(total(rows), { requests: 6, seconds: 180, errors: 0 });
+    assert.equal(buckets(rows, 30).at(-1).seconds, 180);
+  }
+  const names = [own.name, 'Field app', 'Playground'];
+  assert.deepEqual(signedIn.map((u) => sourceName(u, r.keys)), names);
+  assert.deepEqual(withKey.map((u) => sourceName(u)), names, 'with only an API key, the server says the names');
+  await calls.dashboard({ action: 'export', days: 30 });
+  assert.match(saved.at(-1)[1], /Field app/);
+  // A server that still counts dictations apart. They are added once.
+  state.apart = [{ day, requests: 4, seconds: 40, errors: 0 }];
+  const old = await calls.dashboard({ action: 'load', days: 30 });
+  assert.equal(old.dictation.usage, null, 'the dashboard shows two allowances then');
+  assert.equal(total(usageRows(old)).seconds, 220);
+  const apart = { days: [{ day, requests: 4, seconds: 40, errors: 0 }] };
+  assert.equal(total(usageRows({ dictation: apart, usage: r.usage })).seconds, 220);
+  assert.equal(sourceName(usageRows({ dictation: apart })[0]), 'JAR Auris');
 });
 
 test('more than a thousand usage rows are read page by page', async (t) => {
@@ -176,7 +206,7 @@ test('keys, codes, plans and the profile can be changed', async (t) => {
   assert.equal(state.keys[0].name, 'Field app');
   await calls.dashboard({ action: 'revokeKey', id: state.keys[0].id });
   assert.ok(state.keys[0].revoked_at);
-  assert.deepEqual(await calls.dashboard({ action: 'redeem', code: 'jar-k7qm-4xpa-9trw' }), { minutes: 60 });
+  assert.deepEqual(await calls.dashboard({ action: 'redeem', code: 'jar-k7qm-4xpa-9trw' }), { cents: 1000, services: ['compute'] });
   await assert.rejects(calls.dashboard({ action: 'redeem', code: 'JAR-K7QM-4XPA-9TRW' }), /doesn’t exist/);
   await assert.rejects(calls.dashboard({ action: 'redeem', code: 'hello' }), /twelve characters/);
   await calls.dashboard({ action: 'requestPlan', plan: 'pro', message: 'For exercises' });

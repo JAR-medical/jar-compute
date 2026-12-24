@@ -1842,6 +1842,46 @@ form.block .input {
 .langs button .icon {
   color: var(--accent);
 }
+.models {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+}
+.models button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: none;
+  text-align: left;
+}
+.models button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.models button:disabled {
+  opacity: 0.6;
+}
+.models button[aria-pressed=true] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.models .tag {
+  margin-left: 8px;
+}
+.models small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.models .icon {
+  flex: none;
+  color: var(--accent);
+}
 #onboarding {
   position: fixed;
   inset: 0;

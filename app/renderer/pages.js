@@ -1,4 +1,5 @@
 /** Home, Notes, Dictionary, Snippets, Style, Insights and Dashboard, for computers and phones. */
+import { isChosen } from '../voice/speech.mjs';
 import { processTranscript } from '../voice/text.mjs';
 import { createDashboard } from './dashboard.js';
 import { renderInsights } from './insights.js';
@@ -20,13 +21,13 @@ async function removeEntry(kind, { id, ...entry }, name) {
   await voice.remove({ kind, id });
   toast(`Deleted “${name}”`, { action: ['Undo', () => attempt('save', { kind, entry })] });
 }
-/** Says in time that the free minutes are running out. */
+/** Says in time that the included minutes are running out. The other models don’t use them. */
 function allowanceNotice() {
   const left = state.insights.allowance;
-  if (!left || !state.account || left.remainingSeconds > left.limitSeconds * 0.15) return null;
+  if (!left || !state.account || isChosen(state.settings.model) || left.remainingSeconds > left.limitSeconds * 0.15) return null;
   const minutes = Math.floor(left.remainingSeconds / 60);
-  return h('div', { class: 'notice' }, icon('alert', 20), h('div', {}, h('strong', {}, left.remainingSeconds <= 0 ? 'Your free minutes are used up' : minutes ? `${plural(minutes, 'free minute')} left` : 'Less than one free minute left'),
-    h('span', { class: 'soft' }, left.remainingSeconds <= 0 ? 'Dictations are kept and can be sent later. Write to J.A.R. Medical to get more minutes.' : 'Write to J.A.R. Medical to get more.')),
+  return h('div', { class: 'notice' }, icon('alert', 20), h('div', {}, h('strong', {}, left.remainingSeconds <= 0 ? 'Your included minutes are used up' : minutes ? `${plural(minutes, 'included minute')} left` : 'Less than one included minute left'),
+    h('span', { class: 'soft' }, left.remainingSeconds <= 0 ? 'Dictation now uses your credits. Without credits, dictations are kept and can be sent later.' : 'After that, dictation uses your credits.')),
   h('button', { type: 'button', class: 'btn', onclick: () => window.jarCompute.openPortal('support') }, 'Get more'));
 }
 

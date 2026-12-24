@@ -1,6 +1,6 @@
 (() => {
   // mobile/ui/bridge.js
-  var CALLS = ["state", "history", "status", "settings", "signIn", "useKey", "signOut", "save", "remove", "entry", "clearHistory", "export", "dashboard", "addWords", "copy", "exportNote", "exportNotes", "backup", "restore", "permission", "refresh", "dictate", "openPortal", "answer"];
+  var CALLS = ["state", "history", "status", "models", "settings", "signIn", "useKey", "signOut", "save", "remove", "entry", "clearHistory", "export", "dashboard", "addWords", "copy", "exportNote", "exportNotes", "backup", "restore", "permission", "refresh", "dictate", "openPortal", "answer"];
   var listeners = {};
   var waiting = /* @__PURE__ */ new Map();
   var lastId = 0;
@@ -30,6 +30,27 @@
       for (const fn of listeners[event] || []) fn(value);
     }
   };
+
+  // app/voice/speech.mjs
+  var MODELS = [
+    { id: "general", name: "General model", text: "Your included minutes first, then your credits. Understands many languages." },
+    { id: "jar-hypo", name: "JAR Hypo", centsPerHour: 19, text: "For German and English. Paid with the credits of your plan." },
+    { id: "jar-hyper", name: "JAR Hyper", centsPerHour: 39, text: "Our largest model, for German and English. Paid with the credits of your plan." }
+  ];
+  var MODEL_LANGUAGES = ["de", "en"];
+  var modelOf = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
+  var isChosen = (id) => modelOf(id) !== MODELS[0];
+  var modelLanguage = ({ modelLanguage: chosen, languages: languages2 }) => chosen || languages2.find((l) => MODEL_LANGUAGES.includes(l)) || MODEL_LANGUAGES[0];
+  var PLAN_CENTS_PER_HOUR = 19;
+  var centsOf = (seconds) => (seconds || 0) * PLAN_CENTS_PER_HOUR / 3600;
+  var credits = (cents) => (cents / 10).toLocaleString("en-US", { maximumFractionDigits: cents < 100 ? 2 : 1 });
+  var money = (cents) => (cents / 100).toLocaleString("en-US", { style: "currency", currency: "EUR" });
+  function creditUse(services) {
+    if (!Array.isArray(services) || !services.length) return "";
+    const general = services.includes("compute") || services.includes("l4"), api = services.includes("eu");
+    if (general && api) return "";
+    return general ? "dictation with the general model" : api ? "JAR Hypo, JAR Hyper and your own applications" : "";
+  }
 
   // app/voice/text.mjs
   var L = "(?<![\\p{L}\\p{N}])";
@@ -210,10 +231,11 @@ ${bullet ? "•" : "☐"} `;
   var isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
   function usageRows({ dictation, usage }) {
     return [
-      ...(dictation?.days || []).map((d) => ({ ...d, source: "dictation" })),
-      ...(usage || []).map((r) => ({ day: r.day, source: r.api_key_id || "playground", requests: r.request_count, seconds: r.audio_seconds, errors: r.error_count }))
+      ...(dictation?.days || []).map((d) => ({ ...d, source: "dictation", name: "" })),
+      ...usage?.map((r) => ({ day: r.day, source: r.api_key_id || "playground", name: "", requests: r.request_count, seconds: r.audio_seconds, errors: r.error_count })) || dictation?.usage || []
     ];
   }
+  var sourceName = ({ source, name }, keys) => ({ dictation: "JAR Auris", playground: "Playground" })[source] || keys?.find((k) => k.id === source)?.name || name || "Deleted key";
   var localUsage = (days) => ({ days: Object.entries(days).map(([day, d]) => ({ day, requests: d.count, seconds: d.ms / 1e3, errors: 0 })) });
   function total(rows) {
     const sum = { requests: 0, seconds: 0, errors: 0 };
@@ -229,15 +251,14 @@ ${bullet ? "•" : "☐"} `;
     const list = Array.from({ length: Math.floor(days / size) }, (_, i, n = Math.floor(days / size)) => ({
       from: isoDay(now - ((n - i) * size - 1) * DAY),
       to: isoDay(now - (n - i - 1) * size * DAY),
-      dictation: 0,
-      api: 0,
+      seconds: 0,
       requests: 0,
       errors: 0
     }));
     for (const r of rows) {
       const entry = list.find((b) => r.day >= b.from && r.day <= b.to);
       if (!entry) continue;
-      entry[r.source === "dictation" ? "dictation" : "api"] += r.seconds;
+      entry.seconds += r.seconds;
       entry.requests += r.requests;
       entry.errors += r.errors;
     }
@@ -530,7 +551,7 @@ ${bullet ? "•" : "☐"} `;
     const bars = h("div", { class: "bars" }, points.map((p, i) => {
       const stack = h("div", { class: "stack" }, series.map((_, s) => {
         const part = h("i", { class: color(s) });
-        part.style.flexGrow = p.values[s];
+        part.style.flexGrow = p.values[s] / totals[i] * 100 || 0;
         part.hidden = !p.values[s];
         return part;
       }).reverse());
@@ -652,6 +673,65 @@ ${bullet ? "•" : "☐"} `;
     ));
   }
   var languageSummary = (codes) => codes.length ? codes.map(languageName).join(", ") : "Detected automatically";
+  var price = (model) => `${money(model.centsPerHour)} (${credits(model.centsPerHour)} credits) per hour`;
+  function modelSummary(settings2) {
+    const model = modelOf(settings2.model);
+    return isChosen(model.id) ? `${model.name}, ${languageName(modelLanguage(settings2))}, ${price(model)}` : model.name;
+  }
+  function chooseModel(from) {
+    let chosen = modelOf(from.settings.model).id;
+    let language = modelLanguage(from.settings);
+    let ready = null;
+    const list = h("div", { class: "models", role: "group", "aria-label": "Speech model" });
+    const spoken = h("div");
+    const error = h("p", { class: "error", role: "alert" });
+    const state4 = (model) => !isChosen(model.id) || ready?.includes(model.id) ? "" : ready ? "Not available yet" : error.textContent ? "Not known" : "Checking…";
+    function draw2() {
+      list.replaceChildren(...MODELS.map((m) => h("button", {
+        type: "button",
+        "aria-pressed": String(chosen === m.id),
+        disabled: Boolean(state4(m)) && chosen !== m.id,
+        onclick: () => {
+          chosen = m.id;
+          draw2();
+        }
+      }, h("span", {}, h("strong", {}, m.name), state4(m) && h("span", { class: "tag" }, state4(m)), h("small", {}, m.text), isChosen(m.id) && h("small", {}, price(m))), chosen === m.id && icon("check", 16))));
+      spoken.replaceChildren(...isChosen(chosen) ? [h(
+        "label",
+        { class: "field" },
+        h("span", {}, "Language you dictate in"),
+        h("select", { class: "select", value: language, onchange: (e) => {
+          language = e.target.value;
+        } }, MODEL_LANGUAGES.map((l) => h("option", { value: l }, languageName(l)))),
+        h("small", {}, `${modelOf(chosen).name} doesn’t detect the language. Your dictionary still corrects words, but isn’t sent along.`)
+      )] : []);
+    }
+    draw2();
+    openDialog((close) => h(
+      "div",
+      { class: "dialog-body" },
+      h("h2", {}, "Speech model"),
+      h("p", { class: "soft" }, "It turns your voice into text, in dictations and in recordings you open."),
+      list,
+      spoken,
+      error,
+      h(
+        "div",
+        { class: "dialog-actions" },
+        h("button", { type: "button", class: "btn", onclick: close }, "Cancel"),
+        h("button", { type: "button", class: "btn btn-dark", onclick: async () => {
+          if (await save(isChosen(chosen) ? { model: chosen, modelLanguage: language } : { model: chosen })) close();
+        } }, "Save")
+      )
+    ));
+    void attempt("models", {}, { onError: (m) => {
+      error.textContent = m;
+    } }).then((ids) => {
+      ready = ids;
+      draw2();
+    });
+  }
+  var modelSetting = (from) => setting("Speech model", modelSummary(from.settings), h("button", { type: "button", class: "btn", onclick: () => chooseModel(from) }, "Change"));
   function signInForm(done = () => {
   }) {
     const error = h("p", { class: "error", role: "alert" });
@@ -823,7 +903,7 @@ ${bullet ? "•" : "☐"} `;
         } }, "Delete…"))
       ),
       h("h4", {}, "What is sent"),
-      h("p", { class: "soft" }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. The service can store the audio and the text, and the J.A.R. team decides how long.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ""}`),
+      h("p", { class: "soft" }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. The service can store the audio and the text, and the J.A.R. team decides how long. JAR Hypo and JAR Hyper run on servers in the EU that store neither, and don’t get your dictionary words.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ""}`),
       h("p", { class: "soft footnote" }, "Don’t dictate confidential information such as patient data.")
     ];
   }
@@ -920,29 +1000,36 @@ ${bullet ? "•" : "☐"} `;
     );
     const failed = (text) => h("div", { class: "notice" }, icon("alert", 20), h("div", {}, text), h("button", { type: "button", class: "btn", onclick: load }, "Try again"));
     const missing = (part) => !data.signedIn ? needsSignIn() : failed(data.errors[part] || "This isn’t available right now.");
-    const sourceName = (id) => ({ dictation: "Dictation with JAR Auris", playground: "Playground" })[id] || data.keys?.find((k) => k.id === id)?.name || "Deleted key";
-    function allowance(title, used, all, note) {
+    const inMinutes = [minutes, "minutes"], inCredits = [(seconds) => credits(centsOf(seconds)), "credits"];
+    function allowance(title, used, all, note, [amount, unit] = inCredits) {
       const left = all === null ? null : Math.max(0, all - used);
       return h(
         "section",
         { class: "block allowance" },
         h("div", { class: "block-head" }, h("h2", {}, title)),
-        h("p", { class: "left" }, h("strong", {}, left === null ? minutes(used) : minutes(left)), left === null ? " minutes used, no limit" : ` of ${minutes(all)} minutes left`),
-        all !== null && meter(used, all, `${minutes(used)} of ${minutes(all)} minutes used`),
+        h("p", { class: "left" }, h("strong", {}, amount(left === null ? used : left)), left === null ? ` ${unit} used, no limit` : ` of ${amount(all)} ${unit} left`),
+        all !== null && meter(used, all, `${amount(used)} of ${amount(all)} ${unit} used`),
         h("p", { class: "muted small" }, note)
       );
     }
-    const monthNote = (b) => `${b.bonus_seconds > 0 ? `Plus ${plural(Math.floor(b.bonus_seconds / 60), "free minute")}. ` : ""}Starts again on ${longDay(b.period_end)}.`;
+    const SHARED = "Dictation and your API keys share this.";
+    const together = () => Boolean(data.dictation?.usage);
+    const planCredits = (b, title = `${planOf(b.plan_id).name} plan`) => {
+      const used = Math.min(b.used_seconds, b.included_seconds ?? Infinity), what = together() ? SHARED : "For your own applications, JAR Hypo and JAR Hyper.";
+      return allowance(title, used, b.included_seconds, b.included_seconds === null ? what : [
+        what,
+        together() && `${plural(Math.floor((b.included_seconds - used) / 60), "minute")} of speech with the general model or JAR Hypo.`,
+        b.bonus_seconds > 0 && `Plus ${credits(centsOf(b.bonus_seconds))} gifted credits. Your code decides what they pay for.`,
+        `Starts again on ${longDay(b.period_end)}.`
+      ].filter(Boolean).join(" "));
+    };
+    const usedUp = (limit) => limit.limitSeconds !== null && limit.remainingSeconds <= 0;
     function overview() {
       const local = !data.dictation && !data.errors.dictation;
       const rows = usageRows({ dictation: data.dictation || (local ? localUsage(shell2.state().insights.days) : null), usage: data.usage });
       const { current: current2, previous } = periods(rows, days);
       const now = total(current2), before2 = total(previous);
       const list = buckets(rows, days);
-      const both = list.some((b) => b.dictation) && list.some((b) => b.api);
-      const series = both ? ["dictation", "api"] : [list.some((b) => b.api) ? "api" : "dictation"];
-      const names2 = { dictation: "Dictation", api: "Your API keys" };
-      const colorOf = (source) => source === "dictation" ? "chart-1" : "chart-2";
       const range = (b) => b.from === b.to ? shortDay(b.from) : `${shortDay(b.from)} – ${shortDay(b.to)}`;
       const trend = (a, b) => {
         const c = change(a, b);
@@ -955,15 +1042,18 @@ ${bullet ? "•" : "☐"} `;
         draw2();
       };
       const bySource = /* @__PURE__ */ new Map();
-      for (const r of current2) bySource.set(r.source, (bySource.get(r.source) || 0) + r.seconds);
+      for (const r of current2) {
+        const name = sourceName(r, data.keys);
+        bySource.set(name, (bySource.get(name) || 0) + r.seconds);
+      }
       return [
         !data.signedIn && needsSignIn(),
         Object.keys(data.errors).length > 0 && data.signedIn && failed([...new Set(Object.values(data.errors))].join(" ")),
-        h(
+        together() ? data.billing ? planCredits(data.billing) : allowance("Your credits", limit.usedSeconds, limit.limitSeconds, usedUp(limit) ? "Your plan is used up. Gifted credits pay for the rest." : SHARED) : h(
           "div",
           { class: "two" },
-          limit && allowance("Dictation", limit.usedSeconds, limit.limitSeconds, limit.limitSeconds !== null && limit.remainingSeconds <= 0 ? "Used up. Write to us to get more." : "All your devices together."),
-          data.billing && allowance(`API, ${planOf(data.billing.plan_id).name} plan`, Math.min(data.billing.used_seconds, data.billing.included_seconds ?? Infinity), data.billing.included_seconds, data.billing.included_seconds === null ? "For your own applications." : monthNote(data.billing))
+          limit && allowance("Dictation", limit.usedSeconds, limit.limitSeconds, usedUp(limit) ? "Your free minutes are used up. Dictation now uses your credits." : "Free minutes for the general model, all your devices together.", inMinutes),
+          data.billing && planCredits(data.billing, `API, ${planOf(data.billing.plan_id).name} plan`)
         ),
         h(
           "div",
@@ -988,13 +1078,13 @@ ${bullet ? "•" : "☐"} `;
         block(
           days > 45 ? "Minutes per week" : "Minutes per day",
           now.requests > 0 && chartOrTable(asTable2, flip),
-          !now.requests ? h("p", { class: "muted" }, "Nothing was transcribed in this period.") : asTable2 ? dataTable([days > 45 ? "Week" : "Day", ...series.map((s) => names2[s]), "Requests", "Failed"], [...list].reverse().map((b) => [range(b), ...series.map((s) => minutes(b[s])), number(b.requests), number(b.errors)])) : columns(
-            list.map((b, i) => ({ title: range(b), axis: i === list.length - 1 && days <= 45 ? "Today" : shortDay(b.from), values: series.map((s) => b[s] / 60) })),
-            series.map((s) => ({ name: names2[s], color: colorOf(s), unit: (m) => `${minutes(m * 60)} min` })),
+          !now.requests ? h("p", { class: "muted" }, "Nothing was transcribed in this period.") : asTable2 ? dataTable([days > 45 ? "Week" : "Day", "Minutes", "Requests", "Failed"], [...list].reverse().map((b) => [range(b), minutes(b.seconds), number(b.requests), number(b.errors)])) : columns(
+            list.map((b, i) => ({ title: range(b), axis: i === list.length - 1 && days <= 45 ? "Today" : shortDay(b.from), values: [b.seconds / 60] })),
+            [{ name: "Minutes", unit: (m) => `${minutes(m * 60)} min` }],
             { label: "Minutes", format: (v) => minutes(v * 60), least: 2 }
           )
         ),
-        bySource.size > 1 && block("Where they come from", "", ranked([...bySource].map(([id, seconds]) => [sourceName(id), seconds, colorOf(id)]), { format: (s) => `${minutes(s)} min`, most: 8 })),
+        bySource.size > 1 && block("Where they come from", "", ranked([...bySource], { format: (s) => `${minutes(s)} min`, most: 8 })),
         h("p", { class: "muted small footnote" }, local ? "The dictations are those of this device. " : "", "Only numbers are stored for this, no recordings and no texts. Days are counted in UTC."),
         h("div", { class: "links" }, website("playground", "Playground"), website("docs", "API documentation"), website("support", "Help"))
       ];
@@ -1065,26 +1155,27 @@ ${bullet ? "•" : "☐"} `;
       const code = h("input", { class: "input", name: "code", placeholder: "JAR-XXXX-XXXX-XXXX", "aria-label": "Free code", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", maxlength: 40, required: true });
       const error = h("p", { class: "error", role: "alert" });
       return [
-        allowance(`${now.name} plan`, Math.min(b.used_seconds, b.included_seconds ?? Infinity), b.included_seconds, b.included_seconds === null ? "For your own applications." : monthNote(b)),
+        planCredits(b),
         h("section", { class: "block" }, h("div", { class: "block-head" }, h("h2", {}, "Redeem a free code")), h("form", { class: "row", onsubmit: async (e) => {
           e.preventDefault();
           error.textContent = "";
           const r = await act("redeem", { code: code.value }, null, { onError: (m) => {
             error.textContent = m;
           } });
-          if (r) toast(`${plural(r.minutes, "free minute")} added`);
-        } }, code, h("button", { type: "submit", class: "btn btn-dark" }, "Redeem")), error, h("p", { class: "muted small" }, "Free minutes are added to your plan and used only after it.")),
+          const use = r && creditUse(r.services);
+          if (r) toast(`${credits(r.cents)} credits worth ${money(r.cents)} added${use ? `, for ${use}` : ""}`);
+        } }, code, h("button", { type: "submit", class: "btn btn-dark" }, "Redeem")), error, h("p", { class: "muted small" }, "€1 is 10 credits. Gifted credits are used only after your plan or your free minutes.")),
         h("div", { class: "plans" }, PLANS.map((p) => h(
           "section",
           { class: `plan${p === now ? " plan--now" : ""}` },
           h("strong", {}, p.name),
           h("small", {}, p.summary),
           h("b", {}, p.id === "free" ? "Free of charge" : "Price on request"),
-          h("ul", {}, [p.minutes ? `${number(p.minutes)} minutes a month` : "Minutes by agreement", plural(p.keys, "API key"), `${p.rpm} requests a minute`].map((t) => h("li", {}, icon("check", 15), t))),
+          h("ul", {}, [p.minutes ? `${credits(centsOf(p.minutes * 60))} credits a month (${number(p.minutes)} minutes with JAR Hypo)` : "Credits by agreement", plural(p.keys, "API key"), `${p.rpm} requests a minute`].map((t) => h("li", {}, icon("check", 15), t))),
           p === now ? h("button", { type: "button", class: "btn", disabled: true }, "Your plan") : p.id !== "free" && (asked.some((r) => r.plan_id === p.id && r.status === "open") ? h("button", { type: "button", class: "btn", disabled: true }, "Requested") : h("button", { type: "button", class: "btn btn-dark", onclick: () => ask2(p) }, "Request"))
         ))),
         asked.length > 0 && block("Your requests", "", dataTable(["Plan", "Sent", "Status"], asked.map((r) => [planOf(r.plan_id).name, longDay(r.created_at), REQUESTS[r.status] || r.status]))),
-        h("p", { class: "muted small footnote" }, "The plan is about the API for your own applications. Dictation with JAR Auris has its own minutes, see Overview.")
+        h("p", { class: "muted small footnote" }, `JAR Hypo costs ${money(modelOf("jar-hypo").centsPerHour)} per hour, JAR Hyper ${money(modelOf("jar-hyper").centsPerHour)}. ${together() ? "The general model costs as much as JAR Hypo. The plan pays for dictation and for your own applications together." : "The plan pays for them and for your own applications. The general model has its own free minutes, see Overview."}`)
       ];
     }
     function ask2(p) {
@@ -1483,7 +1574,7 @@ Notes
     const left = Number.isFinite(allowance?.remainingSeconds) ? Math.floor(allowance.remainingSeconds / 60) : null;
     if (left !== null && samples.length / RATE > allowance.remainingSeconds && !await confirmDialog({
       title: "This may not be enough",
-      text: `The recording is ${plural(minutes2, "minute")} long, and you have ${plural(left, "minute")} left. The text stops when they are used up.`,
+      text: `The recording is ${plural(minutes2, "minute")} long, and you have ${plural(left, "included minute")} left. After that, your credits are used. Without credits, the text stops there.`,
       confirm: "Start anyway"
     })) return false;
     const at = cuts(samples);
@@ -1741,7 +1832,8 @@ Notes
       try {
         const done = await transcribeFile(file, {
           signal: stop.signal,
-          allowance: state4.insights?.allowance,
+          allowance: isChosen(state4.settings?.model) ? null : state4.insights?.allowance,
+          // the note about the minutes is for the general model
           onProgress: (done2, all) => {
             status.textContent = all > 1 ? `Transcribing, part ${Math.min(done2 + 1, all)} of ${all}` : "Transcribing…";
             bar.style.width = `${done2 / all * 100}%`;
@@ -2061,7 +2153,7 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
   }
   function allowanceNotice() {
     const left = state.insights.allowance;
-    if (!left || !state.account || left.remainingSeconds > left.limitSeconds * 0.15) return null;
+    if (!left || !state.account || isChosen(state.settings.model) || left.remainingSeconds > left.limitSeconds * 0.15) return null;
     const minutes2 = Math.floor(left.remainingSeconds / 60);
     return h(
       "div",
@@ -2070,8 +2162,8 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
       h(
         "div",
         {},
-        h("strong", {}, left.remainingSeconds <= 0 ? "Your free minutes are used up" : minutes2 ? `${plural(minutes2, "free minute")} left` : "Less than one free minute left"),
-        h("span", { class: "soft" }, left.remainingSeconds <= 0 ? "Dictations are kept and can be sent later. Write to J.A.R. Medical to get more minutes." : "Write to J.A.R. Medical to get more.")
+        h("strong", {}, left.remainingSeconds <= 0 ? "Your included minutes are used up" : minutes2 ? `${plural(minutes2, "included minute")} left` : "Less than one included minute left"),
+        h("span", { class: "soft" }, left.remainingSeconds <= 0 ? "Dictation now uses your credits. Without credits, dictations are kept and can be sent later." : "After that, dictation uses your credits.")
       ),
       h("button", { type: "button", class: "btn", onclick: () => window.jarCompute.openPortal("support") }, "Get more")
     );
@@ -2675,6 +2767,7 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
         ...accountSettings(state3, () => go("dashboard")),
         h("h4", {}, "Dictation"),
         group(
+          modelSetting(state3),
           setting("Languages", languageSummary(state3.settings.languages), button2("Change", () => chooseLanguages(state3))),
           ios() && setting("Keyboard", !state3.permissions.keyboard ? "Not added yet" : state3.permissions.keyboardSeen ? "Ready" : "Added. Allow Full Access, too.", button2("Open settings", () => voice.permission({ kind: "keyboard" }))),
           !ios() && switchFor(state3, "showBubble", "Dictation button", "Shown in other apps while you are in a text field. Drag it to another place, or down to the bottom to hide it for 10 minutes."),

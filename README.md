@@ -30,6 +30,20 @@ each update: press Allow on Home and switch JAR Auris on again. After an update 
 On Wayland, your desktop asks once about the shortcuts and about using the keyboard. If it has no shortcuts for apps,
 create one in its keyboard settings with the command `jar-auris --dictate`, which starts and stops a dictation.
 
+## Speech models
+
+Settings → General → Speech model. The app asks the service which models are online, so a new one can be chosen without an update.
+
+| | Languages | Paid with |
+| --- | --- | --- |
+| General model | many, detected | included minutes, then credits |
+| JAR Hypo | German, English | credits, €0.19 per hour |
+| JAR Hyper | German, English | credits, €0.39 per hour |
+
+€1 is 10 credits. JAR Hypo and JAR Hyper run on the public API (`api.jar-medical.tech`), which stores neither audio nor text. They need to
+be told the language and don't get the dictionary words. If the chosen model is offline, the recording is kept and an error is shown.
+The app never uses another model instead, because each has its own price.
+
 ## Notes
 
 Notes have titles, `#tags`, lists, checklists and templates. Dictate into them, search them, pin them, and find deleted ones in the
@@ -39,7 +53,7 @@ Markdown or text, one by one or all together, and text files can be imported. Th
 ## Dashboard
 
 The dashboard from [dashboard.jar-medical.tech](https://dashboard.jar-medical.tech/) inside the app: requests, audio and errors per day,
-split by device and API key, the minutes left, API keys, plan and profile. It needs a sign-in with a J.A.R. Medical account. With only
+split by API key, one for each device, the minutes and credits left, API keys, plan and profile. It needs a sign-in with a J.A.R. Medical account. With only
 an API key, the app shows the usage of that account.
 
 ## iPhone and Android
@@ -92,7 +106,7 @@ On a Mac, the app replaces itself after it checked the signed manifest, the chec
 its folder, or an update didn't work, it shows the disk image in Finder instead.
 Mac versions up to 1.9.1 need one last manual update, and all versions before 1.5.0 a one-time manual upgrade.
 
-People see “Version 1”. The number behind it (1.9.2) goes up with every update, because installed apps only accept a
+People see “Version 1”. The number behind it (1.10.0) goes up with every update, because installed apps only accept a
 higher one. To publish, raise it in `package.json`, `package-lock.json` and `mobile/ios/Support/Config.xcconfig`, and push the tag
 `v` + number. Until there are Apple and Windows certificates, add the tag to `UNSIGNED_TAGS` in the release workflow.
 

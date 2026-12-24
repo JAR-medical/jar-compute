@@ -1,5 +1,6 @@
 /** The jar-medical.tech account behind the dashboard. Dictation itself only needs the API key. */
 import { DEFAULT_SUPABASE_PUBLISHABLE_KEY, DEFAULT_SUPABASE_URL, parseSupabaseUrl, signOutSupabaseSession } from '../../shared/supabase-auth.mjs';
+import { centsOf } from './speech.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 export const PERIODS = [7, 30, 90, 180];
@@ -20,7 +21,7 @@ const MESSAGES = {
   'code-expired': 'This code has expired.',
   'code-used-up': 'This code has been used up.',
   'code-already-redeemed': 'You have already redeemed a code of this kind.',
-  'code-not-needed': 'Your plan has no limit, so you don’t need a code.',
+  'code-not-needed': 'Your plan has no limit, so you don’t need extra credits.',
 };
 const NOT_THERE = ['PGRST202', 'PGRST205', '42P01', '42883'];
 
@@ -142,7 +143,7 @@ export function parseCode(text) {
   return /^[0-9A-HJKMNP-TV-Z]{12}$/.test(s) ? s : null;
 }
 
-/** What the dashboard shows and does: the same as on dashboard.jar-medical.tech, plus the dictations of JAR Auris. */
+/** What the dashboard shows and does: the same as on dashboard.jar-medical.tech. */
 export function createDashboard({ session, api, now = Date.now }) {
   const dayBefore = (days) => new Date(now() - days * DAY).toISOString().slice(0, 10);
 
@@ -184,8 +185,8 @@ export function createDashboard({ session, api, now = Date.now }) {
     async redeem({ code }) {
       const clean = parseCode(code);
       if (!clean) throw new Error('A code has twelve characters after “JAR”, for example JAR-K7QM-4XPA-9TRW.');
-      const { minutes } = await session.rpc('redeem_code', { p_code: clean });
-      return { minutes: Number(minutes) || 0 };
+      const { minutes, euro_cents: cents, services } = await session.rpc('redeem_code', { p_code: clean });
+      return { cents: Number.isFinite(cents) ? cents : centsOf((Number(minutes) || 0) * 60), services: Array.isArray(services) ? services : [] };
     },
     requestPlan: ({ plan, message }) => session.rpc('request_plan', { p_plan_id: String(plan), p_interval: 'month', p_message: String(message || '').trim().slice(0, 1000) }),
     async saveProfile({ name, organization }) {

@@ -55,7 +55,7 @@ export function columns(points, series, { label, format = number, least } = {}) 
   const bars = h('div', { class: 'bars' }, points.map((p, i) => {
     const stack = h('div', { class: 'stack' }, series.map((_, s) => {
       const part = h('i', { class: color(s) });
-      part.style.flexGrow = p.values[s];
+      part.style.flexGrow = (p.values[s] / totals[i]) * 100 || 0; // shares that add up to less than 1 would leave a gap below
       part.hidden = !p.values[s];
       return part;
     }).reverse());

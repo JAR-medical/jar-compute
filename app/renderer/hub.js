@@ -72,10 +72,11 @@ const help = {
       mac && faq('The fn key opens emoji or switches the keyboard', 'Open System Settings, Keyboard, and set “Press 🌐 key to” to “Do Nothing”. Or choose another shortcut in Settings, General.'),
       state.wayland && faq('The shortcut does nothing', ['Desktops decide about shortcuts on Wayland. You can always create your own in the keyboard settings with this command, which starts and stops a dictation: ', h('code', {}, state.command)]),
       faq('Words are recognised wrongly', 'Add them to the Dictionary, and choose your languages in Settings, General. A single language is recognised more reliably than automatic detection.'),
+      faq('Which speech model should I choose?', 'The general model uses your included minutes first and detects your language. JAR Hypo and JAR Hyper are for German and English and cost credits. Change it in Settings, General. A dictation is never sent to another model than the one you chose.'),
       faq('A dictation failed', 'The recording stays on this computer. Open Home and press Retry.'),
       faq('Can I turn a recording into text?', 'Yes. Open Notes and drop the file there, or choose “Transcribe a recording” in the menu next to “New note”. Long recordings are sent in parts.'),
       faq('How do I move to another computer?', 'Settings, Data and privacy, Backup. The file contains your notes, dictionary, snippets and history. Restore it on the other computer, then sign in there.'),
-      faq('Where does my voice go?', 'Recordings are sent encrypted to the J.A.R. Medical transcription service, which can store the audio and the text. No language model rewrites your words. Don’t dictate confidential information such as patient data.')].filter(Boolean));
+      faq('Where does my voice go?', 'Recordings are sent encrypted to the J.A.R. Medical transcription service, which can store the audio and the text. JAR Hypo and JAR Hyper run on servers in the EU that store neither. No language model rewrites your words. Don’t dictate confidential information such as patient data.')].filter(Boolean));
   },
 };
 

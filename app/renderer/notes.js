@@ -1,4 +1,5 @@
 /** Notes, used in the main window, in the small floating window and on phones. */
+import { isChosen } from '../voice/speech.mjs';
 import {
   BULLET, TEMPLATES, TODO, countTodos, enterInList, fromMarkdown, fromTemplate, matchesNote, notePreview, noteTags, noteTitle, sortNotes, toggleCheck, toggleList, typedList,
 } from '../voice/notes.mjs';
@@ -218,7 +219,7 @@ export function createNotes(root, { floating = false, phone = false } = {}) {
     try {
       const done = await transcribeFile(file, {
         signal: stop.signal,
-        allowance: state.insights?.allowance,
+        allowance: isChosen(state.settings?.model) ? null : state.insights?.allowance, // the note about the minutes is for the general model
         onProgress: (done, all) => { status.textContent = all > 1 ? `Transcribing, part ${Math.min(done + 1, all)} of ${all}` : 'Transcribing…'; bar.style.width = `${(done / all) * 100}%`; bar.parentElement.classList.toggle('busy', done === 0); },
         onText: async (text) => {
           if (id !== note) { // the user is reading another note

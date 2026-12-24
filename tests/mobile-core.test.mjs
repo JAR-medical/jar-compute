@@ -105,6 +105,20 @@ test('a dictation is uploaded from its file, inserted, kept in the history and t
   assert.deepEqual(p.recordings(), []);
 });
 
+test('phones can use the other models, too', async (t) => {
+  const p = phone(t, { replies: [{ models: [{ id: 'jar-hypo', available: true }] }, { model: 'jar-hypo', language: 'de', segments: [{ text: 'Hallo.' }] }] });
+  assert.deepEqual((await p.page('models')).value, ['general', 'jar-hypo']);
+  await p.page('settings', { model: 'jar-hypo', modelLanguage: 'de' });
+  await p.dictate();
+  const { url, parts, audio } = p.seen.http.at(-1);
+  assert.equal(url, 'https://voice.test/v1/transcribe');
+  assert.equal(audio, 'RIFF');
+  assert.deepEqual(parts.map((x) => [x.name, x.value ?? x.filename]), [['audio', 'dictation.wav'], ['model', 'jar-hypo'], ['language', 'de']]);
+  assert.match(p.seen.inserted[0].text, /Hallo\./);
+  assert.deepEqual(p.recordings(), []);
+  assert.equal(p.seen.warm, undefined);
+});
+
 test('without a text field the text is copied, and the user is told', async (t) => {
   const p = phone(t, { field: null });
   await p.dictate();

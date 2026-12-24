@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const VOICE_CALLS = {
-  state: 'state', history: 'history', status: 'status', settings: 'settings', shortcut: 'shortcut', capture: 'capture', practice: 'practice',
+  state: 'state', history: 'history', status: 'status', models: 'models', settings: 'settings', shortcut: 'shortcut', capture: 'capture', practice: 'practice',
   cancelLogin: 'cancel-login', verify: 'verify', signIn: 'sign-in', useKey: 'use-key', signOut: 'sign-out', save: 'save', remove: 'remove', entry: 'entry', clearHistory: 'clear-history',
   export: 'export', dashboard: 'dashboard', addWords: 'add-words', copy: 'copy', exportNote: 'export-note', exportNotes: 'export-notes', backup: 'backup', restore: 'restore',
   transcribe: 'transcribe', stopTranscribing: 'stop-transcribing', permission: 'permission', refresh: 'refresh', dictate: 'dictate',

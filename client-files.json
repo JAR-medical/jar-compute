@@ -59,6 +59,7 @@
   "app/voice/notes.mjs",
   "app/voice/secret.mjs",
   "app/voice/shortcuts.mjs",
+  "app/voice/speech.mjs",
   "app/voice/store.mjs",
   "app/voice/text.mjs",
   "app/voice/usage.mjs",
