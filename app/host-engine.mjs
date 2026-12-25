@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { LocalModels, readLocalModels } from '../shared/local-speech.mjs';
 import { PINNED_PUBLIC_KEY_PEM } from '../shared/trusted-public-key.mjs';
 import { PRODUCTION_COORDINATOR } from './access.mjs';
 
@@ -24,6 +25,7 @@ export function bundledWhisper({ rootDir, resourcesPath = '', packaged = false, 
 const SELF_TEST_CLIP_MS = 11_000;
 const SELF_TEST_TIMEOUT_MS = 120_000;
 const heardClip = (text) => text.toLowerCase().replace(/[^a-z]+/g, ' ').includes('ask not what your country can do for you');
+const HEARTBEAT_MS = 5000; // the coordinator gives a clip for a local model to somebody else after 16 s without one
 const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
 
 export function canonicalJson(value) {
@@ -451,6 +453,7 @@ export class HostEngine {
     this.modelsDir = path.join(this.runtimeDir, 'models');
     this.jobsDir = path.join(this.runtimeDir, 'jobs');
     this.optionsFile = path.join(this.runtimeDir, 'options.json');
+    this.localModelsFile = path.join(this.runtimeDir, 'local-models.json'); // settings.json of the model servers on this computer
     this.appVersion = appVersion;
     this.baseUrl = String(baseUrl || PRODUCTION_COORDINATOR).replace(/\/+$/, '');
     this.publicKeyPem = publicKeyPem;
@@ -473,6 +476,7 @@ export class HostEngine {
     this.whisperBin = null; // the speech program that passed the self-test
     this.transcription = { ready: false, modelId: null, accel: 'cpu', status: 'Not provisioned' };
     this.selfTest = null;
+    this.localModels = null;
     this.stats = { transcriptions: 0, compute: 0, training: 0 };
     this.logs = [];
     this._abort = null;
@@ -574,6 +578,10 @@ export class HostEngine {
       await this.runSelfTest(gen);
       if (gen !== this.generation) return this.getStatus();
 
+      this.localModels = this._findLocalModels();
+      await this.localModels?.refresh(this._abort.signal);
+      if (gen !== this.generation) return this.getStatus();
+
       this.ready = true;
       this._log('Host ready. Entering ultra-low-resource standby.');
       this._standBy(gen);
@@ -586,6 +594,20 @@ export class HostEngine {
       this.downloadProgress = null;
       this._log(`Activation error: ${this.detail}`);
       return this.getStatus();
+    }
+  }
+
+  /** Model servers on this computer that the owner set up. Null without them, which is the normal case. */
+  _findLocalModels() {
+    if (!fs.existsSync(this.localModelsFile)) return null;
+    try {
+      const servers = readLocalModels({ env: {}, settingsFile: this.localModelsFile });
+      return servers.length ? new LocalModels({
+        servers, fetchImpl: this.fetch, onChange: (id, ready, problem, words) => this._log(ready ? `${id} on this computer is ready${words ? '' : ', but without its word list'}.` : `${id} on this computer gets no recordings: ${problem}.`),
+      }) : null;
+    } catch (err) {
+      this._log(`Local models: ${err.message}`);
+      return null;
     }
   }
 
@@ -787,6 +809,9 @@ export class HostEngine {
         transcription: Boolean(this.transcription.ready),
         whisperModel: this.transcription.ready ? this.transcription.modelId : '',
         whisperAccel: this.transcription.accel || 'cpu',
+        models: this.localModels?.ready() || [],
+        wordLists: this.localModels?.readyForWords() || [], // those of them that use a word list
+        keepsNothing: true, // every answer for one of them names the model and confirms that nothing was kept
         remoteCompute: true,
         ubuntuVm: Boolean(this.env?.ubuntu?.available),
         ubuntuRuntime: this.env?.ubuntu?.runtime || null,
@@ -819,6 +844,7 @@ export class HostEngine {
     const waitMs = Number(this.hostConfig?.pollWaitMs) || 25000;
     const maxBackoff = Number(this.hostConfig?.idleBackoffMaxMs) || 60000;
 
+    void this.localModels?.refresh(this._abort.signal);
     const pollStarted = Date.now();
     try {
       const res = await this.fetch(`${this.baseUrl}/v1/jobs/lease?waitMs=${waitMs}`, {
@@ -911,7 +937,7 @@ export class HostEngine {
     const t0 = Date.now();
     try {
       if (jobType === 'transcribe') {
-        const result = await this._runTranscriptionJob(manifest, verified.audioBytes);
+        const result = await (manifest.jarModel ? this._runModelJob(manifest, verified.audioBytes, token) : this._runTranscriptionJob(manifest, verified.audioBytes));
         this.stats.transcriptions++;
         await this._postResult(manifest.jobId, token, { ...result, durationMs: Date.now() - t0 });
         this._log(`Completed transcription ${manifest.jobId.slice(0, 12)} in ${Date.now() - t0} ms.`);
@@ -932,7 +958,26 @@ export class HostEngine {
     } catch (err) {
       if (gen !== this.generation) return;
       this._log(`Job ${manifest.jobId.slice(0, 12)} failed: ${err?.message || err}`);
-      await this._postResult(manifest.jobId, token, { error: err?.message || 'Execution failed' }).catch(() => {});
+      await this._postResult(manifest.jobId, token, { error: err?.message || 'Execution failed', ...(err?.status ? { status: err.status } : {}), ...(err?.noWords ? { noWords: true } : {}) }).catch(() => {});
+    }
+  }
+
+  /** For the model server on this computer. The recording stays in memory. */
+  async _runModelJob(manifest, audioBytes, token) {
+    if (!this.localModels) throw new Error('This computer has no model server');
+    const unwanted = new AbortController();
+    const alive = setInterval(() => {
+      this.fetch(`${this.baseUrl}/v1/jobs/${encodeURIComponent(manifest.jobId)}/heartbeat`, {
+        method: 'POST', redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(4000), headers: { Authorization: `Bearer ${token}` },
+      }).then((res) => { if (res.status === 404) unwanted.abort(); }, () => {}); // nobody waits for it any more
+    }, HEARTBEAT_MS);
+    try {
+      return await this.localModels.transcribe({
+        model: manifest.jarModel, audioBytes, filename: manifest.filename, contentType: manifest.contentType, words: manifest.words,
+        signal: AbortSignal.any([this._abort.signal, unwanted.signal, AbortSignal.timeout(Math.max(1000, Number(manifest.timeoutMs) || 45000))]),
+      });
+    } finally {
+      clearInterval(alive);
     }
   }
 

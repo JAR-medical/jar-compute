@@ -15,6 +15,7 @@ import {
   bundledWhisper,
   wavDurationSec,
 } from '../app/host-engine.mjs';
+import { NO_WORD_LIST } from '../shared/local-speech.mjs';
 
 /** A silent WAV file, 16 kHz mono. */
 function silentWav(durationSec) {
@@ -211,6 +212,55 @@ test('a computer without the speech program says so, runs signed scripts, and id
   assert.equal(engine.phase, 'idle');
   engine.stop();
   assert.equal(engine.phase, 'stopped');
+});
+
+test('a model server on this computer transcribes signed clips, and nothing is written to disk', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-host-local-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'host-runtime'));
+  fs.writeFileSync(path.join(dir, 'host-runtime', 'local-models.json'), JSON.stringify({ models: ['jar-hypo'], keys: { 'jar-hypo': 'k'.repeat(64) } }));
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
+  const audio = Buffer.from('RIFF-a-voice');
+  const manifestOf = (jobId) => ({ jobId, jobType: 'transcribe', jarModel: 'jar-hypo', words: ['Ibuprofen'], audioSha256: sha256Hex(audio), filename: 'audio.wav', contentType: 'audio/wav', timeoutMs: 5000 });
+  const jobs = ['tx-1', 'tx-2', 'tx-3'], leases = [], results = [], heard = [];
+  const fetchImpl = async (url, { body, headers } = {}) => {
+    if (url === 'http://127.0.0.1:8080/v1/audio/transcriptions') {
+      assert.equal(headers['X-JAR-Key'], 'k'.repeat(64));
+      heard.push([body.get('file').size, body.get('words')]);
+      const own = { 'X-JAR-Model': 'jar-hypo', 'X-JAR-Zero-Retention': 'true' };
+      if (results.length === 1) return new Response('{}', { status: 413, headers: own });
+      if (results.length === 2) return Response.json({ error: NO_WORD_LIST }, { status: 400, headers: own });
+      const corrections = body.has('words') ? { corrections: [{ segment: 0, from: 'Ibu profen', to: 'Ibuprofen' }] } : {};
+      return Response.json({ text: 'Zwerchfellruptur', segments: [{ start: 0, end: 1, text: 'Zwerchfellruptur' }], duration: 1, ...corrections }, { headers: own });
+    }
+    if (url.includes('/lease')) {
+      const { models, wordLists, keepsNothing } = JSON.parse(body).capabilities;
+      leases.push([models, wordLists, keepsNothing]);
+      const jobId = jobs.shift();
+      if (!jobId) return new Response(null, { status: 204 });
+      const manifest = manifestOf(jobId);
+      return Response.json({ manifest, signature: signManifest(manifest, privateKey), audioBase64: audio.toString('base64') });
+    }
+    if (url.includes('/result')) results.push(JSON.parse(body));
+    return Response.json({});
+  };
+  const engine = new HostEngine({
+    access: { status: 'approved', session: { token: 'host-token', expiresAt: Date.now() + 60000 }, hostConfig: async () => ({ pollWaitMs: 1000, idleBackoffMaxMs: 2000 }) },
+    userDataDir: dir, baseUrl: 'https://coord.example.com', publicKeyPem: publicKey, fetchImpl,
+    detectEnv: async () => ({ hardware: { cpus: 4, totalMemMb: 8192, gpuName: null, hostname: 'pc' }, ubuntu: { available: false, runtime: null }, whisperBin: null, ffmpegBin: null, whisperAccel: 'cpu' }),
+  });
+  t.after(() => engine.stop());
+  await engine.activate();
+  for (let i = 0; i < 300 && results.length < 3; i++) await new Promise((r) => setTimeout(r, 10));
+
+  assert.deepEqual(leases[0], [['jar-hypo'], ['jar-hypo'], true]);
+  assert.deepEqual(heard.slice(0, 3).map(([, words]) => words), [null, '["Midazolam"]', '["Ibuprofen"]']); // the first two are the check with silence
+  assert.equal(heard[2][0], audio.length);
+  assert.deepEqual([results[0].text, results[0].model, results[0].zeroRetention, results[0].corrections.length], ['Zwerchfellruptur', 'jar-hypo', true, 1]);
+  assert.equal(results[1].status, 413);
+  assert.deepEqual([results[2].noWords, results[2].status], [true, undefined]);
+  const files = fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => fs.readFileSync(path.join(f.parentPath, f.name), 'utf8'));
+  for (const secret of ['Zwerchfellruptur', 'RIFF-a-voice', 'Ibuprofen']) assert.equal(`${files.join()} ${JSON.stringify(engine.getStatus())}`.includes(secret), false, secret);
 });
 
 test('a free host asks for work again right after a held poll, and slows down when turned away at once', async (t) => {

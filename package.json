@@ -96,6 +96,7 @@
       "app/assets/tray-standby@2x.png",
       "app/assets/tray-stopped.png",
       "app/assets/tray-stopped@2x.png",
+      "shared/local-speech.mjs",
       "shared/coordinator-url.mjs",
       "shared/supabase-auth.mjs",
       "shared/trusted-public-key.mjs",
