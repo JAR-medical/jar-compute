@@ -325,7 +325,8 @@ jobs:
 
             **New in 1.10.0**
 
-            - Choose the speech model in Settings: the general model, JAR Hypo or JAR Hyper, for dictations and for recordings you open. JAR Hypo and JAR Hyper are not online yet. The app offers them as soon as they are.
+            - Choose the speech model in Settings: the general model, JAR hypo or JAR hyper, for dictations and for recordings you open. JAR hypo and JAR hyper only understand German and are paid with credits. The app offers each of them as soon as it is online.
+            - Recordings and texts are only stored if you allow it in Settings, Data and privacy.
             - The dashboard shows credits and prices in euros, and says what a free code pays for.
             - Dictations and requests with your API keys are shown together in the charts.
 
