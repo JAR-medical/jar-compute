@@ -34,6 +34,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   restoreClipboard: true,
   autoLearn: true,
   retention: 'forever',
+  shareRecordings: false, // whether the service may store recordings and texts, only ever switched on by the user
   theme: 'system', // computers, phones follow the system
   notesSort: 'edited',
   styles: { personal: 'formal', work: 'formal', email: 'formal', other: 'formal' },

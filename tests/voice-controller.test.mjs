@@ -258,12 +258,25 @@ test('language choice: one is sent, several re-check a wrong guess', async (t) =
   assert.equal(many.calls.inserted[0].text, 'Gut. ');
 });
 
+test('recordings are only shared once the user has switched it on', async (t) => {
+  const { store, c, calls, press } = setup(t, { settings: { languages: ['de', 'en'] }, replies: [{ text: 'Eins.', language: 'de' }, { text: 'Zwei.', language: 'fr' }, { text: 'Zwei.', language: 'de' }] });
+  press('ptt', 1000);
+  await c.queue;
+  store.updateSettings({ shareRecordings: 'true' }); // not a switch position
+  assert.equal(store.settings.shareRecordings, false);
+  store.updateSettings({ shareRecordings: true });
+  press('ptt', 1000);
+  await c.queue;
+  assert.deepEqual(calls.api.map((r) => r.keep), [false, true, true]);
+  assert.ok(!('shareRecordings' in (store.backup().settings || {})), 'a backup must not carry the consent to another device');
+});
+
 test('the chosen model is asked with its language, and the free minutes stay as they were', async (t) => {
-  const { store, c, calls, press } = setup(t, { settings: { model: 'jar-hypo', languages: ['fr', 'en'] }, replies: [{ text: 'Hello.', backend: 'private-eu' }, new ApiError('no-model', 'JAR Hypo isn’t available right now.'), { text: 'Hello again.' }] });
+  const { store, c, calls, press } = setup(t, { settings: { model: 'jar-hypo', languages: ['fr', 'en'] }, replies: [{ text: 'Hello.', backend: 'private-eu' }, new ApiError('no-model', 'JAR hypo isn’t available right now.'), { text: 'Hello again.' }] });
   store.setAllowance({ limitSeconds: 1800, usedSeconds: 60, remainingSeconds: 1740 });
   press('ptt', 1000);
   await c.queue;
-  assert.deepEqual([calls.api[0].model, calls.api[0].language, calls.warm], ['jar-hypo', 'en', 0]);
+  assert.deepEqual([calls.api[0].model, calls.api[0].language, calls.warm], ['jar-hypo', 'de', 0]);
   assert.equal(store.insights().allowance.remainingSeconds, 1740);
   // A model that went offline is never replaced by itself. The recording is kept, and is sent to what the user chooses next.
   press('ptt', 1000);

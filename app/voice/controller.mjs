@@ -227,9 +227,9 @@ export class DictationController extends EventEmitter {
     const { settings } = this.store;
     if (isChosen(settings.model)) return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), signal });
     const allowed = settings.languages;
-    const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : '', signal });
+    const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : '', keep: settings.shareRecordings, signal });
     // The model guessed a language the user doesn't speak. Ask again with their first choice.
-    if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], signal });
+    if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], keep: settings.shareRecordings, signal });
     return r;
   }
 

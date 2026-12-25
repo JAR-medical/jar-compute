@@ -1,5 +1,5 @@
 /** The account on dashboard.jar-medical.tech: usage, API keys, plan and profile. */
-import { centsOf, creditUse, credits, modelOf, money } from '../voice/speech.mjs';
+import { PLAN_CENTS_PER_HOUR, centsOf, creditUse, credits, money } from '../voice/speech.mjs';
 import { buckets, change, localUsage, periods, sourceName, total, usageRows } from '../voice/usage.mjs';
 import { block, chartOrTable, columns, dataTable, hideTip, meter, ranked, tile } from './charts.js';
 import { signInForm } from './settings-parts.js';
@@ -95,8 +95,8 @@ export function createDashboard(root, shell) {
   /** Whether the server counts dictations together with everything else. Older ones give them minutes of their own. */
   const together = () => Boolean(data.dictation?.usage);
   const planCredits = (b, title = `${planOf(b.plan_id).name} plan`) => {
-    const used = Math.min(b.used_seconds, b.included_seconds ?? Infinity), what = together() ? SHARED : 'For your own applications, JAR Hypo and JAR Hyper.';
-    return allowance(title, used, b.included_seconds, b.included_seconds === null ? what : [what, together() && `${plural(Math.floor((b.included_seconds - used) / 60), 'minute')} of speech with the general model or JAR Hypo.`,
+    const used = Math.min(b.used_seconds, b.included_seconds ?? Infinity), what = together() ? SHARED : 'For your own applications and the paid speech models.';
+    return allowance(title, used, b.included_seconds, b.included_seconds === null ? what : [what, together() && `${plural(Math.floor((b.included_seconds - used) / 60), 'minute')} of speech with the general model.`,
       b.bonus_seconds > 0 && `Plus ${credits(centsOf(b.bonus_seconds))} gifted credits. Your code decides what they pay for.`, `Starts again on ${longDay(b.period_end)}.`].filter(Boolean).join(' '));
   };
   const usedUp = (limit) => limit.limitSeconds !== null && limit.remainingSeconds <= 0;
@@ -192,11 +192,11 @@ export function createDashboard(root, shell) {
         if (r) toast(`${credits(r.cents)} credits worth ${money(r.cents)} added${use ? `, for ${use}` : ''}`);
       } }, code, h('button', { type: 'submit', class: 'btn btn-dark' }, 'Redeem')), error, h('p', { class: 'muted small' }, '€1 is 10 credits. Gifted credits are used only after your plan or your free minutes.')),
       h('div', { class: 'plans' }, PLANS.map((p) => h('section', { class: `plan${p === now ? ' plan--now' : ''}` }, h('strong', {}, p.name), h('small', {}, p.summary), h('b', {}, p.id === 'free' ? 'Free of charge' : 'Price on request'),
-        h('ul', {}, [p.minutes ? `${credits(centsOf(p.minutes * 60))} credits a month (${number(p.minutes)} minutes with JAR Hypo)` : 'Credits by agreement', plural(p.keys, 'API key'), `${p.rpm} requests a minute`].map((t) => h('li', {}, icon('check', 15), t))),
+        h('ul', {}, [p.minutes ? `${credits(centsOf(p.minutes * 60))} credits a month (${number(p.minutes)} minutes with the general model)` : 'Credits by agreement', plural(p.keys, 'API key'), `${p.rpm} requests a minute`].map((t) => h('li', {}, icon('check', 15), t))),
         p === now ? h('button', { type: 'button', class: 'btn', disabled: true }, 'Your plan')
           : p.id !== 'free' && (asked.some((r) => r.plan_id === p.id && r.status === 'open') ? h('button', { type: 'button', class: 'btn', disabled: true }, 'Requested') : h('button', { type: 'button', class: 'btn btn-dark', onclick: () => ask(p) }, 'Request'))))),
       asked.length > 0 && block('Your requests', '', dataTable(['Plan', 'Sent', 'Status'], asked.map((r) => [planOf(r.plan_id).name, longDay(r.created_at), REQUESTS[r.status] || r.status]))),
-      h('p', { class: 'muted small footnote' }, `JAR Hypo costs ${money(modelOf('jar-hypo').centsPerHour)} per hour, JAR Hyper ${money(modelOf('jar-hyper').centsPerHour)}. ${together() ? 'The general model costs as much as JAR Hypo. The plan pays for dictation and for your own applications together.' : 'The plan pays for them and for your own applications. The general model has its own free minutes, see Overview.'}`),
+      h('p', { class: 'muted small footnote' }, together() ? `Beyond the free minutes, the general model costs ${money(PLAN_CENTS_PER_HOUR)} per hour. The plan pays for dictation and for your own applications together.` : 'The plan pays for your own applications. The general model has its own free minutes, see Overview.'),
     ];
   }
   function ask(p) {

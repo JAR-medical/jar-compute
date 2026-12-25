@@ -26,9 +26,9 @@ test('settings only accept known values and survive a restart', (t) => {
 test('the speech model is one of those we know', (t) => {
   const s = new VoiceStore(folder(t));
   assert.equal(s.settings.model, 'general');
-  s.updateSettings({ model: 'jar-hyper', modelLanguage: 'en' });
-  s.updateSettings({ model: 'whisper', modelLanguage: 'fr' });
-  assert.deepEqual([s.settings.model, s.settings.modelLanguage], ['jar-hyper', 'en']);
+  s.updateSettings({ model: 'jar-hyper', modelLanguage: 'de' });
+  s.updateSettings({ model: 'whisper', modelLanguage: 'en' });
+  assert.deepEqual([s.settings.model, s.settings.modelLanguage], ['jar-hyper', 'de']);
 });
 
 test('a damaged file is kept aside instead of overwritten', (t) => {

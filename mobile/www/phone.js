@@ -34,13 +34,13 @@
   // app/voice/speech.mjs
   var MODELS = [
     { id: "general", name: "General model", text: "Your included minutes first, then your credits. Understands many languages." },
-    { id: "jar-hypo", name: "JAR Hypo", centsPerHour: 19, text: "For German and English. Paid with the credits of your plan." },
-    { id: "jar-hyper", name: "JAR Hyper", centsPerHour: 39, text: "Our largest model, for German and English. Paid with the credits of your plan." }
+    { id: "jar-hypo", name: "JAR hypo", centsPerHour: 19, text: "For German. Paid with your credits." },
+    { id: "jar-hyper", name: "JAR hyper", centsPerHour: 39, text: "Our largest model, for German. Paid with your credits." }
   ];
-  var MODEL_LANGUAGES = ["de", "en"];
+  var MODEL_LANGUAGES = ["de"];
   var modelOf = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
   var isChosen = (id) => modelOf(id) !== MODELS[0];
-  var modelLanguage = ({ modelLanguage: chosen, languages: languages2 }) => chosen || languages2.find((l) => MODEL_LANGUAGES.includes(l)) || MODEL_LANGUAGES[0];
+  var modelLanguage = ({ modelLanguage: chosen, languages: languages2 }) => MODEL_LANGUAGES.find((l) => l === chosen) || languages2.find((l) => MODEL_LANGUAGES.includes(l)) || MODEL_LANGUAGES[0];
   var PLAN_CENTS_PER_HOUR = 19;
   var centsOf = (seconds) => (seconds || 0) * PLAN_CENTS_PER_HOUR / 3600;
   var credits = (cents) => (cents / 10).toLocaleString("en-US", { maximumFractionDigits: cents < 100 ? 2 : 1 });
@@ -49,7 +49,7 @@
     if (!Array.isArray(services) || !services.length) return "";
     const general = services.includes("compute") || services.includes("l4"), api = services.includes("eu");
     if (general && api) return "";
-    return general ? "dictation with the general model" : api ? "JAR Hypo, JAR Hyper and your own applications" : "";
+    return general ? "dictation with the general model" : api ? "the paid speech models and your own applications" : "";
   }
 
   // app/voice/text.mjs
@@ -680,14 +680,14 @@ ${bullet ? "•" : "☐"} `;
   }
   function chooseModel(from) {
     let chosen = modelOf(from.settings.model).id;
-    let language = modelLanguage(from.settings);
     let ready = null;
     const list = h("div", { class: "models", role: "group", "aria-label": "Speech model" });
     const spoken = h("div");
     const error = h("p", { class: "error", role: "alert" });
     const state4 = (model) => !isChosen(model.id) || ready?.includes(model.id) ? "" : ready ? "Not available yet" : error.textContent ? "Not known" : "Checking…";
     function draw2() {
-      list.replaceChildren(...MODELS.map((m) => h("button", {
+      const shown = MODELS.filter((m) => !isChosen(m.id) || ready?.includes(m.id) || m.id === modelOf(from.settings.model).id);
+      list.replaceChildren(...shown.map((m) => h("button", {
         type: "button",
         "aria-pressed": String(chosen === m.id),
         disabled: Boolean(state4(m)) && chosen !== m.id,
@@ -696,15 +696,7 @@ ${bullet ? "•" : "☐"} `;
           draw2();
         }
       }, h("span", {}, h("strong", {}, m.name), state4(m) && h("span", { class: "tag" }, state4(m)), h("small", {}, m.text), isChosen(m.id) && h("small", {}, price(m))), chosen === m.id && icon("check", 16))));
-      spoken.replaceChildren(...isChosen(chosen) ? [h(
-        "label",
-        { class: "field" },
-        h("span", {}, "Language you dictate in"),
-        h("select", { class: "select", value: language, onchange: (e) => {
-          language = e.target.value;
-        } }, MODEL_LANGUAGES.map((l) => h("option", { value: l }, languageName(l)))),
-        h("small", {}, `${modelOf(chosen).name} doesn’t detect the language. Your dictionary still corrects words, but isn’t sent along.`)
-      )] : []);
+      spoken.replaceChildren(...isChosen(chosen) ? [h("p", { class: "soft" }, `${modelOf(chosen).name} only understands ${MODEL_LANGUAGES.map(languageName).join(" and ")}. For other languages, use the general model. Your dictionary still corrects words, but isn’t sent along.`)] : []);
     }
     draw2();
     openDialog((close) => h(
@@ -720,7 +712,7 @@ ${bullet ? "•" : "☐"} `;
         { class: "dialog-actions" },
         h("button", { type: "button", class: "btn", onclick: close }, "Cancel"),
         h("button", { type: "button", class: "btn btn-dark", onclick: async () => {
-          if (await save(isChosen(chosen) ? { model: chosen, modelLanguage: language } : { model: chosen })) close();
+          if (await save(isChosen(chosen) ? { model: chosen, modelLanguage: modelLanguage(from.settings) } : { model: chosen })) close();
         } }, "Save")
       )
     ));
@@ -903,7 +895,8 @@ ${bullet ? "•" : "☐"} `;
         } }, "Delete…"))
       ),
       h("h4", {}, "What is sent"),
-      h("p", { class: "soft" }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. The service can store the audio and the text, and the J.A.R. team decides how long. JAR Hypo and JAR Hyper run on servers in the EU that store neither, and don’t get your dictionary words.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ""}`),
+      group(switchFor(from, "shareRecordings", "Help improve the recognition", "Lets J.A.R. Medical store your recordings from the general model and their texts to improve it. Only switch this on if everybody you record agrees. Recordings sent while it is off are not stored.")),
+      h("p", { class: "soft" }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. It turns them into text and keeps neither, unless you switched that on.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ""}`),
       h("p", { class: "soft footnote" }, "Don’t dictate confidential information such as patient data.")
     ];
   }
@@ -1015,10 +1008,10 @@ ${bullet ? "•" : "☐"} `;
     const SHARED = "Dictation and your API keys share this.";
     const together = () => Boolean(data.dictation?.usage);
     const planCredits = (b, title = `${planOf(b.plan_id).name} plan`) => {
-      const used = Math.min(b.used_seconds, b.included_seconds ?? Infinity), what = together() ? SHARED : "For your own applications, JAR Hypo and JAR Hyper.";
+      const used = Math.min(b.used_seconds, b.included_seconds ?? Infinity), what = together() ? SHARED : "For your own applications and the paid speech models.";
       return allowance(title, used, b.included_seconds, b.included_seconds === null ? what : [
         what,
-        together() && `${plural(Math.floor((b.included_seconds - used) / 60), "minute")} of speech with the general model or JAR Hypo.`,
+        together() && `${plural(Math.floor((b.included_seconds - used) / 60), "minute")} of speech with the general model.`,
         b.bonus_seconds > 0 && `Plus ${credits(centsOf(b.bonus_seconds))} gifted credits. Your code decides what they pay for.`,
         `Starts again on ${longDay(b.period_end)}.`
       ].filter(Boolean).join(" "));
@@ -1171,11 +1164,11 @@ ${bullet ? "•" : "☐"} `;
           h("strong", {}, p.name),
           h("small", {}, p.summary),
           h("b", {}, p.id === "free" ? "Free of charge" : "Price on request"),
-          h("ul", {}, [p.minutes ? `${credits(centsOf(p.minutes * 60))} credits a month (${number(p.minutes)} minutes with JAR Hypo)` : "Credits by agreement", plural(p.keys, "API key"), `${p.rpm} requests a minute`].map((t) => h("li", {}, icon("check", 15), t))),
+          h("ul", {}, [p.minutes ? `${credits(centsOf(p.minutes * 60))} credits a month (${number(p.minutes)} minutes with the general model)` : "Credits by agreement", plural(p.keys, "API key"), `${p.rpm} requests a minute`].map((t) => h("li", {}, icon("check", 15), t))),
           p === now ? h("button", { type: "button", class: "btn", disabled: true }, "Your plan") : p.id !== "free" && (asked.some((r) => r.plan_id === p.id && r.status === "open") ? h("button", { type: "button", class: "btn", disabled: true }, "Requested") : h("button", { type: "button", class: "btn btn-dark", onclick: () => ask2(p) }, "Request"))
         ))),
         asked.length > 0 && block("Your requests", "", dataTable(["Plan", "Sent", "Status"], asked.map((r) => [planOf(r.plan_id).name, longDay(r.created_at), REQUESTS[r.status] || r.status]))),
-        h("p", { class: "muted small footnote" }, `JAR Hypo costs ${money(modelOf("jar-hypo").centsPerHour)} per hour, JAR Hyper ${money(modelOf("jar-hyper").centsPerHour)}. ${together() ? "The general model costs as much as JAR Hypo. The plan pays for dictation and for your own applications together." : "The plan pays for them and for your own applications. The general model has its own free minutes, see Overview."}`)
+        h("p", { class: "muted small footnote" }, together() ? `Beyond the free minutes, the general model costs ${money(PLAN_CENTS_PER_HOUR)} per hour. The plan pays for dictation and for your own applications together.` : "The plan pays for your own applications. The general model has its own free minutes, see Overview.")
       ];
     }
     function ask2(p) {
@@ -2606,7 +2599,7 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
       h("h1", {}, "Write with your voice, in every app"),
       h("p", { class: "soft" }, "Tap, speak, done. JAR Auris types what you said wherever your cursor is."),
       state2.account ? check(true, "You are signed in", state2.account.email || "with an API key") : signInForm(next),
-      h("div", { class: "privacy" }, icon("lock", 18), h("span", {}, "Your recordings are sent to the J.A.R. Medical transcription service, which can store the audio and the text. Don’t dictate confidential information such as patient data."))
+      h("div", { class: "privacy" }, icon("lock", 18), h("span", {}, "Your recordings go to the J.A.R. Medical transcription service over an encrypted connection. They are not kept there unless you allow it in Settings, Data and privacy. Don’t dictate confidential information such as patient data."))
     ]
   };
   var microphone = {

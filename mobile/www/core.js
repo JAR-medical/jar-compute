@@ -306,13 +306,13 @@
   // app/voice/speech.mjs
   var MODELS = [
     { id: "general", name: "General model", text: "Your included minutes first, then your credits. Understands many languages." },
-    { id: "jar-hypo", name: "JAR Hypo", centsPerHour: 19, text: "For German and English. Paid with the credits of your plan." },
-    { id: "jar-hyper", name: "JAR Hyper", centsPerHour: 39, text: "Our largest model, for German and English. Paid with the credits of your plan." }
+    { id: "jar-hypo", name: "JAR hypo", centsPerHour: 19, text: "For German. Paid with your credits." },
+    { id: "jar-hyper", name: "JAR hyper", centsPerHour: 39, text: "Our largest model, for German. Paid with your credits." }
   ];
-  var MODEL_LANGUAGES = ["de", "en"];
+  var MODEL_LANGUAGES = ["de"];
   var modelOf = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
   var isChosen = (id) => modelOf(id) !== MODELS[0];
-  var modelLanguage = ({ modelLanguage: chosen, languages }) => chosen || languages.find((l) => MODEL_LANGUAGES.includes(l)) || MODEL_LANGUAGES[0];
+  var modelLanguage = ({ modelLanguage: chosen, languages }) => MODEL_LANGUAGES.find((l) => l === chosen) || languages.find((l) => MODEL_LANGUAGES.includes(l)) || MODEL_LANGUAGES[0];
   var PLAN_CENTS_PER_HOUR = 19;
   var centsOf = (seconds) => (seconds || 0) * PLAN_CENTS_PER_HOUR / 3600;
 
@@ -834,7 +834,7 @@ ${bullet ? "•" : "☐"} `;
         return this._post(form(), options);
       }
     }
-    /** JAR Hypo or JAR Hyper. Never falls back to another model, because each has its own price. */
+    /** JAR hypo or JAR hyper. Never falls back to another model, because each has its own price. */
     async _transcribeChosen({ wav, model, language, signal, key }) {
       const { name } = modelOf(model);
       const form = () => {
@@ -883,8 +883,12 @@ ${bullet ? "•" : "☐"} `;
       const ready = data.models.filter((m) => m?.available === true).map((m) => m.id);
       return MODELS.filter((m) => !isChosen(m.id) || ready.includes(m.id)).map((m) => m.id);
     }
-    /** @returns {{text, language, durationMs, backend, latencyMs}} */
-    async transcribe({ wav, language = "", prompt = "", model = "", signal = null }) {
+    /**
+     * keep: the user allows the service to store this recording and its text. Without that the service keeps neither.
+     * The models that can be chosen never store anything, so they are not told.
+     * @returns {{text, language, durationMs, backend, latencyMs}}
+     */
+    async transcribe({ wav, language = "", prompt = "", model = "", keep = false, signal = null }) {
       const key = await this.getKey();
       if (!key) throw new ApiError("no-key", "Sign in to start dictating.");
       if (isChosen(model)) return this._transcribeChosen({ wav, model, language, signal, key });
@@ -893,6 +897,7 @@ ${bullet ? "•" : "☐"} `;
         fd.append("file", new Blob([wav], { type: "audio/wav" }), "dictation.wav");
         fd.append("response_format", "verbose_json");
         fd.append("temperature", "0");
+        fd.append("store", String(keep === true));
         if (language) fd.append("language", language);
         if (prompt) fd.append("prompt", prompt);
         return fd;
@@ -1490,8 +1495,8 @@ Notes
       const { settings } = this.store;
       if (isChosen(settings.model)) return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), signal });
       const allowed = settings.languages;
-      const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : "", signal });
-      if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], signal });
+      const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : "", keep: settings.shareRecordings, signal });
+      if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], keep: settings.shareRecordings, signal });
       return r;
     }
     _text(r, style, prompt, snippets) {
@@ -1637,6 +1642,8 @@ Notes
     restoreClipboard: true,
     autoLearn: true,
     retention: "forever",
+    shareRecordings: false,
+    // whether the service may store recordings and texts, only ever switched on by the user
     theme: "system",
     // computers, phones follow the system
     notesSort: "edited",

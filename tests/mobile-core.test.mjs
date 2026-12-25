@@ -98,7 +98,7 @@ test('a dictation is uploaded from its file, inserted, kept in the history and t
   assert.equal(req.headers.Authorization, `Bearer ${KEY}`);
   assert.equal(req.headers['User-Agent'], 'JAR-Auris/9.9.9');
   assert.equal(req.audio, 'RIFF');
-  assert.deepEqual(req.parts.filter((x) => !x.path).map((x) => [x.name, x.value]), [['response_format', 'verbose_json'], ['temperature', '0'], ['language', 'de'], ['prompt', 'TriARge']]);
+  assert.deepEqual(req.parts.filter((x) => !x.path).map((x) => [x.name, x.value]), [['response_format', 'verbose_json'], ['temperature', '0'], ['store', 'false'], ['language', 'de'], ['prompt', 'TriARge']]);
   assert.deepEqual(p.seen.inserted, [{ text: ' Hello from the phone.', pressEnter: false }]);
   const { items: [entry] } = await p.page('history');
   assert.deepEqual([entry.text, entry.app.name, entry.category, entry.words], ['Hello from the phone.', 'Gmail', 'email', 4]);

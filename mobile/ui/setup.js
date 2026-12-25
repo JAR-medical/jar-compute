@@ -21,7 +21,7 @@ const account = {
   body: () => [h('h1', {}, 'Write with your voice, in every app'),
     h('p', { class: 'soft' }, 'Tap, speak, done. JAR Auris types what you said wherever your cursor is.'),
     state.account ? check(true, 'You are signed in', state.account.email || 'with an API key') : signInForm(next),
-    h('div', { class: 'privacy' }, icon('lock', 18), h('span', {}, 'Your recordings are sent to the J.A.R. Medical transcription service, which can store the audio and the text. Don’t dictate confidential information such as patient data.'))],
+    h('div', { class: 'privacy' }, icon('lock', 18), h('span', {}, 'Your recordings go to the J.A.R. Medical transcription service over an encrypted connection. They are not kept there unless you allow it in Settings, Data and privacy. Don’t dictate confidential information such as patient data.'))],
 };
 
 const microphone = {

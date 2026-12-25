@@ -85,7 +85,7 @@ export class VoiceApi {
     }
   }
 
-  /** JAR Hypo or JAR Hyper. Never falls back to another model, because each has its own price. */
+  /** JAR hypo or JAR hyper. Never falls back to another model, because each has its own price. */
   async _transcribeChosen({ wav, model, language, signal, key }) {
     const { name } = modelOf(model);
     const form = () => {
@@ -129,8 +129,12 @@ export class VoiceApi {
     return MODELS.filter((m) => !isChosen(m.id) || ready.includes(m.id)).map((m) => m.id);
   }
 
-  /** @returns {{text, language, durationMs, backend, latencyMs}} */
-  async transcribe({ wav, language = '', prompt = '', model = '', signal = null }) {
+  /**
+   * keep: the user allows the service to store this recording and its text. Without that the service keeps neither.
+   * The models that can be chosen never store anything, so they are not told.
+   * @returns {{text, language, durationMs, backend, latencyMs}}
+   */
+  async transcribe({ wav, language = '', prompt = '', model = '', keep = false, signal = null }) {
     const key = await this.getKey();
     if (!key) throw new ApiError('no-key', 'Sign in to start dictating.');
     if (isChosen(model)) return this._transcribeChosen({ wav, model, language, signal, key });
@@ -139,6 +143,7 @@ export class VoiceApi {
       fd.append('file', new Blob([wav], { type: 'audio/wav' }), 'dictation.wav');
       fd.append('response_format', 'verbose_json');
       fd.append('temperature', '0');
+      fd.append('store', String(keep === true));
       if (language) fd.append('language', language);
       if (prompt) fd.append('prompt', prompt);
       return fd;

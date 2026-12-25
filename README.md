@@ -7,7 +7,7 @@ No language model rewrites your words.
 Download the installer for your system from [GitHub Releases](https://github.com/JAR-medical/jar-compute/releases)
 and sign in with your J.A.R. Medical account, or paste an API key.
 
-> Recordings are sent to the J.A.R. Medical transcription service, which can store the audio and the text.
+> Recordings are sent to the J.A.R. Medical transcription service. It stores neither the audio nor the text unless you allow it.
 > Don't dictate confidential information such as patient data. This is not a medical device.
 
 ## Dictation
@@ -32,17 +32,14 @@ create one in its keyboard settings with the command `jar-auris --dictate`, whic
 
 ## Speech models
 
-Settings → General → Speech model. The app asks the service which models are online, so a new one can be chosen without an update.
+Settings → General → Speech model. The general model understands many languages and detects them. It uses the included minutes first,
+then credits (€1 is 10 credits). The app asks the service which other models are online and lists them with their price, so a new one can
+be chosen without an update. They run on the public API (`api.jar-medical.tech`), only understand German and don't get the dictionary
+words. If the chosen model is offline, the recording is kept and an error is shown. The app never uses another model instead, because each
+has its own price.
 
-| | Languages | Paid with |
-| --- | --- | --- |
-| General model | many, detected | included minutes, then credits |
-| JAR Hypo | German, English | credits, €0.19 per hour |
-| JAR Hyper | German, English | credits, €0.39 per hour |
-
-€1 is 10 credits. JAR Hypo and JAR Hyper run on the public API (`api.jar-medical.tech`), which stores neither audio nor text. They need to
-be told the language and don't get the dictionary words. If the chosen model is offline, the recording is kept and an error is shown.
-The app never uses another model instead, because each has its own price.
+The service stores no recordings and no texts, unless the user switches on “Help improve the recognition” in Settings → Data and privacy.
+The app sends that choice with every recording (`store=true` or `store=false`); anything but `true` means no.
 
 ## Notes
 
