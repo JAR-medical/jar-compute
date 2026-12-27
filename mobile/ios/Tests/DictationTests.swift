@@ -56,6 +56,9 @@ final class DictationTests: XCTestCase {
 
     func test1Setup() {
         launch(new: true)
+        XCTAssert(app.staticTexts["Before you dictate"].waitForExistence(timeout: 20), app.debugDescription)
+        picture("setup conditions")
+        tap(app.buttons["Yes, accept"])
         XCTAssert(app.staticTexts["Write with your voice, in every app"].waitForExistence(timeout: 20), app.debugDescription)
         sleep(1)
         picture("setup account")

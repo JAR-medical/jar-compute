@@ -53,7 +53,10 @@ class Driver : Instrumentation() {
 
     private fun setup() {
         launch(new = true)
-        wait("Write with your voice", 40_000)
+        wait("Before you dictate", 40_000)
+        picture("setup conditions")
+        tap(wait("Yes, accept"))
+        wait("Write with your voice")
         picture("setup account")
         for (name in listOf("microphone", "service", "languages", "try")) {
             tap(find("Later") ?: wait("Continue"))
@@ -169,7 +172,8 @@ class Driver : Instrumentation() {
 
     private fun password() {
         launch(new = true) // also ends the ten minutes
-        wait("Password", 40_000)
+        tap(wait("Yes, accept", 40_000))
+        wait("Password")
         turnOn()
         val fields = all().filter { it.isEditable }.toList().takeLast(2)
         tap(fields[0])
