@@ -23,12 +23,25 @@ test('settings only accept known values and survive a restart', (t) => {
   assert.deepEqual([again.styles.work, again.styles.email, again.styles.nope], ['casual', 'formal', undefined]);
 });
 
-test('the speech model is one of those we know', (t) => {
+test('the speech model defaults to JAR hypo, migrates older defaults once, and only accepts known values', (t) => {
   const s = new VoiceStore(folder(t));
-  assert.equal(s.settings.model, 'general');
+  assert.deepEqual([s.settings.model, s.settings.modelLanguage], ['jar-hypo', 'de']);
   s.updateSettings({ model: 'jar-hyper', modelLanguage: 'de' });
   s.updateSettings({ model: 'whisper', modelLanguage: 'en' });
   assert.deepEqual([s.settings.model, s.settings.modelLanguage], ['jar-hyper', 'de']);
+
+  // Existing v1.10.0 installations on 'general' migrate once to 'jar-hypo', while explicit choices afterwards stick.
+  const oldDir = folder(t);
+  fs.writeFileSync(path.join(oldDir, 'voice.json'), JSON.stringify({ settings: { model: 'general', modelLanguage: '' } }));
+  const migrated = new VoiceStore(oldDir);
+  assert.deepEqual([migrated.settings.model, migrated.settings.modelLanguage], ['jar-hypo', 'de']);
+  migrated.updateSettings({ model: 'general' });
+  assert.equal(new VoiceStore(oldDir).settings.model, 'general');
+
+  // Existing installations that already chose 'jar-hyper' keep it.
+  const hyperDir = folder(t);
+  fs.writeFileSync(path.join(hyperDir, 'voice.json'), JSON.stringify({ settings: { model: 'jar-hyper', modelLanguage: 'de' } }));
+  assert.equal(new VoiceStore(hyperDir).settings.model, 'jar-hyper');
 });
 
 test('a damaged file is kept aside instead of overwritten', (t) => {

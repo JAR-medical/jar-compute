@@ -304,14 +304,16 @@
   }
 
   // app/voice/speech.mjs
+  var DEFAULT_MODEL = "jar-hypo";
   var MODELS = [
+    { id: "jar-hypo", name: "JAR hypo", text: "Default model for German. Uses your included minutes first, then your credits." },
     { id: "general", name: "General model", text: "Your included minutes first, then your credits. Understands many languages." },
-    { id: "jar-hypo", name: "JAR hypo", centsPerHour: 19, text: "For German. Paid with your credits." },
     { id: "jar-hyper", name: "JAR hyper", centsPerHour: 39, text: "Our largest model, for German. Paid with your credits." }
   ];
   var MODEL_LANGUAGES = ["de"];
   var modelOf = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
-  var isChosen = (id) => modelOf(id) !== MODELS[0];
+  var isChosen = (id) => Boolean(modelOf(id).centsPerHour);
+  var isGermanOnly = (id) => ["jar-hypo", "jar-hyper"].includes(modelOf(id).id);
   var modelLanguage = ({ modelLanguage: chosen, languages }) => MODEL_LANGUAGES.find((l) => l === chosen) || languages.find((l) => MODEL_LANGUAGES.includes(l)) || MODEL_LANGUAGES[0];
   var PLAN_CENTS_PER_HOUR = 19;
   var centsOf = (seconds) => (seconds || 0) * PLAN_CENTS_PER_HOUR / 3600;
@@ -892,14 +894,20 @@ ${bullet ? "•" : "☐"} `;
       const key = await this.getKey();
       if (!key) throw new ApiError("no-key", "Sign in to start dictating.");
       if (isChosen(model)) return this._transcribeChosen({ wav, model, language, signal, key });
+      const useModel = model && model !== "general" ? model : "";
       const form = () => {
         const fd = new FormData();
         fd.append("file", new Blob([wav], { type: "audio/wav" }), "dictation.wav");
         fd.append("response_format", "verbose_json");
         fd.append("temperature", "0");
         fd.append("store", String(keep === true));
-        if (language) fd.append("language", language);
-        if (prompt) fd.append("prompt", prompt);
+        if (useModel) {
+          fd.append("model", useModel);
+          fd.append("language", language || "de");
+        } else {
+          if (language) fd.append("language", language);
+          if (prompt) fd.append("prompt", prompt);
+        }
         return fd;
       };
       const t0 = Date.now();
@@ -1395,7 +1403,7 @@ Notes
           if (this.rec === rec) this.finish();
         }, this.maxRecordingMs)
       );
-      if (this.api?.warm && !isChosen(this.store.settings.model)) {
+      if (this.api?.warm && !isGermanOnly(this.store.settings.model)) {
         if (mode === "hands") Promise.resolve().then(() => this.api.warm()).catch(() => {
         });
         else rec.timers.push(setTimeout(() => {
@@ -1504,6 +1512,7 @@ Notes
       const { settings } = this.store;
       if (!accepted(settings)) throw new Error(CONDITIONS_FIRST);
       if (isChosen(settings.model)) return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), signal });
+      if (isGermanOnly(settings.model)) return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), keep: settings.shareRecordings, signal });
       const allowed = settings.languages;
       const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : "", keep: settings.shareRecordings, signal });
       if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], keep: settings.shareRecordings, signal });
@@ -1641,9 +1650,11 @@ Notes
     // { id, label } or null for the system default
     languages: [],
     // empty = detect automatically
-    model: "general",
-    modelLanguage: "",
+    model: DEFAULT_MODEL,
+    modelLanguage: MODEL_LANGUAGES[0],
     // for the models that can't detect it, empty = decided by the languages
+    defaultModelVersion: 2,
+    // bumped when the standard default model changed to jar-hypo
     launchAtLogin: false,
     showBar: true,
     showInDock: true,
@@ -1693,8 +1704,18 @@ Notes
     }
     load() {
       const saved = readJson(this._file("voice"), {});
+      const settings = { ...DEFAULT_SETTINGS, ...saved.settings, styles: { ...DEFAULT_SETTINGS.styles, ...saved.settings?.styles } };
+      let migrated = false;
+      if (saved.settings && Number(saved.settings.defaultModelVersion || 0) < DEFAULT_SETTINGS.defaultModelVersion) {
+        if (!saved.settings.model || saved.settings.model === "general") {
+          settings.model = DEFAULT_MODEL;
+          settings.modelLanguage = MODEL_LANGUAGES[0];
+        }
+        settings.defaultModelVersion = DEFAULT_SETTINGS.defaultModelVersion;
+        migrated = true;
+      }
       this.data = {
-        settings: { ...DEFAULT_SETTINGS, ...saved.settings, styles: { ...DEFAULT_SETTINGS.styles, ...saved.settings?.styles } },
+        settings,
         dictionary: Array.isArray(saved.dictionary) ? saved.dictionary : [],
         snippets: Array.isArray(saved.snippets) ? saved.snippets : [],
         account: saved.account || null,
@@ -1705,6 +1726,7 @@ Notes
       this._loadNotes(saved.notes);
       this._loadHistory();
       this.prune();
+      if (migrated) this._save();
     }
     /** Notes have a file of their own since version 1. Before, they were in voice.json. */
     _loadNotes(older) {
@@ -1739,7 +1761,7 @@ Notes
     updateSettings(patch) {
       const s = this.data.settings;
       for (const [key, value] of Object.entries(patch || {})) {
-        if (!(key in DEFAULT_SETTINGS)) continue;
+        if (!(key in DEFAULT_SETTINGS) || key === "defaultModelVersion") continue;
         if (CHOICES[key]) {
           if (CHOICES[key].includes(value)) s[key] = value;
         } else if (key === "languages") {

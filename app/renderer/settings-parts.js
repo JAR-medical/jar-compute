@@ -1,6 +1,6 @@
 /** Settings that computers and phones have in common. */
 import { CONDITIONS, accepted } from '../voice/conditions.mjs';
-import { MODELS, MODEL_LANGUAGES, credits, isChosen, modelLanguage, modelOf, money } from '../voice/speech.mjs';
+import { MODELS, MODEL_LANGUAGES, credits, isChosen, isGermanOnly, modelLanguage, modelOf, money } from '../voice/speech.mjs';
 import { attempt, confirmDialog, h, icon, openDialog, pickFile, plural, toast, toggle, voice } from './ui.js';
 
 export const setting = (title, text, ...end) => h('div', { class: 'setting' }, h('div', {}, h('strong', {}, title), text && h('small', {}, text)), h('div', { class: 'end' }, end));
@@ -55,7 +55,9 @@ export const languageSummary = (codes) => (codes.length ? codes.map(languageName
 const price = (model) => `${money(model.centsPerHour)} (${credits(model.centsPerHour)} credits) per hour`;
 export function modelSummary(settings) {
   const model = modelOf(settings.model);
-  return isChosen(model.id) ? `${model.name}, ${languageName(modelLanguage(settings))}, ${price(model)}` : model.name;
+  if (isChosen(model.id)) return `${model.name}, ${languageName(modelLanguage(settings))}, ${price(model)}`;
+  if (isGermanOnly(model.id)) return `${model.name}, ${languageName(modelLanguage(settings))}`;
+  return model.name;
 }
 
 /** Asks the service which models there are, so a new one can be chosen as soon as it is online. */
@@ -72,14 +74,14 @@ export function chooseModel(from) {
     list.replaceChildren(...shown.map((m) => h('button', {
       type: 'button', 'aria-pressed': String(chosen === m.id), disabled: Boolean(state(m)) && chosen !== m.id, onclick: () => { chosen = m.id; draw(); },
     }, h('span', {}, h('strong', {}, m.name), state(m) && h('span', { class: 'tag' }, state(m)), h('small', {}, m.text), isChosen(m.id) && h('small', {}, price(m))), chosen === m.id && icon('check', 16))));
-    spoken.replaceChildren(...(isChosen(chosen) ? [h('p', { class: 'soft' }, `${modelOf(chosen).name} only understands ${MODEL_LANGUAGES.map(languageName).join(' and ')}. For other languages, use the general model. Your dictionary still corrects words, but isn’t sent along.`)] : []));
+    spoken.replaceChildren(...(isGermanOnly(chosen) ? [h('p', { class: 'soft' }, `${modelOf(chosen).name} only understands ${MODEL_LANGUAGES.map(languageName).join(' and ')}. For other languages, use the general model. Your dictionary still corrects words, but isn’t sent along.`)] : []));
   }
   draw();
   openDialog((close) => h('div', { class: 'dialog-body' }, h('h2', {}, 'Speech model'),
     h('p', { class: 'soft' }, 'It turns your voice into text, in dictations and in recordings you open.'), list, spoken, error,
     h('div', { class: 'dialog-actions' },
       h('button', { type: 'button', class: 'btn', onclick: close }, 'Cancel'),
-      h('button', { type: 'button', class: 'btn btn-dark', onclick: async () => { if (await save(isChosen(chosen) ? { model: chosen, modelLanguage: modelLanguage(from.settings) } : { model: chosen })) close(); } }, 'Save'))));
+      h('button', { type: 'button', class: 'btn btn-dark', onclick: async () => { if (await save(isGermanOnly(chosen) ? { model: chosen, modelLanguage: modelLanguage(from.settings) } : { model: chosen })) close(); } }, 'Save'))));
   void attempt('models', {}, { onError: (m) => { error.textContent = m; } }).then((ids) => { ready = ids; draw(); });
 }
 export const modelSetting = (from) => setting('Speech model', modelSummary(from.settings), h('button', { type: 'button', class: 'btn', onclick: () => chooseModel(from) }, 'Change'));
@@ -183,12 +185,12 @@ export function conditionsStep(from, redraw) {
     body: () => (managing ? [h('h1', {}, 'Your preferences'),
       group(
         setting('Turn speech into text', 'Needed for dictation.', h('span', { class: 'soft small' }, 'Always on')),
-        setting('Store my recordings', 'Recordings from the general model with their texts, your dictionary words, your name and your email address. They help to improve the recognition, and the team can listen to them.',
+        setting('Store my recordings', 'Recordings from JAR hypo and the general model with their texts, your dictionary words, your name and your email address. They help to improve the recognition, and the team can listen to them.',
           toggle('Store my recordings', share, (on) => { share = on; }))),
       h('p', { class: 'soft small ob-terms' }, 'You can dictate either way, and change this at any time in Settings.'),
       terms('Save and accept')]
       : [h('h1', {}, 'Before you dictate'),
-        share ? line('lock', 'Your recordings are stored', 'J.A.R. Medical keeps recordings from the general model with their texts, your dictionary words, your name and your email address to improve the recognition. The team can listen to them. You can turn this off under “Manage preferences”. Nothing sent to JAR hypo or JAR hyper is stored.')
+        share ? line('lock', 'Your recordings are stored', 'J.A.R. Medical keeps recordings from JAR hypo and the general model with their texts, your dictionary words, your name and your email address to improve the recognition. The team can listen to them. You can turn this off under “Manage preferences”. Nothing sent to JAR hyper is stored.')
           : line('lock', 'Your recordings are not stored', 'You turned this off. You can change it under “Manage preferences”.'),
         line('alert', 'Nothing confidential', 'Don’t dictate patient data or anything else that is confidential. JAR Auris is not a medical device. Only record other people if they agree.'),
         terms('Yes, accept')]),
@@ -239,8 +241,8 @@ export function privacySettings(from) {
       } }, 'Delete…'))),
     h('h4', {}, 'What is sent'),
     group(setting('Conditions', accepted(from.settings) ? `Accepted on ${new Date(from.settings.conditions.at).toLocaleDateString('en-US', { dateStyle: 'medium' })}` : 'Not accepted yet', website('terms', 'Terms of use'), website('privacy', 'Privacy policy')),
-      accepted(from.settings) && switchFor(from, 'shareRecordings', 'Store my recordings', 'Lets J.A.R. Medical store your recordings from the general model and their texts to improve it. Recordings sent while it is off are not stored.')),
-    h('p', { class: 'soft' }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. Recordings from the general model are stored only while “Store my recordings” is on. Nothing sent to JAR hypo or JAR hyper is stored. To have stored recordings deleted, write to kontakt@jar-medical.tech.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ''}`),
+      accepted(from.settings) && switchFor(from, 'shareRecordings', 'Store my recordings', 'Lets J.A.R. Medical store your recordings from JAR hypo and the general model and their texts to improve recognition. Recordings sent while it is off are not stored.')),
+    h('p', { class: 'soft' }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. Recordings from JAR hypo and the general model are stored only while “Store my recordings” is on. Nothing sent to JAR hyper is stored. To have stored recordings deleted, write to kontakt@jar-medical.tech.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ''}`),
     h('p', { class: 'soft footnote' }, 'Don’t dictate confidential information such as patient data.'),
   ];
 }

@@ -138,14 +138,20 @@ export class VoiceApi {
     const key = await this.getKey();
     if (!key) throw new ApiError('no-key', 'Sign in to start dictating.');
     if (isChosen(model)) return this._transcribeChosen({ wav, model, language, signal, key });
+    const useModel = model && model !== 'general' ? model : '';
     const form = () => {
       const fd = new FormData();
       fd.append('file', new Blob([wav], { type: 'audio/wav' }), 'dictation.wav');
       fd.append('response_format', 'verbose_json');
       fd.append('temperature', '0');
       fd.append('store', String(keep === true));
-      if (language) fd.append('language', language);
-      if (prompt) fd.append('prompt', prompt);
+      if (useModel) {
+        fd.append('model', useModel);
+        fd.append('language', language || 'de');
+      } else {
+        if (language) fd.append('language', language);
+        if (prompt) fd.append('prompt', prompt);
+      }
       return fd;
     };
     const t0 = Date.now();

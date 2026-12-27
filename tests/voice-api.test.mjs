@@ -40,7 +40,7 @@ test('transcription errors have a code and a plain message', async () => {
   assert.equal(calls, 2); // one retry for a dropped connection
 });
 
-test('JAR hypo and JAR hyper are asked by name on the public API', async () => {
+test('JAR hyper uses the public API, while JAR hypo and general use the coordinator', async () => {
   let seen = null;
   const answer = { language: 'de', duration: 2.4, segments: [{ start: 0, end: 1, text: 'Guten Tag.' }, { start: 1, end: 2.4, text: 'Wie geht es?' }], model: 'jar-hyper' };
   const fetchImpl = async (url, init) => { seen = { url, auth: init.headers.Authorization, form: Object.fromEntries(init.body) }; return reply(200, answer); };
@@ -52,45 +52,50 @@ test('JAR hypo and JAR hyper are asked by name on the public API', async () => {
   assert.deepEqual([r.text, r.language, r.durationMs, r.allowance], ['Guten Tag. Wie geht es?', 'de', 2400, undefined]);
   answer.model = 'jar-stt-v1'; // another model must not pass for the chosen one
   await assert.rejects(api.transcribe({ wav: Buffer.from('RIFF'), model: 'jar-hyper', language: 'de' }), { code: 'server' });
+  await api.transcribe({ wav: Buffer.from('RIFF'), model: 'jar-hypo', language: 'de', keep: true }).catch(() => {});
+  assert.equal(seen.url, `${PRODUCTION_COORDINATOR}/v1/audio/transcriptions`);
+  assert.deepEqual([seen.form.model, seen.form.language, seen.form.store], ['jar-hypo', 'de', 'true']);
   await api.transcribe({ wav: Buffer.from('RIFF'), model: 'general' }).catch(() => {});
   assert.equal(seen.url, `${PRODUCTION_COORDINATOR}/v1/audio/transcriptions`);
+  assert.equal(seen.form.model, undefined);
 });
 
 test('errors of the public API are explained, and its limit per minute is waited for', async () => {
   const wav = Buffer.from('x');
   const failing = (status, code, headers) => make(async () => reply(status, { error: { code, message: 'internal words' } }, headers));
-  const problem = (api) => api.transcribe({ wav, model: 'jar-hypo', language: 'de' }).then(() => null, (e) => e);
-  for (const [status, code, expected, text] of [[401, 'invalid_api_key', 'bad-key', /Sign in again/], [402, 'quota_exceeded', 'quota', /credits for JAR hypo/], [404, 'model_unavailable', 'no-model', /JAR hypo isn’t available/],
+  const problem = (api) => api.transcribe({ wav, model: 'jar-hyper', language: 'de' }).then(() => null, (e) => e);
+  for (const [status, code, expected, text] of [[401, 'invalid_api_key', 'bad-key', /Sign in again/], [402, 'quota_exceeded', 'quota', /credits for JAR hyper/], [404, 'model_unavailable', 'no-model', /JAR hyper isn’t available/],
     [413, 'payload_too_large', 'too-large', /too long/], [429, 'rate_limited', 'busy', /Wait a moment/], [503, 'upstream_busy', 'unavailable', /busy/], [502, 'upstream_unavailable', 'server', /problem/]]) {
     const err = await problem(failing(status, code));
     assert.equal(err.code, expected);
     assert.match(err.message, text);
   }
   let calls = 0;
-  const limited = make(async () => (++calls === 1 ? reply(429, {}, { 'Retry-After': '0.01' }) : reply(200, { segments: [{ text: 'Da.' }], model: 'jar-hypo', language: 'de', duration: 1 })));
-  assert.equal((await limited.transcribe({ wav, model: 'jar-hypo', language: 'de' })).text, 'Da.');
+  const limited = make(async () => (++calls === 1 ? reply(429, {}, { 'Retry-After': '0.01' }) : reply(200, { segments: [{ text: 'Da.' }], model: 'jar-hyper', language: 'de', duration: 1 })));
+  assert.equal((await limited.transcribe({ wav, model: 'jar-hyper', language: 'de' })).text, 'Da.');
   assert.equal(calls, 2);
   const stop = new AbortController();
-  const waiting = make(async () => reply(429, {}, { 'Retry-After': '50' })).transcribe({ wav, model: 'jar-hypo', language: 'de', signal: stop.signal });
+  const waiting = make(async () => reply(429, {}, { 'Retry-After': '50' })).transcribe({ wav, model: 'jar-hyper', language: 'de', signal: stop.signal });
   setTimeout(() => stop.abort(), 10);
   await assert.rejects(waiting, /Stopped/);
 });
 
 test('the service is told with every recording whether it may keep it', async () => {
   const sent = [];
-  const api = make(async (_url, init) => { sent.push([...init.body].filter(([k]) => k === 'store')); return reply(200, { text: 'x', segments: [{ text: 'x' }], model: 'jar-hypo' }); });
+  const api = make(async (_url, init) => { sent.push([...init.body].filter(([k]) => k === 'store')); return reply(200, { text: 'x', segments: [{ text: 'x' }], model: 'jar-hyper' }); });
   const wav = Buffer.from('x');
   await api.transcribe({ wav });
   await api.transcribe({ wav, keep: 'yes' }); // only a clear yes counts
   await api.transcribe({ wav, keep: true });
   await api.transcribe({ wav, keep: true, model: 'jar-hypo', language: 'de' });
-  assert.deepEqual(sent, [[['store', 'false']], [['store', 'false']], [['store', 'true']], []]);
+  await api.transcribe({ wav, keep: true, model: 'jar-hyper', language: 'de' });
+  assert.deepEqual(sent, [[['store', 'false']], [['store', 'false']], [['store', 'true']], [['store', 'true']], []]);
 });
 
 test('only models that are online can be chosen', async () => {
-  const list = (hypo) => make(async (url) => { assert.equal(url, 'https://api.example.org/v1/models'); return reply(200, { models: [{ id: 'jar-stt-v1', available: true }, { id: 'jar-hypo', available: hypo }, { id: 'new', available: true }] }); });
-  assert.deepEqual(await list(false).models(), ['general']);
-  assert.deepEqual(await list(true).models(), ['general', 'jar-hypo']);
+  const list = (hyper) => make(async (url) => { assert.equal(url, 'https://api.example.org/v1/models'); return reply(200, { models: [{ id: 'jar-stt-v1', available: true }, { id: 'jar-hyper', available: hyper }, { id: 'new', available: true }] }); });
+  assert.deepEqual(await list(false).models(), ['jar-hypo', 'general']);
+  assert.deepEqual(await list(true).models(), ['jar-hypo', 'general', 'jar-hyper']);
   await assert.rejects(make(async () => { throw new TypeError('offline'); }).models(), { code: 'offline' });
   await assert.rejects(make(async () => reply(500, {})).models(), { code: 'server' });
 });
@@ -98,7 +103,7 @@ test('only models that are online can be chosen', async () => {
 test('credits and prices', () => {
   assert.deepEqual([credits(centsOf(3600)), credits(centsOf(60000)), credits(1000), money(19), money(1000)], ['1.9', '31.7', '100', '€0.19', '€10.00']);
   assert.equal(creditUse(['compute', 'l4', 'eu']), '');
-  assert.match(creditUse(['compute']), /general model/);
+  assert.match(creditUse(['compute']), /JAR hypo and the general model/);
   assert.match(creditUse(['eu']), /paid speech models/);
   assert.equal(modelLanguage({ modelLanguage: '', languages: ['fr', 'en', 'de'] }), 'de');
   assert.equal(modelLanguage({ modelLanguage: 'en', languages: ['en'] }), 'de'); // chosen in an older version

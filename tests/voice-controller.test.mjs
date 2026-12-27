@@ -248,11 +248,11 @@ test('paste last follows what happened to the text in History', async (t) => {
 });
 
 test('language choice: one is sent, several re-check a wrong guess', async (t) => {
-  const one = setup(t, { settings: { languages: ['de'] }, replies: [{ text: 'Gut.', language: 'de' }] });
+  const one = setup(t, { settings: { model: 'general', languages: ['de'] }, replies: [{ text: 'Gut.', language: 'de' }] });
   one.press('ptt', 1000);
   await one.c.queue;
   assert.equal(one.calls.api[0].language, 'de');
-  const many = setup(t, { settings: { languages: ['de', 'en'] }, replies: [{ text: 'Goed.', language: 'nl' }, { text: 'Gut.', language: 'de' }] });
+  const many = setup(t, { settings: { model: 'general', languages: ['de', 'en'] }, replies: [{ text: 'Goed.', language: 'nl' }, { text: 'Gut.', language: 'de' }] });
   many.press('ptt', 1000);
   await many.c.queue;
   assert.deepEqual(many.calls.api.map((r) => r.language), ['', 'de']);
@@ -260,7 +260,7 @@ test('language choice: one is sent, several re-check a wrong guess', async (t) =
 });
 
 test('nothing is recorded or sent before the conditions are accepted, and only a yes to storage is passed on', async (t) => {
-  const { store, c, calls, press } = setup(t, { settings: { conditions: null, languages: ['de', 'en'] }, replies: [{ text: 'Eins.', language: 'de' }, { text: 'Zwei.', language: 'fr' }, { text: 'Zwei.', language: 'de' }] });
+  const { store, c, calls, press } = setup(t, { settings: { model: 'general', conditions: null, languages: ['de', 'en'] }, replies: [{ text: 'Eins.', language: 'de' }, { text: 'Zwei.', language: 'fr' }, { text: 'Zwei.', language: 'de' }] });
   for (const wrong of [true, 'yes', CONDITIONS + 1, { version: CONDITIONS }]) store.updateSettings({ conditions: wrong });
   assert.equal(store.settings.conditions, null);
   c.toggleHands();
@@ -294,12 +294,17 @@ test('the next account has to accept the conditions, too', (t) => {
   assert.equal(store.settings.shareRecordings, false);
 });
 
-test('the chosen model is asked with its language, and the free minutes stay as they were', async (t) => {
-  const { store, c, calls, press } = setup(t, { settings: { model: 'jar-hypo', languages: ['fr', 'en'] }, replies: [{ text: 'Hello.', backend: 'private-eu' }, new ApiError('no-model', 'JAR hypo isn’t available right now.'), { text: 'Hello again.' }] });
+test('the default JAR hypo model sends German with shareRecordings, and JAR hyper leaves free minutes untouched', async (t) => {
+  const hypo = setup(t, { settings: { shareRecordings: true }, replies: [{ text: 'Hallo.', language: 'de', backend: 'jar-compute' }] });
+  hypo.press('ptt', 1000);
+  await hypo.c.queue;
+  assert.deepEqual([hypo.calls.api[0].model, hypo.calls.api[0].language, hypo.calls.api[0].keep, hypo.calls.warm], ['jar-hypo', 'de', true, 0]);
+
+  const { store, c, calls, press } = setup(t, { settings: { model: 'jar-hyper', languages: ['fr', 'en'] }, replies: [{ text: 'Hello.', backend: 'private-eu' }, new ApiError('no-model', 'JAR hyper isn’t available right now.'), { text: 'Hello again.' }] });
   store.setAllowance({ limitSeconds: 1800, usedSeconds: 60, remainingSeconds: 1740 });
   press('ptt', 1000);
   await c.queue;
-  assert.deepEqual([calls.api[0].model, calls.api[0].language, calls.warm], ['jar-hypo', 'de', 0]);
+  assert.deepEqual([calls.api[0].model, calls.api[0].language, calls.warm], ['jar-hyper', 'de', 0]);
   assert.equal(store.insights().allowance.remainingSeconds, 1740);
   // A model that went offline is never replaced by itself. The recording is kept, and is sent to what the user chooses next.
   press('ptt', 1000);
@@ -322,20 +327,20 @@ test('recording stops by itself at the time limit', async (t) => {
 });
 
 test('server warmup runs on hands-free immediately and on hold only after the tap window', async (t) => {
-  const hands = setup(t, { replies: [{ text: 'Hi.' }] });
+  const hands = setup(t, { settings: { model: 'general' }, replies: [{ text: 'Hi.' }] });
   hands.c.toggleHands();
   await new Promise((r) => setImmediate(r));
   assert.equal(hands.calls.warm, 1);
   hands.c.toggleHands();
   await hands.c.queue;
 
-  const cancelled = setup(t, { replies: [{ text: 'x' }] });
+  const cancelled = setup(t, { settings: { model: 'general' }, replies: [{ text: 'x' }] });
   cancelled.c.handle({ ev: 'down', id: 'ptt' });
   cancelled.c.handle({ ev: 'other' });
   await new Promise((r) => setTimeout(r, 240));
   assert.equal(cancelled.calls.warm, 0);
 
-  const hold = setup(t, { replies: [{ text: 'Held.' }] });
+  const hold = setup(t, { settings: { model: 'general' }, replies: [{ text: 'Held.' }] });
   hold.c.handle({ ev: 'down', id: 'ptt' });
   await new Promise((r) => setTimeout(r, 240));
   assert.equal(hold.calls.warm, 1);

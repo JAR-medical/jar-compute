@@ -37,13 +37,14 @@
 
   // app/voice/speech.mjs
   var MODELS = [
+    { id: "jar-hypo", name: "JAR hypo", text: "Default model for German. Uses your included minutes first, then your credits." },
     { id: "general", name: "General model", text: "Your included minutes first, then your credits. Understands many languages." },
-    { id: "jar-hypo", name: "JAR hypo", centsPerHour: 19, text: "For German. Paid with your credits." },
     { id: "jar-hyper", name: "JAR hyper", centsPerHour: 39, text: "Our largest model, for German. Paid with your credits." }
   ];
   var MODEL_LANGUAGES = ["de"];
   var modelOf = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
-  var isChosen = (id) => modelOf(id) !== MODELS[0];
+  var isChosen = (id) => Boolean(modelOf(id).centsPerHour);
+  var isGermanOnly = (id) => ["jar-hypo", "jar-hyper"].includes(modelOf(id).id);
   var modelLanguage = ({ modelLanguage: chosen, languages: languages2 }) => MODEL_LANGUAGES.find((l) => l === chosen) || languages2.find((l) => MODEL_LANGUAGES.includes(l)) || MODEL_LANGUAGES[0];
   var PLAN_CENTS_PER_HOUR = 19;
   var centsOf = (seconds) => (seconds || 0) * PLAN_CENTS_PER_HOUR / 3600;
@@ -53,7 +54,7 @@
     if (!Array.isArray(services) || !services.length) return "";
     const general = services.includes("compute") || services.includes("l4"), api = services.includes("eu");
     if (general && api) return "";
-    return general ? "dictation with the general model" : api ? "the paid speech models and your own applications" : "";
+    return general ? "dictation with JAR hypo and the general model" : api ? "the paid speech models and your own applications" : "";
   }
 
   // app/voice/text.mjs
@@ -680,7 +681,9 @@ ${bullet ? "•" : "☐"} `;
   var price = (model) => `${money(model.centsPerHour)} (${credits(model.centsPerHour)} credits) per hour`;
   function modelSummary(settings2) {
     const model = modelOf(settings2.model);
-    return isChosen(model.id) ? `${model.name}, ${languageName(modelLanguage(settings2))}, ${price(model)}` : model.name;
+    if (isChosen(model.id)) return `${model.name}, ${languageName(modelLanguage(settings2))}, ${price(model)}`;
+    if (isGermanOnly(model.id)) return `${model.name}, ${languageName(modelLanguage(settings2))}`;
+    return model.name;
   }
   function chooseModel(from) {
     let chosen = modelOf(from.settings.model).id;
@@ -700,7 +703,7 @@ ${bullet ? "•" : "☐"} `;
           draw2();
         }
       }, h("span", {}, h("strong", {}, m.name), state4(m) && h("span", { class: "tag" }, state4(m)), h("small", {}, m.text), isChosen(m.id) && h("small", {}, price(m))), chosen === m.id && icon("check", 16))));
-      spoken.replaceChildren(...isChosen(chosen) ? [h("p", { class: "soft" }, `${modelOf(chosen).name} only understands ${MODEL_LANGUAGES.map(languageName).join(" and ")}. For other languages, use the general model. Your dictionary still corrects words, but isn’t sent along.`)] : []);
+      spoken.replaceChildren(...isGermanOnly(chosen) ? [h("p", { class: "soft" }, `${modelOf(chosen).name} only understands ${MODEL_LANGUAGES.map(languageName).join(" and ")}. For other languages, use the general model. Your dictionary still corrects words, but isn’t sent along.`)] : []);
     }
     draw2();
     openDialog((close) => h(
@@ -716,7 +719,7 @@ ${bullet ? "•" : "☐"} `;
         { class: "dialog-actions" },
         h("button", { type: "button", class: "btn", onclick: close }, "Cancel"),
         h("button", { type: "button", class: "btn btn-dark", onclick: async () => {
-          if (await save(isChosen(chosen) ? { model: chosen, modelLanguage: modelLanguage(from.settings) } : { model: chosen })) close();
+          if (await save(isGermanOnly(chosen) ? { model: chosen, modelLanguage: modelLanguage(from.settings) } : { model: chosen })) close();
         } }, "Save")
       )
     ));
@@ -867,7 +870,7 @@ ${bullet ? "•" : "☐"} `;
           setting("Turn speech into text", "Needed for dictation.", h("span", { class: "soft small" }, "Always on")),
           setting(
             "Store my recordings",
-            "Recordings from the general model with their texts, your dictionary words, your name and your email address. They help to improve the recognition, and the team can listen to them.",
+            "Recordings from JAR hypo and the general model with their texts, your dictionary words, your name and your email address. They help to improve the recognition, and the team can listen to them.",
             toggle("Store my recordings", share, (on) => {
               share = on;
             })
@@ -877,7 +880,7 @@ ${bullet ? "•" : "☐"} `;
         terms("Save and accept")
       ] : [
         h("h1", {}, "Before you dictate"),
-        share ? line("lock", "Your recordings are stored", "J.A.R. Medical keeps recordings from the general model with their texts, your dictionary words, your name and your email address to improve the recognition. The team can listen to them. You can turn this off under “Manage preferences”. Nothing sent to JAR hypo or JAR hyper is stored.") : line("lock", "Your recordings are not stored", "You turned this off. You can change it under “Manage preferences”."),
+        share ? line("lock", "Your recordings are stored", "J.A.R. Medical keeps recordings from JAR hypo and the general model with their texts, your dictionary words, your name and your email address to improve the recognition. The team can listen to them. You can turn this off under “Manage preferences”. Nothing sent to JAR hyper is stored.") : line("lock", "Your recordings are not stored", "You turned this off. You can change it under “Manage preferences”."),
         line("alert", "Nothing confidential", "Don’t dictate patient data or anything else that is confidential. JAR Auris is not a medical device. Only record other people if they agree."),
         terms("Yes, accept")
       ]
@@ -941,9 +944,9 @@ ${bullet ? "•" : "☐"} `;
       h("h4", {}, "What is sent"),
       group(
         setting("Conditions", accepted(from.settings) ? `Accepted on ${new Date(from.settings.conditions.at).toLocaleDateString("en-US", { dateStyle: "medium" })}` : "Not accepted yet", website("terms", "Terms of use"), website("privacy", "Privacy policy")),
-        accepted(from.settings) && switchFor(from, "shareRecordings", "Store my recordings", "Lets J.A.R. Medical store your recordings from the general model and their texts to improve it. Recordings sent while it is off are not stored.")
+        accepted(from.settings) && switchFor(from, "shareRecordings", "Store my recordings", "Lets J.A.R. Medical store your recordings from JAR hypo and the general model and their texts to improve recognition. Recordings sent while it is off are not stored.")
       ),
-      h("p", { class: "soft" }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. Recordings from the general model are stored only while “Store my recordings” is on. Nothing sent to JAR hypo or JAR hyper is stored. To have stored recordings deleted, write to kontakt@jar-medical.tech.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ""}`),
+      h("p", { class: "soft" }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. Recordings from JAR hypo and the general model are stored only while “Store my recordings” is on. Nothing sent to JAR hyper is stored. To have stored recordings deleted, write to kontakt@jar-medical.tech.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ""}`),
       h("p", { class: "soft footnote" }, "Don’t dictate confidential information such as patient data.")
     ];
   }

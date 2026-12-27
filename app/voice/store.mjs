@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { categorizeApp } from './apps.mjs';
 import { CONDITIONS } from './conditions.mjs';
-import { MODELS, MODEL_LANGUAGES } from './speech.mjs';
+import { DEFAULT_MODEL, MODELS, MODEL_LANGUAGES } from './speech.mjs';
 import { STYLE_IDS } from './text.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -21,8 +21,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   haptics: true, // phones
   microphone: null, // { id, label } or null for the system default
   languages: [], // empty = detect automatically
-  model: 'general',
-  modelLanguage: '', // for the models that can't detect it, empty = decided by the languages
+  model: DEFAULT_MODEL,
+  modelLanguage: MODEL_LANGUAGES[0], // for the models that can't detect it, empty = decided by the languages
+  defaultModelVersion: 2, // bumped when the standard default model changed to jar-hypo
   launchAtLogin: false,
   showBar: true,
   showInDock: true,
@@ -73,8 +74,18 @@ export class VoiceStore {
 
   load() {
     const saved = readJson(this._file('voice'), {});
+    const settings = { ...DEFAULT_SETTINGS, ...saved.settings, styles: { ...DEFAULT_SETTINGS.styles, ...saved.settings?.styles } };
+    let migrated = false;
+    if (saved.settings && Number(saved.settings.defaultModelVersion || 0) < DEFAULT_SETTINGS.defaultModelVersion) {
+      if (!saved.settings.model || saved.settings.model === 'general') {
+        settings.model = DEFAULT_MODEL;
+        settings.modelLanguage = MODEL_LANGUAGES[0];
+      }
+      settings.defaultModelVersion = DEFAULT_SETTINGS.defaultModelVersion;
+      migrated = true;
+    }
     this.data = {
-      settings: { ...DEFAULT_SETTINGS, ...saved.settings, styles: { ...DEFAULT_SETTINGS.styles, ...saved.settings?.styles } },
+      settings,
       dictionary: Array.isArray(saved.dictionary) ? saved.dictionary : [],
       snippets: Array.isArray(saved.snippets) ? saved.snippets : [],
       account: saved.account || null, // { email, keyId, prefix, source } without the key itself
@@ -83,6 +94,7 @@ export class VoiceStore {
     this._loadNotes(saved.notes);
     this._loadHistory();
     this.prune();
+    if (migrated) this._save();
   }
 
   /** Notes have a file of their own since version 1. Before, they were in voice.json. */
@@ -116,7 +128,7 @@ export class VoiceStore {
   updateSettings(patch) {
     const s = this.data.settings;
     for (const [key, value] of Object.entries(patch || {})) {
-      if (!(key in DEFAULT_SETTINGS)) continue;
+      if (!(key in DEFAULT_SETTINGS) || key === 'defaultModelVersion') continue;
       if (CHOICES[key]) { if (CHOICES[key].includes(value)) s[key] = value; }
       else if (key === 'languages') {
         if (Array.isArray(value)) s.languages = [...new Set(value.filter((v) => /^[a-z]{2,3}$/.test(v)))].slice(0, 12);

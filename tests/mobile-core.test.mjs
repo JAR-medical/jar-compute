@@ -103,7 +103,7 @@ test('a dictation is uploaded from its file, inserted, kept in the history and t
   assert.equal(req.headers.Authorization, `Bearer ${KEY}`);
   assert.equal(req.headers['User-Agent'], 'JAR-Auris/9.9.9');
   assert.equal(req.audio, 'RIFF');
-  assert.deepEqual(req.parts.filter((x) => !x.path).map((x) => [x.name, x.value]), [['response_format', 'verbose_json'], ['temperature', '0'], ['store', 'true'], ['language', 'de'], ['prompt', 'TriARge']]);
+  assert.deepEqual(req.parts.filter((x) => !x.path).map((x) => [x.name, x.value]), [['response_format', 'verbose_json'], ['temperature', '0'], ['store', 'true'], ['model', 'jar-hypo'], ['language', 'de']]);
   assert.deepEqual(p.seen.inserted, [{ text: ' Hello from the phone.', pressEnter: false }]);
   const { items: [entry] } = await p.page('history');
   assert.deepEqual([entry.text, entry.app.name, entry.category, entry.words], ['Hello from the phone.', 'Gmail', 'email', 4]);
@@ -111,14 +111,14 @@ test('a dictation is uploaded from its file, inserted, kept in the history and t
 });
 
 test('phones can use the other models, too', async (t) => {
-  const p = phone(t, { replies: [{ models: [{ id: 'jar-hypo', available: true }] }, { model: 'jar-hypo', language: 'de', segments: [{ text: 'Hallo.' }] }] });
-  assert.deepEqual((await p.page('models')).value, ['general', 'jar-hypo']);
-  await p.page('settings', { model: 'jar-hypo', modelLanguage: 'de' });
+  const p = phone(t, { replies: [{ models: [{ id: 'jar-hyper', available: true }] }, { model: 'jar-hyper', language: 'de', segments: [{ text: 'Hallo.' }] }] });
+  assert.deepEqual((await p.page('models')).value, ['jar-hypo', 'general', 'jar-hyper']);
+  await p.page('settings', { model: 'jar-hyper', modelLanguage: 'de' });
   await p.dictate();
   const { url, parts, audio } = p.seen.http.at(-1);
   assert.equal(url, 'https://voice.test/v1/transcribe');
   assert.equal(audio, 'RIFF');
-  assert.deepEqual(parts.map((x) => [x.name, x.value ?? x.filename]), [['audio', 'dictation.wav'], ['model', 'jar-hypo'], ['language', 'de']]);
+  assert.deepEqual(parts.map((x) => [x.name, x.value ?? x.filename]), [['audio', 'dictation.wav'], ['model', 'jar-hyper'], ['language', 'de']]);
   assert.match(p.seen.inserted[0].text, /Hallo\./);
   assert.deepEqual(p.recordings(), []);
   assert.equal(p.seen.warm, undefined);
