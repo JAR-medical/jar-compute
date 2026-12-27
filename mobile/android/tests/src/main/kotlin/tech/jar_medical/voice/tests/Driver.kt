@@ -255,6 +255,7 @@ class Driver : Instrumentation() {
     /** The tabs move while Android's keyboard opens or closes, so a tap can miss them. */
     private fun open(tab: String, shows: String) {
         repeat(4) {
+            if (!until(3_000) { find(tab) != null }) back() // the tabs hide while the keyboard is open
             tap(wait(tab))
             if (until(4_000) { find(shows) != null }) return
         }
