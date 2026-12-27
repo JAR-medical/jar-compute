@@ -1499,14 +1499,14 @@ Notes
     giveUp() {
       for (const request of this.requests) request.abort();
     }
-    /** Asks the service what was said. It may store the recording, because the conditions say so. */
+    /** Asks the service what was said. The user decides whether it may store the recording. */
     async _request(wav, prompt, signal) {
       const { settings } = this.store;
       if (!accepted(settings)) throw new Error(CONDITIONS_FIRST);
       if (isChosen(settings.model)) return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), signal });
       const allowed = settings.languages;
-      const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : "", keep: true, signal });
-      if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], keep: true, signal });
+      const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : "", keep: settings.shareRecordings, signal });
+      if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], keep: settings.shareRecordings, signal });
       return r;
     }
     _text(r, style, prompt, snippets) {
@@ -1658,6 +1658,8 @@ Notes
     retention: "forever",
     conditions: null,
     // { version, at } once accepted, never part of a backup
+    shareRecordings: false,
+    // whether the service may store recordings and texts, decided together with the conditions, never part of a backup
     theme: "system",
     // computers, phones follow the system
     notesSort: "edited",
@@ -1760,7 +1762,7 @@ Notes
     }
     setAccount(account) {
       const before = this.data.account;
-      if (before?.source && before.email !== account?.email) this.settings.conditions = null;
+      if (before?.source && before.email !== account?.email) Object.assign(this.settings, { conditions: null, shareRecordings: false });
       this.data.account = account;
       this._save();
     }

@@ -13,7 +13,7 @@ const KEY = `jar_sk_${'a'.repeat(64)}`;
 function phone(t, { role = 'app', platform = 'ios', files = new Map(), key = KEY, replies = [{ text: 'Hello from the phone.' }], field = { before: '', after: '' }, app = null, slowStop = false, accepted = true } = {}) {
   if (accepted) {
     const saved = JSON.parse(files.get('voice/voice.json') || '{}');
-    files.set('voice/voice.json', JSON.stringify({ ...saved, settings: { conditions: { version: CONDITIONS, at: 1 }, ...saved.settings } }));
+    files.set('voice/voice.json', JSON.stringify({ ...saved, settings: { conditions: { version: CONDITIONS, at: 1 }, shareRecordings: true, ...saved.settings } }));
   }
   const timers = new Set();
   const seen = { http: [], inserted: [], copied: [], notices: [], pages: [], states: [] };
@@ -292,7 +292,7 @@ test('app and keyboard record nothing before the conditions are accepted', async
     assert.deepEqual([p.seen.notices[0].action, p.recording, p.seen.http], ['conditions', null, []]);
   }
   const p = phone(t, { accepted: false });
-  await p.page('settings', { conditions: CONDITIONS });
+  await p.page('settings', { conditions: CONDITIONS, shareRecordings: false }); // no storage, but dictation works
   await p.dictate();
   assert.equal(p.seen.http.length, 1);
 });

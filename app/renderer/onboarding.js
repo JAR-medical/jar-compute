@@ -107,18 +107,21 @@ const STEPS = [
     side: () => card(h('div', { class: 'bubble' }, 'Hey, how did the exercise go today?'), h('textarea', { class: 'area', id: 'obTry', 'aria-label': 'Your answer', placeholder: 'Your answer appears here' })) },
 ];
 
+const foot = (current) => { const [quiet, main] = current.foot(next); return [h('span'), h('div', { class: 'row' }, quiet, main)]; };
+
 function footer() {
   const last = step === steps.length - 1;
   const current = steps[step];
   const ready = current.ready?.() ?? true;
   const skip = current.skip?.();
+  if (current.foot) return void $('obFoot').replaceChildren(...foot(current));
   const needsAccount = current.name === 'Account' && !state.account;
   $('obFoot').replaceChildren(
     step ? h('button', { type: 'button', class: 'btn btn-text', onclick: () => { step--; draw(); } }, 'Back') : h('span'),
     h('div', { class: 'row' },
       !ready && skip && h('button', { type: 'button', class: 'btn btn-text', onclick: next }, skip),
       needsAccount ? h('button', { type: 'button', class: 'btn btn-text', onclick: next }, skip)
-        : h('button', { type: 'button', class: 'btn btn-dark', disabled: !ready, onclick: next }, last && !current.leave ? 'Finish' : 'Continue')));
+        : h('button', { type: 'button', class: 'btn btn-dark', disabled: !ready, onclick: next }, last ? 'Finish' : 'Continue')));
 }
 
 function draw() {
@@ -148,7 +151,7 @@ async function finish() {
 export function startOnboarding(from, { only = false } = {}) {
   state = from;
   onlyConditions = only;
-  const conditions = { ...conditionsStep(footer), side: () => card(h('h2', {}, 'Why we store them'), h('p', { class: 'soft' }, 'Real recordings show us which words the recognition gets wrong. That is how it gets better.')) };
+  const conditions = { ...conditionsStep(from, draw), side: () => card(h('h2', {}, 'Why we store them'), h('p', { class: 'soft' }, 'Real recordings show us which words the recognition gets wrong. That is how it gets better.')) };
   steps = only ? [conditions] : accepted(from.settings) ? STEPS : [conditions, ...STEPS];
   step = 0;
   if (from.settings.onboarded) launchAtLogin = from.settings.launchAtLogin;

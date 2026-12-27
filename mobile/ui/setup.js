@@ -80,12 +80,12 @@ const tryIt = {
 };
 
 function footer() {
+  if (steps[step].foot) return void $('setupFoot').replaceChildren(...steps[step].foot(next));
   const last = step === steps.length - 1;
   const ready = steps[step].ready?.() ?? true;
   $('setupFoot').replaceChildren(
     step ? h('button', { type: 'button', class: 'btn btn-text', onclick: () => { step--; draw(); } }, 'Back') : h('span'),
-    ready ? button(last && !steps[step].leave ? 'Finish' : 'Continue', next)
-      : steps[step].leave ? h('button', { type: 'button', class: 'btn btn-dark', disabled: true }, 'Continue')
+    ready ? button(last ? 'Finish' : 'Continue', next)
       : h('button', { type: 'button', class: 'btn btn-text', onclick: next }, 'Later'));
 }
 
@@ -118,7 +118,7 @@ export function startSetup(now, done, from = 'account') {
   at = from;
   onEnd = done;
   const system = state.platform === 'ios' ? keyboard : service;
-  const conditions = conditionsStep(footer);
+  const conditions = conditionsStep(state, draw);
   steps = at === 'conditions' ? [conditions] : [...(accepted(state.settings) ? [] : [conditions]), account, microphone, system, languages, tryIt];
   step = at === 'system' && accepted(state.settings) ? steps.indexOf(system) : 0;
   cover(true);

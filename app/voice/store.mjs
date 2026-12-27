@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoLearn: true,
   retention: 'forever',
   conditions: null, // { version, at } once accepted, never part of a backup
+  shareRecordings: false, // whether the service may store recordings and texts, decided together with the conditions, never part of a backup
   theme: 'system', // computers, phones follow the system
   notesSort: 'edited',
   styles: { personal: 'formal', work: 'formal', email: 'formal', other: 'formal' },
@@ -137,9 +138,9 @@ export class VoiceStore {
   }
 
   setAccount(account) {
-    // Whoever signs in next has to accept the conditions, too.
+    // Whoever signs in next has to accept the conditions and decide about storage, too.
     const before = this.data.account;
-    if (before?.source && before.email !== account?.email) this.settings.conditions = null;
+    if (before?.source && before.email !== account?.email) Object.assign(this.settings, { conditions: null, shareRecordings: false });
     this.data.account = account;
     this._save();
   }

@@ -259,7 +259,7 @@ test('language choice: one is sent, several re-check a wrong guess', async (t) =
   assert.equal(many.calls.inserted[0].text, 'Gut. ');
 });
 
-test('nothing is recorded or sent before the conditions are accepted, then the service may store it', async (t) => {
+test('nothing is recorded or sent before the conditions are accepted, and only a yes to storage is passed on', async (t) => {
   const { store, c, calls, press } = setup(t, { settings: { conditions: null, languages: ['de', 'en'] }, replies: [{ text: 'Eins.', language: 'de' }, { text: 'Zwei.', language: 'fr' }, { text: 'Zwei.', language: 'de' }] });
   for (const wrong of [true, 'yes', CONDITIONS + 1, { version: CONDITIONS }]) store.updateSettings({ conditions: wrong });
   assert.equal(store.settings.conditions, null);
@@ -274,19 +274,24 @@ test('nothing is recorded or sent before the conditions are accepted, then the s
   assert.deepEqual(calls.notices.map((n) => n.action), Array(3).fill('conditions'));
   assert.deepEqual([calls.recorder, calls.api], [[], []]);
 
-  store.updateSettings({ conditions: CONDITIONS });
-  for (let i = 0; i < 2; i++) { press('ptt', 1000); await c.queue; }
-  assert.deepEqual(calls.api.map((r) => r.keep), [true, true, true]);
+  store.updateSettings({ conditions: CONDITIONS, shareRecordings: 'true' }); // not a switch position
+  press('ptt', 1000); await c.queue;
+  store.updateSettings({ shareRecordings: true });
+  press('ptt', 1000); await c.queue;
+  assert.deepEqual(calls.api.map((r) => r.keep), [false, true, true]);
+  assert.ok(!('shareRecordings' in (store.backup().settings || {})), 'nor the choice about storage');
   assert.ok(!('conditions' in (store.backup().settings || {})), 'a backup must not carry the acceptance to another device');
 });
 
 test('the next account has to accept the conditions, too', (t) => {
   const { store } = setup(t);
   store.setAccount({ email: 'a@example.org', source: 'sign-in' });
+  store.updateSettings({ shareRecordings: true });
   store.setAccount({ email: 'a@example.org', source: 'sign-in', keyId: 'new' });
   assert.equal(store.settings.conditions.version, CONDITIONS);
   store.setAccount({ keyId: 'new' }); // signing out
   assert.equal(new VoiceStore(store.dir).settings.conditions, null);
+  assert.equal(store.settings.shareRecordings, false);
 });
 
 test('the chosen model is asked with its language, and the free minutes stay as they were', async (t) => {

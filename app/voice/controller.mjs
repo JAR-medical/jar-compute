@@ -228,15 +228,15 @@ export class DictationController extends EventEmitter {
   /** Stops waiting for transcriptions. The recordings stay in History, so they can be sent again. */
   giveUp() { for (const request of this.requests) request.abort(); }
 
-  /** Asks the service what was said. It may store the recording, because the conditions say so. */
+  /** Asks the service what was said. The user decides whether it may store the recording. */
   async _request(wav, prompt, signal) {
     const { settings } = this.store;
     if (!accepted(settings)) throw new Error(CONDITIONS_FIRST);
     if (isChosen(settings.model)) return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), signal });
     const allowed = settings.languages;
-    const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : '', keep: true, signal });
+    const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : '', keep: settings.shareRecordings, signal });
     // The model guessed a language the user doesn't speak. Ask again with their first choice.
-    if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], keep: true, signal });
+    if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], keep: settings.shareRecordings, signal });
     return r;
   }
 

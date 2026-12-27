@@ -844,28 +844,42 @@ ${bullet ? "•" : "☐"} `;
     ];
   }
   var website = (page, label) => h("button", { type: "button", class: "btn btn-text", onclick: () => window.jarCompute.openPortal(page) }, label);
-  function conditionsStep(changed) {
-    let agreed = false;
+  function conditionsStep(from, redraw) {
+    let managing = false;
+    let share = from.settings.conditions ? from.settings.shareRecordings : true;
     const line = (name, title, text) => h("div", { class: "ob-check" }, icon(name, 22), h("div", {}, h("strong", {}, title), h("span", { class: "soft small" }, text)));
+    const button3 = (style2, label, onclick) => h("button", { type: "button", class: `btn ${style2}`, onclick }, label);
+    const show = (on) => {
+      managing = on;
+      redraw();
+    };
+    const terms = (label) => [
+      h("p", { class: "soft small ob-terms" }, `With “${label}” you accept the terms of use and confirm that you have read the privacy policy.`),
+      h("div", { class: "row" }, website("terms", "Terms of use"), website("privacy", "Privacy policy"))
+    ];
     return {
       name: "Conditions",
-      ready: () => agreed,
-      leave: () => save({ conditions: CONDITIONS }),
-      body: () => [
-        h("h1", {}, "Before you dictate"),
-        line("lock", "Your recordings are stored", "J.A.R. Medical keeps recordings from the general model with their texts, your dictionary words, your name and your email address to improve the recognition. The team can listen to them. Nothing sent to JAR hypo or JAR hyper is stored."),
-        line("alert", "Nothing confidential", "Don’t dictate patient data or anything else that is confidential. JAR Auris is not a medical device. Only record other people if they agree."),
-        h(
-          "label",
-          { class: "ob-agree" },
-          h("input", { type: "checkbox", id: "obAgree", checked: agreed, onchange: (e) => {
-            agreed = e.target.checked;
-            changed();
-          } }),
-          h("span", {}, "I accept the terms of use and these conditions, and I have read the privacy policy.")
+      leave: () => save({ conditions: CONDITIONS, shareRecordings: share }),
+      foot: (next2) => managing ? [button3("btn-text", "Back", () => show(false)), button3("btn-dark", "Save and accept", next2)] : [button3("btn-quiet", "Manage preferences", () => show(true)), button3("btn-dark", "Yes, accept", next2)],
+      body: () => managing ? [
+        h("h1", {}, "Your preferences"),
+        group(
+          setting("Turn speech into text", "Needed for dictation.", h("span", { class: "soft small" }, "Always on")),
+          setting(
+            "Store my recordings",
+            "Recordings from the general model with their texts, your dictionary words, your name and your email address. They help to improve the recognition, and the team can listen to them.",
+            toggle("Store my recordings", share, (on) => {
+              share = on;
+            })
+          )
         ),
-        h("div", { class: "row" }, website("terms", "Terms of use"), website("privacy", "Privacy policy")),
-        h("p", { class: "soft small" }, "You can object to the storage at any time and have your recordings deleted: kontakt@jar-medical.tech")
+        h("p", { class: "soft small ob-terms" }, "You can dictate either way, and change this at any time in Settings."),
+        terms("Save and accept")
+      ] : [
+        h("h1", {}, "Before you dictate"),
+        share ? line("lock", "Your recordings are stored", "J.A.R. Medical keeps recordings from the general model with their texts, your dictionary words, your name and your email address to improve the recognition. The team can listen to them. You can turn this off under “Manage preferences”. Nothing sent to JAR hypo or JAR hyper is stored.") : line("lock", "Your recordings are not stored", "You turned this off. You can change it under “Manage preferences”."),
+        line("alert", "Nothing confidential", "Don’t dictate patient data or anything else that is confidential. JAR Auris is not a medical device. Only record other people if they agree."),
+        terms("Yes, accept")
       ]
     };
   }
@@ -925,8 +939,11 @@ ${bullet ? "•" : "☐"} `;
         } }, "Delete…"))
       ),
       h("h4", {}, "What is sent"),
-      group(setting("Conditions", accepted(from.settings) ? `Accepted on ${new Date(from.settings.conditions.at).toLocaleDateString("en-US", { dateStyle: "medium" })}` : "Not accepted yet", website("terms", "Terms of use"), website("privacy", "Privacy policy"))),
-      h("p", { class: "soft" }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. J.A.R. Medical stores the recordings from the general model with their texts to improve it. Nothing sent to JAR hypo or JAR hyper is stored. To object or to have recordings deleted, write to kontakt@jar-medical.tech.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ""}`),
+      group(
+        setting("Conditions", accepted(from.settings) ? `Accepted on ${new Date(from.settings.conditions.at).toLocaleDateString("en-US", { dateStyle: "medium" })}` : "Not accepted yet", website("terms", "Terms of use"), website("privacy", "Privacy policy")),
+        accepted(from.settings) && switchFor(from, "shareRecordings", "Store my recordings", "Lets J.A.R. Medical store your recordings from the general model and their texts to improve it. Recordings sent while it is off are not stored.")
+      ),
+      h("p", { class: "soft" }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. Recordings from the general model are stored only while “Store my recordings” is on. Nothing sent to JAR hypo or JAR hyper is stored. To have stored recordings deleted, write to kontakt@jar-medical.tech.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ""}`),
       h("p", { class: "soft footnote" }, "Don’t dictate confidential information such as patient data.")
     ];
   }
@@ -2696,6 +2713,7 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
     ]
   };
   function footer() {
+    if (steps[step].foot) return void $("setupFoot").replaceChildren(...steps[step].foot(next));
     const last = step === steps.length - 1;
     const ready = steps[step].ready?.() ?? true;
     $("setupFoot").replaceChildren(
@@ -2703,7 +2721,7 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
         step--;
         draw();
       } }, "Back") : h("span"),
-      ready ? button(last && !steps[step].leave ? "Finish" : "Continue", next) : steps[step].leave ? h("button", { type: "button", class: "btn btn-dark", disabled: true }, "Continue") : h("button", { type: "button", class: "btn btn-text", onclick: next }, "Later")
+      ready ? button(last ? "Finish" : "Continue", next) : h("button", { type: "button", class: "btn btn-text", onclick: next }, "Later")
     );
   }
   function draw() {
@@ -2731,7 +2749,7 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
     at = from;
     onEnd = done;
     const system = state2.platform === "ios" ? keyboard : service;
-    const conditions = conditionsStep(footer);
+    const conditions = conditionsStep(state2, draw);
     steps = at === "conditions" ? [conditions] : [...accepted(state2.settings) ? [] : [conditions], account, microphone, system, languages, tryIt];
     step = at === "system" && accepted(state2.settings) ? steps.indexOf(system) : 0;
     cover(true);

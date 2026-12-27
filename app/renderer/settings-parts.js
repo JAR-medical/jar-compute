@@ -162,21 +162,36 @@ export function accountSettings(from, openDashboard, ...more) {
 
 const website = (page, label) => h('button', { type: 'button', class: 'btn btn-text', onclick: () => window.jarCompute.openPortal(page) }, label);
 
-/** The step of the setup without which nobody can dictate. `changed` is called when the box was ticked or cleared. */
-export function conditionsStep(changed) {
-  let agreed = false;
+/**
+ * The step of the setup without which nobody can dictate: "Yes, accept" allows storage, "Manage preferences" lets people turn it off first.
+ * `redraw` is called when the step shows something else.
+ */
+export function conditionsStep(from, redraw) {
+  let managing = false;
+  let share = from.settings.conditions ? from.settings.shareRecordings : true; // an earlier no stays a no
   const line = (name, title, text) => h('div', { class: 'ob-check' }, icon(name, 22), h('div', {}, h('strong', {}, title), h('span', { class: 'soft small' }, text)));
+  const button = (style, label, onclick) => h('button', { type: 'button', class: `btn ${style}`, onclick }, label);
+  const show = (on) => { managing = on; redraw(); };
+  const terms = (label) => [h('p', { class: 'soft small ob-terms' }, `With “${label}” you accept the terms of use and confirm that you have read the privacy policy.`),
+    h('div', { class: 'row' }, website('terms', 'Terms of use'), website('privacy', 'Privacy policy'))];
   return {
     name: 'Conditions',
-    ready: () => agreed,
-    leave: () => save({ conditions: CONDITIONS }),
-    body: () => [h('h1', {}, 'Before you dictate'),
-      line('lock', 'Your recordings are stored', 'J.A.R. Medical keeps recordings from the general model with their texts, your dictionary words, your name and your email address to improve the recognition. The team can listen to them. Nothing sent to JAR hypo or JAR hyper is stored.'),
-      line('alert', 'Nothing confidential', 'Don’t dictate patient data or anything else that is confidential. JAR Auris is not a medical device. Only record other people if they agree.'),
-      h('label', { class: 'ob-agree' }, h('input', { type: 'checkbox', id: 'obAgree', checked: agreed, onchange: (e) => { agreed = e.target.checked; changed(); } }),
-        h('span', {}, 'I accept the terms of use and these conditions, and I have read the privacy policy.')),
-      h('div', { class: 'row' }, website('terms', 'Terms of use'), website('privacy', 'Privacy policy')),
-      h('p', { class: 'soft small' }, 'You can object to the storage at any time and have your recordings deleted: kontakt@jar-medical.tech')],
+    leave: () => save({ conditions: CONDITIONS, shareRecordings: share }),
+    foot: (next) => (managing
+      ? [button('btn-text', 'Back', () => show(false)), button('btn-dark', 'Save and accept', next)]
+      : [button('btn-quiet', 'Manage preferences', () => show(true)), button('btn-dark', 'Yes, accept', next)]),
+    body: () => (managing ? [h('h1', {}, 'Your preferences'),
+      group(
+        setting('Turn speech into text', 'Needed for dictation.', h('span', { class: 'soft small' }, 'Always on')),
+        setting('Store my recordings', 'Recordings from the general model with their texts, your dictionary words, your name and your email address. They help to improve the recognition, and the team can listen to them.',
+          toggle('Store my recordings', share, (on) => { share = on; }))),
+      h('p', { class: 'soft small ob-terms' }, 'You can dictate either way, and change this at any time in Settings.'),
+      terms('Save and accept')]
+      : [h('h1', {}, 'Before you dictate'),
+        share ? line('lock', 'Your recordings are stored', 'J.A.R. Medical keeps recordings from the general model with their texts, your dictionary words, your name and your email address to improve the recognition. The team can listen to them. You can turn this off under “Manage preferences”. Nothing sent to JAR hypo or JAR hyper is stored.')
+          : line('lock', 'Your recordings are not stored', 'You turned this off. You can change it under “Manage preferences”.'),
+        line('alert', 'Nothing confidential', 'Don’t dictate patient data or anything else that is confidential. JAR Auris is not a medical device. Only record other people if they agree.'),
+        terms('Yes, accept')]),
   };
 }
 
@@ -223,8 +238,9 @@ export function privacySettings(from) {
         if (await confirmDialog({ title: 'Delete all dictations?', text: `This removes the whole history from this ${device(from)}. It can’t be undone.`, confirm: 'Delete all', danger: true })) { await voice.clearHistory(); toast('History deleted'); }
       } }, 'Delete…'))),
     h('h4', {}, 'What is sent'),
-    group(setting('Conditions', accepted(from.settings) ? `Accepted on ${new Date(from.settings.conditions.at).toLocaleDateString('en-US', { dateStyle: 'medium' })}` : 'Not accepted yet', website('terms', 'Terms of use'), website('privacy', 'Privacy policy'))),
-    h('p', { class: 'soft' }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. J.A.R. Medical stores the recordings from the general model with their texts to improve it. Nothing sent to JAR hypo or JAR hyper is stored. To object or to have recordings deleted, write to kontakt@jar-medical.tech.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ''}`),
+    group(setting('Conditions', accepted(from.settings) ? `Accepted on ${new Date(from.settings.conditions.at).toLocaleDateString('en-US', { dateStyle: 'medium' })}` : 'Not accepted yet', website('terms', 'Terms of use'), website('privacy', 'Privacy policy')),
+      accepted(from.settings) && switchFor(from, 'shareRecordings', 'Store my recordings', 'Lets J.A.R. Medical store your recordings from the general model and their texts to improve it. Recordings sent while it is off are not stored.')),
+    h('p', { class: 'soft' }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. Recordings from the general model are stored only while “Store my recordings” is on. Nothing sent to JAR hypo or JAR hyper is stored. To have stored recordings deleted, write to kontakt@jar-medical.tech.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ''}`),
     h('p', { class: 'soft footnote' }, 'Don’t dictate confidential information such as patient data.'),
   ];
 }

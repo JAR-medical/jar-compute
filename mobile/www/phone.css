@@ -371,6 +371,14 @@ p {
 .btn-text.danger {
   color: var(--danger);
 }
+.btn-quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--soft);
+}
+.btn-quiet:hover {
+  background: var(--hover);
+}
 .links {
   display: flex;
   flex-wrap: wrap;
@@ -1980,18 +1988,11 @@ form.block .input {
 .ob-check.ok > .icon {
   color: var(--ok-ink);
 }
-.ob-agree {
-  display: flex;
-  gap: 10px;
+.ob-terms {
   margin-top: 16px;
-  cursor: pointer;
 }
-.ob-agree input {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin: 1px 0 0;
-  accent-color: var(--accent-fill);
+.ob-body h1 + .group {
+  margin-top: 14px;
 }
 .big-keys {
   display: flex;

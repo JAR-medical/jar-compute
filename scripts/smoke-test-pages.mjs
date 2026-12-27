@@ -158,9 +158,15 @@ async function followSystem(hub) {
 /** The whole way of a new user: sign in, finish the setup, dictate into a note, look at the dashboard, sign out. */
 async function useIt(hub) {
   const forward = `[...document.querySelectorAll('.ob-foot button')].at(-1)`;
-  check(await hub.js(`return ${forward}.disabled && document.querySelectorAll('.ob-foot button').length === 1`), 'The conditions can be skipped');
-  await hub.js(`document.getElementById('obAgree').click(); ${forward}.click()`);
+  const buttons = (expected) => `return [...document.querySelectorAll('.ob-foot button')].map((b) => b.textContent + (b.disabled ? ' off' : '')).join() === '${expected}'`;
+  check(await hub.js(buttons('Manage preferences,Yes, accept')), 'The conditions can be skipped');
+  // Without storage, everything else works the same.
+  await hub.js(`document.querySelector('.ob-foot .btn-quiet').click()`);
+  check(await hub.js(buttons('Back,Save and accept')) && await hub.js(`return document.querySelector('#onboarding .switch').getAttribute('aria-checked') === 'true'`), 'The preferences');
+  await hub.picture('preferences');
+  await hub.js(`document.querySelector('#onboarding .switch').click(); ${forward}.click()`);
   await hub.until(`return document.querySelector('#onboarding form')`, 'Accepting the conditions');
+  check(await hub.js(`return (await jarVoice.state()).settings.shareRecordings === false`), 'Turning storage off');
   await hub.picture('setup-account');
   await hub.js(`const form = document.querySelector('#onboarding form');
     form.email.value = '${USER.email}'; form.password.value = '${USER.password}'; form.requestSubmit();`);
@@ -227,11 +233,11 @@ try {
     check(await hub.js(`return !(await jarVoice.state()).account`), 'Signing out');
     // Whoever signs in next, or updates from a version without the conditions, has to accept them.
     await hub.js(`await jarVoice.signIn(${JSON.stringify({ email: USER.email, password: USER.password })})`);
-    await hub.until(`return !document.getElementById('onboarding').hidden && document.getElementById('obAgree') && !document.querySelector('dialog[open]')`, 'Asking for the conditions');
+    await hub.until(`return !document.getElementById('onboarding').hidden && document.querySelector('.ob-foot .btn-quiet') && !document.querySelector('dialog[open]')`, 'Asking for the conditions');
     await sleep(300);
     await hub.picture('conditions');
-    await hub.js(`document.getElementById('obAgree').click(); document.querySelector('.ob-foot .btn-dark').click()`);
-    await hub.until(`return document.getElementById('onboarding').hidden && (await jarVoice.state()).settings.conditions?.version === 1`, 'Accepting the conditions later');
+    await hub.js(`document.querySelector('.ob-foot .btn-dark').click()`);
+    await hub.until(`return document.getElementById('onboarding').hidden && (await jarVoice.state()).settings.shareRecordings === true`, 'Accepting the conditions later');
     await hub.js(`await jarVoice.signOut()`);
   }
   await hub.js(`document.getElementById('settings')?.close(); await jarVoice.dictate({ action: 'scratchpad' })`);

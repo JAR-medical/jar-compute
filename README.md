@@ -7,7 +7,7 @@ No language model rewrites your words.
 Download the installer for your system from [GitHub Releases](https://github.com/JAR-medical/jar-compute/releases)
 and sign in with your J.A.R. Medical account, or paste an API key.
 
-> Recordings are sent to the J.A.R. Medical transcription service. It stores recordings made with the general model and their texts. Everybody has to accept that before the first dictation.
+> Recordings are sent to the J.A.R. Medical transcription service. It stores recordings made with the general model and their texts, unless the user turns that off. Everybody has to accept the conditions before the first dictation.
 > Don't dictate confidential information such as patient data. This is not a medical device.
 
 ## Dictation
@@ -38,9 +38,10 @@ be chosen without an update. They run on the public API (`api.jar-medical.tech`)
 words. If the chosen model is offline, the recording is kept and an error is shown. The app never uses another model instead, because each
 has its own price.
 
-Nobody can dictate before accepting the conditions, which say that recordings from the general model are stored with their texts. The app
-keeps the version and the time (`app/voice/conditions.mjs`; a higher number asks everybody again) and then sends `store=true`. The service
-stores nothing without that field, and never anything for the other models. Signing out clears the acceptance.
+Nobody can dictate before accepting the conditions. “Yes, accept” allows the service to store recordings from the general model with their
+texts; under “Manage preferences”, and later in Settings → Data and privacy, that can be turned off. The app keeps the version and the time
+(`app/voice/conditions.mjs`; a higher number asks everybody again) and sends the choice with every recording (`store=true` or `store=false`).
+The service stores nothing without `true`, and never anything for the other models. Signing out clears the acceptance.
 
 ## Notes
 

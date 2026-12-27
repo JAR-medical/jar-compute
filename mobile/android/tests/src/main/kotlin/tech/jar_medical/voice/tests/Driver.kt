@@ -207,7 +207,7 @@ class Driver : Instrumentation() {
         if (keep) { shell("am start -W -n tech.jar_medical.voice/.MainActivity"); return }
         val test = JSONObject().put("server", SERVER).put("voice", voice).put("files", JSONObject())
         if (!new) test.put("key", "jar_sk_" + "a".repeat(64)).getJSONObject("files").put("voice/voice.json",
-            """{"settings":{"onboarded":true,"conditions":{"version":1,"at":1},"languages":["en"]},"account":{"email":"demo@example.org","prefix":"jar_sk_aaa","source":"sign-in"}}""")
+            """{"settings":{"onboarded":true,"conditions":{"version":1,"at":1},"shareRecordings":true,"languages":["en"]},"account":{"email":"demo@example.org","prefix":"jar_sk_aaa","source":"sign-in"}}""")
         shell("am force-stop tech.jar_medical.voice")
         targetContext.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName("tech.jar_medical.voice", "tech.jar_medical.voice.MainActivity")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("JAR_TEST", test.toString()))

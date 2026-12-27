@@ -24,7 +24,7 @@ final class DictationTests: XCTestCase {
         var test: [String: Any] = ["server": "http://127.0.0.1:8898", "voice": true]
         if !new {
             test["key"] = "jar_sk_" + String(repeating: "a", count: 64)
-            test["files"] = ["voice/voice.json": #"{"settings":{"onboarded":true,"conditions":{"version":1,"at":1},"languages":["en"]},"account":{"email":"demo@example.org","prefix":"jar_sk_aaa","source":"sign-in"}}"#]
+            test["files"] = ["voice/voice.json": #"{"settings":{"onboarded":true,"conditions":{"version":1,"at":1},"shareRecordings":true,"languages":["en"]},"account":{"email":"demo@example.org","prefix":"jar_sk_aaa","source":"sign-in"}}"#]
         }
         test.merge(more) { $1 }
         app.launchEnvironment["JAR_TEST"] = String(decoding: try! JSONSerialization.data(withJSONObject: test), as: UTF8.self)
