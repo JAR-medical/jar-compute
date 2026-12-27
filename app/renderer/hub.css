@@ -521,6 +521,8 @@ form.block .input { max-width: 420px; }
 .ob-check strong { display: block; }
 .ob-check.ok { border-color: var(--ok-line); background: var(--ok-wash); }
 .ob-check.ok > .icon { color: var(--ok-ink); }
+.ob-agree { display: flex; gap: 10px; margin-top: 16px; cursor: pointer; }
+.ob-agree input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent-fill); }
 .big-keys { display: flex; justify-content: center; gap: 10px; }
 .big-keys kbd { min-width: 76px; height: 76px; font-size: 21px; border-radius: 14px; border-width: 1px 1px 4px; background: var(--control); border-color: var(--line-strong); color: var(--ink); transition: transform 0.08s, background 0.08s; }
 .big-keys + p { margin-top: 18px; text-align: center; }

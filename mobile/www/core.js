@@ -126,7 +126,7 @@
   var DEFAULT_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_cJxJTjEmeBrrjnh9lu7ABA_Ps0wzLYz";
   var JAR_MEDICAL_PORTAL_URL = "https://jar-medical.tech/corporate/";
   var DASHBOARD_URL = "https://dashboard.jar-medical.tech/";
-  var WEBSITES = { "": JAR_MEDICAL_PORTAL_URL, dashboard: DASHBOARD_URL, research: "https://research.jar-medical.tech/" };
+  var WEBSITES = { "": JAR_MEDICAL_PORTAL_URL, dashboard: DASHBOARD_URL, research: "https://research.jar-medical.tech/", terms: "https://jar-medical.tech/nutzungsbedingungen", privacy: "https://jar-medical.tech/datenschutz" };
   function portalUrl(section = "") {
     const clean2 = String(section || "").replace(/^#/, "");
     if (Object.hasOwn(WEBSITES, clean2)) return WEBSITES[clean2];
@@ -1291,6 +1291,10 @@ Notes
     return "other";
   }
 
+  // app/voice/conditions.mjs
+  var CONDITIONS = 1;
+  var accepted = (settings) => settings.conditions?.version === CONDITIONS;
+
   // app/voice/controller.mjs
   var TAP_MS = 280;
   var DOUBLE_TAP_MS = 420;
@@ -1298,6 +1302,7 @@ Notes
   var WARN_BEFORE_MS = 60 * 1e3;
   var UNDO_MS = 6e3;
   var WARM_DELAY_MS = 180;
+  var CONDITIONS_FIRST = "Open JAR Auris and accept the conditions first.";
   var SILENCE = 25e-4;
   var DictationController = class extends EventEmitter {
     constructor({ store, api, recorder, insert, getApp, signedIn = () => true, now = Date.now, maxRecordingMs = MAX_RECORDING_MS }) {
@@ -1345,8 +1350,8 @@ Notes
       const doubleTap = this.now() - this.lastTapAt < DOUBLE_TAP_MS;
       this.lastTapAt = -Infinity;
       clearTimeout(this.tapTimer);
-      if (!doubleTap && !this.signedIn()) {
-        this.tapTimer = setTimeout(() => this._signInFirst(), TAP_MS);
+      if (!doubleTap && !this._ready()) {
+        this.tapTimer = setTimeout(() => this._notReady(), TAP_MS);
         return void 0;
       }
       return this.begin(doubleTap ? "hands" : "hold");
@@ -1373,7 +1378,7 @@ Notes
     begin(mode) {
       if (this.rec) return;
       clearTimeout(this.tapTimer);
-      if (!this.signedIn()) return this._signInFirst();
+      if (!this._ready()) return this._notReady();
       this._dropCancelled();
       const rec = { id: crypto_default.randomUUID(), mode, startedAt: this.now(), timers: [] };
       this.rec = rec;
@@ -1400,8 +1405,12 @@ Notes
       }
       this._changed();
     }
-    _signInFirst() {
-      this._notice({ kind: "error", text: "Sign in to start dictating.", action: "account", sound: "error", ttl: 8e3 });
+    _ready() {
+      return this.signedIn() && accepted(this.store.settings);
+    }
+    _notReady() {
+      const [text, action] = this.signedIn() ? [CONDITIONS_FIRST, "conditions"] : ["Sign in to start dictating.", "account"];
+      this._notice({ kind: "error", text, action, sound: "error", ttl: 8e3 });
     }
     _microphoneFailed(err) {
       this._notice({ kind: "error", text: err.message || "The microphone could not be started.", action: "microphone", sound: "error", ttl: 8e3 });
@@ -1490,13 +1499,14 @@ Notes
     giveUp() {
       for (const request of this.requests) request.abort();
     }
-    /** Asks the service what was said. */
+    /** Asks the service what was said. It may store the recording, because the conditions say so. */
     async _request(wav, prompt, signal) {
       const { settings } = this.store;
+      if (!accepted(settings)) throw new Error(CONDITIONS_FIRST);
       if (isChosen(settings.model)) return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), signal });
       const allowed = settings.languages;
-      const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : "", keep: settings.shareRecordings, signal });
-      if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], keep: settings.shareRecordings, signal });
+      const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : "", keep: true, signal });
+      if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], keep: true, signal });
       return r;
     }
     _text(r, style, prompt, snippets) {
@@ -1578,6 +1588,10 @@ Notes
     }
     /** Sends a failed recording again. `insert` pastes the result at the cursor, otherwise it only updates History. */
     retry(id, { insert = false } = {}) {
+      if (!accepted(this.store.settings)) {
+        this._notReady();
+        return this.queue;
+      }
       const memory = this.unsaved?.entry.id === id ? this.unsaved : null;
       const entry = memory?.entry || this.store.find(id);
       const wav = memory?.wav || entry && this.store.readAudio(id);
@@ -1642,8 +1656,8 @@ Notes
     restoreClipboard: true,
     autoLearn: true,
     retention: "forever",
-    shareRecordings: false,
-    // whether the service may store recordings and texts, only ever switched on by the user
+    conditions: null,
+    // { version, at } once accepted, never part of a backup
     theme: "system",
     // computers, phones follow the system
     notesSort: "edited",
@@ -1730,6 +1744,8 @@ Notes
           if (Array.isArray(value)) s.languages = [...new Set(value.filter((v) => /^[a-z]{2,3}$/.test(v)))].slice(0, 12);
         } else if (key === "microphone") {
           s.microphone = value?.id ? { id: String(value.id).slice(0, 200), label: String(value.label || "").slice(0, 200) } : null;
+        } else if (key === "conditions") {
+          if (value === CONDITIONS) s.conditions = { version: value, at: this.now() };
         } else if (key === "styles") {
           for (const [cat, style] of Object.entries(value || {})) {
             if (cat in DEFAULT_SETTINGS.styles && STYLE_IDS.includes(style)) s.styles[cat] = style;
@@ -1743,6 +1759,8 @@ Notes
       return s;
     }
     setAccount(account) {
+      const before = this.data.account;
+      if (before?.source && before.email !== account?.email) this.settings.conditions = null;
       this.data.account = account;
       this._save();
     }

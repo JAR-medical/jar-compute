@@ -6,9 +6,9 @@ export const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_cJxJTjEmeBrrjnh9
 export const JAR_MEDICAL_PORTAL_URL = 'https://jar-medical.tech/corporate/';
 
 export const DASHBOARD_URL = 'https://dashboard.jar-medical.tech/';
-const WEBSITES = { '': JAR_MEDICAL_PORTAL_URL, dashboard: DASHBOARD_URL, research: 'https://research.jar-medical.tech/' };
+const WEBSITES = { '': JAR_MEDICAL_PORTAL_URL, dashboard: DASHBOARD_URL, research: 'https://research.jar-medical.tech/', terms: 'https://jar-medical.tech/nutzungsbedingungen', privacy: 'https://jar-medical.tech/datenschutz' };
 
-/** The websites the app may open: the account at 'signin', 'register' or 'forgot', the dashboard and one of its pages, and research. */
+/** The websites the app may open: the account at 'signin', 'register' or 'forgot', the dashboard and one of its pages, research, the terms of use and the privacy policy. */
 export function portalUrl(section = '') {
   const clean = String(section || '').replace(/^#/, '');
   if (Object.hasOwn(WEBSITES, clean)) return WEBSITES[clean];

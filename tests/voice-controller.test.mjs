@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { ApiError } from '../app/voice/api.mjs';
+import { CONDITIONS } from '../app/voice/conditions.mjs';
 import { DictationController, TAP_MS } from '../app/voice/controller.mjs';
 import { VoiceStore } from '../app/voice/store.mjs';
 
@@ -11,7 +12,7 @@ function setup(t, { replies = [], audio = {}, settings = {}, signedIn = true, ap
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jar-voice-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = new VoiceStore(dir);
-  store.updateSettings(settings);
+  store.updateSettings({ conditions: CONDITIONS, ...settings });
   const clock = { t: Date.now() };
   const calls = { api: [], warm: 0, inserted: [], recorder: [], notices: [] };
   const c = new DictationController({
@@ -258,17 +259,34 @@ test('language choice: one is sent, several re-check a wrong guess', async (t) =
   assert.equal(many.calls.inserted[0].text, 'Gut. ');
 });
 
-test('recordings are only shared once the user has switched it on', async (t) => {
-  const { store, c, calls, press } = setup(t, { settings: { languages: ['de', 'en'] }, replies: [{ text: 'Eins.', language: 'de' }, { text: 'Zwei.', language: 'fr' }, { text: 'Zwei.', language: 'de' }] });
-  press('ptt', 1000);
-  await c.queue;
-  store.updateSettings({ shareRecordings: 'true' }); // not a switch position
-  assert.equal(store.settings.shareRecordings, false);
-  store.updateSettings({ shareRecordings: true });
-  press('ptt', 1000);
-  await c.queue;
-  assert.deepEqual(calls.api.map((r) => r.keep), [false, true, true]);
-  assert.ok(!('shareRecordings' in (store.backup().settings || {})), 'a backup must not carry the consent to another device');
+test('nothing is recorded or sent before the conditions are accepted, then the service may store it', async (t) => {
+  const { store, c, calls, press } = setup(t, { settings: { conditions: null, languages: ['de', 'en'] }, replies: [{ text: 'Eins.', language: 'de' }, { text: 'Zwei.', language: 'fr' }, { text: 'Zwei.', language: 'de' }] });
+  for (const wrong of [true, 'yes', CONDITIONS + 1, { version: CONDITIONS }]) store.updateSettings({ conditions: wrong });
+  assert.equal(store.settings.conditions, null);
+  c.toggleHands();
+  c.handle({ ev: 'down', id: 'ptt' });
+  await new Promise((r) => setTimeout(r, TAP_MS + 60));
+  c.handle({ ev: 'up', id: 'ptt' });
+  store.record({ id: 'old', at: 1, ms: 1000, app: {}, category: 'other', status: 'failed', text: '', error: 'x' });
+  store.keepAudio('old', Buffer.from('RIFF'));
+  await c.retry('old');
+  await assert.rejects(c.transcribePiece(Buffer.from('RIFF'), 1000), /accept the conditions/);
+  assert.deepEqual(calls.notices.map((n) => n.action), Array(3).fill('conditions'));
+  assert.deepEqual([calls.recorder, calls.api], [[], []]);
+
+  store.updateSettings({ conditions: CONDITIONS });
+  for (let i = 0; i < 2; i++) { press('ptt', 1000); await c.queue; }
+  assert.deepEqual(calls.api.map((r) => r.keep), [true, true, true]);
+  assert.ok(!('conditions' in (store.backup().settings || {})), 'a backup must not carry the acceptance to another device');
+});
+
+test('the next account has to accept the conditions, too', (t) => {
+  const { store } = setup(t);
+  store.setAccount({ email: 'a@example.org', source: 'sign-in' });
+  store.setAccount({ email: 'a@example.org', source: 'sign-in', keyId: 'new' });
+  assert.equal(store.settings.conditions.version, CONDITIONS);
+  store.setAccount({ keyId: 'new' }); // signing out
+  assert.equal(new VoiceStore(store.dir).settings.conditions, null);
 });
 
 test('the chosen model is asked with its language, and the free minutes stay as they were', async (t) => {

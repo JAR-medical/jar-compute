@@ -266,6 +266,7 @@ export function createVoice({ rootDir, userDataDir, apiBaseUrl, access, getUpdat
     else if (action === 'cancel') controller.cancel();
     else if (action === 'undo') controller.undoCancel();
     else if (action === 'retry') controller.retry(id, { insert: true });
+    else if (action === 'conditions') showHub(); // it asks for them
     else if (action === 'account' || action === 'microphone') openSettings(action);
   });
 

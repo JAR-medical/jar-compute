@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { categorizeApp } from './apps.mjs';
+import { CONDITIONS } from './conditions.mjs';
 import { MODELS, MODEL_LANGUAGES } from './speech.mjs';
 import { STYLE_IDS } from './text.mjs';
 
@@ -34,7 +35,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   restoreClipboard: true,
   autoLearn: true,
   retention: 'forever',
-  shareRecordings: false, // whether the service may store recordings and texts, only ever switched on by the user
+  conditions: null, // { version, at } once accepted, never part of a backup
   theme: 'system', // computers, phones follow the system
   notesSort: 'edited',
   styles: { personal: 'formal', work: 'formal', email: 'formal', other: 'formal' },
@@ -120,6 +121,8 @@ export class VoiceStore {
         if (Array.isArray(value)) s.languages = [...new Set(value.filter((v) => /^[a-z]{2,3}$/.test(v)))].slice(0, 12);
       } else if (key === 'microphone') {
         s.microphone = value?.id ? { id: String(value.id).slice(0, 200), label: String(value.label || '').slice(0, 200) } : null;
+      } else if (key === 'conditions') {
+        if (value === CONDITIONS) s.conditions = { version: value, at: this.now() };
       } else if (key === 'styles') {
         for (const [cat, style] of Object.entries(value || {})) {
           if (cat in DEFAULT_SETTINGS.styles && STYLE_IDS.includes(style)) s.styles[cat] = style;
@@ -134,6 +137,9 @@ export class VoiceStore {
   }
 
   setAccount(account) {
+    // Whoever signs in next has to accept the conditions, too.
+    const before = this.data.account;
+    if (before?.source && before.email !== account?.email) this.settings.conditions = null;
     this.data.account = account;
     this._save();
   }

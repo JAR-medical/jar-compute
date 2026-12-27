@@ -3,7 +3,7 @@ import { Meter } from '../../app/renderer/audio.js';
 import { notes } from '../../app/renderer/pages.js';
 import { $, h, hideToast, icon, voice } from '../../app/renderer/ui.js';
 
-const ACTIONS = { undo: 'Undo', retry: 'Retry', account: 'Sign in', microphone: 'Microphone' };
+const ACTIONS = { undo: 'Undo', retry: 'Retry', account: 'Sign in', conditions: 'Open', microphone: 'Microphone' };
 let phase = 'idle';
 let startedAt = 0;
 let clock = 0;
@@ -46,7 +46,7 @@ function showNotice(notice, open) {
   const label = ACTIONS[notice.action];
   const act = () => {
     hideNotice();
-    if (notice.action === 'account' || notice.action === 'microphone') open(notice.action);
+    if (notice.action === 'account' || notice.action === 'conditions' || notice.action === 'microphone') open(notice.action);
     else void voice.dictate({ action: notice.action, id: notice.id });
   };
   $('notice').replaceChildren(h('span', {}, notice.text), label ? h('button', { type: 'button', class: 'btn', onclick: act }, label) : '',

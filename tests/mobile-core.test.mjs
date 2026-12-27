@@ -3,13 +3,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { CONDITIONS } from '../app/voice/conditions.mjs';
 import { bundle, outdated } from '../mobile/build.mjs';
 
 const { 'core.js': source } = await bundle();
 const KEY = `jar_sk_${'a'.repeat(64)}`;
 
 /** A phone made of maps. The core runs in an empty context, like JavaScriptCore on iOS, without any web functions. */
-function phone(t, { role = 'app', platform = 'ios', files = new Map(), key = KEY, replies = [{ text: 'Hello from the phone.' }], field = { before: '', after: '' }, app = null, slowStop = false } = {}) {
+function phone(t, { role = 'app', platform = 'ios', files = new Map(), key = KEY, replies = [{ text: 'Hello from the phone.' }], field = { before: '', after: '' }, app = null, slowStop = false, accepted = true } = {}) {
+  if (accepted) {
+    const saved = JSON.parse(files.get('voice/voice.json') || '{}');
+    files.set('voice/voice.json', JSON.stringify({ ...saved, settings: { conditions: { version: CONDITIONS, at: 1 }, ...saved.settings } }));
+  }
   const timers = new Set();
   const seen = { http: [], inserted: [], copied: [], notices: [], pages: [], states: [] };
   const world = { files, key, seen, field, replies, audio: { durationMs: 2000, peak: 0.2 }, recording: null };
@@ -98,7 +103,7 @@ test('a dictation is uploaded from its file, inserted, kept in the history and t
   assert.equal(req.headers.Authorization, `Bearer ${KEY}`);
   assert.equal(req.headers['User-Agent'], 'JAR-Auris/9.9.9');
   assert.equal(req.audio, 'RIFF');
-  assert.deepEqual(req.parts.filter((x) => !x.path).map((x) => [x.name, x.value]), [['response_format', 'verbose_json'], ['temperature', '0'], ['store', 'false'], ['language', 'de'], ['prompt', 'TriARge']]);
+  assert.deepEqual(req.parts.filter((x) => !x.path).map((x) => [x.name, x.value]), [['response_format', 'verbose_json'], ['temperature', '0'], ['store', 'true'], ['language', 'de'], ['prompt', 'TriARge']]);
   assert.deepEqual(p.seen.inserted, [{ text: ' Hello from the phone.', pressEnter: false }]);
   const { items: [entry] } = await p.page('history');
   assert.deepEqual([entry.text, entry.app.name, entry.category, entry.words], ['Hello from the phone.', 'Gmail', 'email', 4]);
@@ -277,4 +282,17 @@ test('the phone apps have the version of the desktop app and current pages', asy
   const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.match(fs.readFileSync(new URL('../mobile/ios/Support/Config.xcconfig', import.meta.url), 'utf8'), new RegExp(`^MARKETING_VERSION = ${version}$`, 'm'));
   assert.deepEqual(await outdated(), [], 'Run "npm run build:mobile"');
+});
+
+test('app and keyboard record nothing before the conditions are accepted', async (t) => {
+  for (const role of ['app', 'keyboard']) {
+    const p = phone(t, { role, accepted: false });
+    p.run('dictate', { action: 'toggle' });
+    await p.until(() => p.seen.notices.length);
+    assert.deepEqual([p.seen.notices[0].action, p.recording, p.seen.http], ['conditions', null, []]);
+  }
+  const p = phone(t, { accepted: false });
+  await p.page('settings', { conditions: CONDITIONS });
+  await p.dictate();
+  assert.equal(p.seen.http.length, 1);
 });

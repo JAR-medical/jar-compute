@@ -1,5 +1,6 @@
 /** The app on phones: the shared pages with tabs, one settings page, setup and the dictation button. */
 import './bridge.js';
+import { accepted } from '../../app/voice/conditions.mjs';
 import { dashboard, dictionary, home, insights, notes, setUpPages, snippets, style, updatePages } from '../../app/renderer/pages.js';
 import { accountSettings, chooseLanguages, group, languageSummary, modelSetting, privacySettings, save, setting, switchFor, textSettings, versionName } from '../../app/renderer/settings-parts.js';
 import { $, h, icon, iconButton, voice } from '../../app/renderer/ui.js';
@@ -111,10 +112,17 @@ function go(name, back = false) {
   if (changed) $('sheet').scrollTop = 0;
 }
 
+/** Whoever is signed in but hasn't accepted the conditions sees nothing else. */
+function askForConditions() {
+  if (!state.settings.onboarded || !state.account || accepted(state.settings) || !$('setup').hidden) return;
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  startSetup(state, () => go('home'), 'conditions');
+}
+
 function setState(next) {
   state = next;
   updatePages(state);
-  if (current) go(current);
+  if (current) { go(current); askForConditions(); }
 }
 
 /** Android's back button. False if there is nowhere to go back to. */
@@ -152,7 +160,7 @@ async function start() {
   fit();
   go('home');
   draw(state.dictation);
-  if (!state.settings.onboarded) startSetup(state, () => go('home'));
+  if (!state.settings.onboarded) startSetup(state, () => go('home')); else askForConditions();
 
   voice.on('state', setState);
   voice.on('history-changed', () => home.load());

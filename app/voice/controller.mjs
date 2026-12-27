@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import EventEmitter from 'node:events';
 import { categorizeApp } from './apps.mjs';
+import { accepted } from './conditions.mjs';
 import { isChosen, modelLanguage } from './speech.mjs';
 import { buildPrompt, isUnspaced, processTranscript } from './text.mjs';
 
@@ -10,6 +11,7 @@ export const MAX_RECORDING_MS = 10 * 60 * 1000; // stays below the server's 32 M
 const WARN_BEFORE_MS = 60 * 1000;
 const UNDO_MS = 6000;
 const WARM_DELAY_MS = 180; // skip short taps and other shortcuts (e.g. Fn+Arrow)
+const CONDITIONS_FIRST = 'Open JAR Auris and accept the conditions first.';
 const SILENCE = 0.0025; // loudest 32 ms window, full scale = 1
 
 /**
@@ -72,8 +74,8 @@ export class DictationController extends EventEmitter {
     const doubleTap = this.now() - this.lastTapAt < DOUBLE_TAP_MS;
     this.lastTapAt = -Infinity;
     clearTimeout(this.tapTimer);
-    if (!doubleTap && !this.signedIn()) {
-      this.tapTimer = setTimeout(() => this._signInFirst(), TAP_MS); // other shortcuts with this key stay quiet
+    if (!doubleTap && !this._ready()) {
+      this.tapTimer = setTimeout(() => this._notReady(), TAP_MS); // other shortcuts with this key stay quiet
       return undefined;
     }
     return this.begin(doubleTap ? 'hands' : 'hold');
@@ -104,7 +106,7 @@ export class DictationController extends EventEmitter {
   begin(mode) {
     if (this.rec) return;
     clearTimeout(this.tapTimer);
-    if (!this.signedIn()) return this._signInFirst();
+    if (!this._ready()) return this._notReady();
     this._dropCancelled();
     const rec = { id: crypto.randomUUID(), mode, startedAt: this.now(), timers: [] };
     this.rec = rec;
@@ -126,7 +128,11 @@ export class DictationController extends EventEmitter {
     this._changed();
   }
 
-  _signInFirst() { this._notice({ kind: 'error', text: 'Sign in to start dictating.', action: 'account', sound: 'error', ttl: 8000 }); }
+  _ready() { return this.signedIn() && accepted(this.store.settings); }
+  _notReady() {
+    const [text, action] = this.signedIn() ? [CONDITIONS_FIRST, 'conditions'] : ['Sign in to start dictating.', 'account'];
+    this._notice({ kind: 'error', text, action, sound: 'error', ttl: 8000 });
+  }
 
   _microphoneFailed(err) {
     this._notice({ kind: 'error', text: err.message || 'The microphone could not be started.', action: 'microphone', sound: 'error', ttl: 8000 });
@@ -222,14 +228,15 @@ export class DictationController extends EventEmitter {
   /** Stops waiting for transcriptions. The recordings stay in History, so they can be sent again. */
   giveUp() { for (const request of this.requests) request.abort(); }
 
-  /** Asks the service what was said. */
+  /** Asks the service what was said. It may store the recording, because the conditions say so. */
   async _request(wav, prompt, signal) {
     const { settings } = this.store;
+    if (!accepted(settings)) throw new Error(CONDITIONS_FIRST);
     if (isChosen(settings.model)) return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), signal });
     const allowed = settings.languages;
-    const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : '', keep: settings.shareRecordings, signal });
+    const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : '', keep: true, signal });
     // The model guessed a language the user doesn't speak. Ask again with their first choice.
-    if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], keep: settings.shareRecordings, signal });
+    if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], keep: true, signal });
     return r;
   }
 
@@ -314,6 +321,7 @@ export class DictationController extends EventEmitter {
 
   /** Sends a failed recording again. `insert` pastes the result at the cursor, otherwise it only updates History. */
   retry(id, { insert = false } = {}) {
+    if (!accepted(this.store.settings)) { this._notReady(); return this.queue; }
     const memory = this.unsaved?.entry.id === id ? this.unsaved : null;
     const entry = memory?.entry || this.store.find(id);
     const wav = memory?.wav || (entry && this.store.readAudio(id));

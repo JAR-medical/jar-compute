@@ -90,7 +90,7 @@ function hideToast() {
   layout();
 }
 
-const ACTIONS = { undo: 'Undo', retry: 'Retry', account: 'Sign in', microphone: 'Microphone' };
+const ACTIONS = { undo: 'Undo', retry: 'Retry', account: 'Sign in', conditions: 'Open', microphone: 'Microphone' };
 window.dictationBar.onNotice((n) => {
   notice = n;
   const text = $('toastText');

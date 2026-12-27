@@ -1,15 +1,24 @@
-/** First start: account, permissions, microphone, shortcut, languages, first dictation. */
-import { chooseLanguages, languageSummary, signInForm } from './settings-parts.js';
+/** First start: conditions, account, permissions, microphone, shortcut, languages, first dictation. */
+import { accepted } from '../voice/conditions.mjs';
+import { chooseLanguages, conditionsStep, languageSummary, signInForm } from './settings-parts.js';
 import { changeShortcut, desktopShortcuts, fnNotice, microphonePicker } from './settings.js';
 import { $, h, icon, keycaps, toggle, voice } from './ui.js';
 
 let state = null;
+let steps = [];
 let step = 0;
 let cleanup = () => {};
 let heard = false;
 let launchAtLogin = true;
 
-const next = () => { step++; draw(); };
+/** Moves on, after the last step to the app. A step can refuse with `leave`. */
+async function next() {
+  const { leave } = steps[step];
+  if (leave && !await leave()) return;
+  if (step === steps.length - 1) return void finish();
+  step++;
+  draw();
+}
 const card = (...content) => h('div', { class: 'ob-card' }, content);
 const demoPill = () => {
   const pill = h('div', { class: 'demo-pill', 'aria-hidden': 'true' }, [5, 11, 17, 9, 20, 14, 7, 12, 6].map((n) => { const i = h('i'); i.style.height = `${n}px`; return i; }));
@@ -27,7 +36,7 @@ const STEPS = [
     body: () => [h('h1', {}, 'Write with your voice, in every app'),
       h('p', { class: 'soft' }, 'Hold a key, speak, let go. JAR Auris types what you said wherever your cursor is.'),
       state.account ? h('div', { class: 'ob-check ok' }, icon('check', 22), h('div', {}, h('strong', {}, 'You are signed in'), h('span', { class: 'soft small' }, state.account.email || 'with an API key'))) : signInForm(next),
-      h('div', { class: 'privacy' }, icon('lock', 18), h('span', {}, 'Your recordings go to the J.A.R. Medical transcription service over an encrypted connection. They are not kept there unless you allow it in Settings, Data and privacy. Don’t dictate confidential information such as patient data.'))],
+      h('div', { class: 'privacy' }, icon('lock', 18), h('span', {}, 'Your recordings go to the J.A.R. Medical transcription service over an encrypted connection, under the conditions you accepted. Don’t dictate confidential information such as patient data.'))],
     side: () => card(h('div', { class: 'bubble' }, 'Can you send me the plan for tomorrow?'), h('div', { class: 'bubble' }, h('strong', {}, 'Sure, it’s attached. We start at nine in front of the main entrance.')), demoPill()),
     skip: () => !state.account && 'Set up later' },
 
@@ -99,17 +108,17 @@ const STEPS = [
 ];
 
 function footer() {
-  const last = step === STEPS.length - 1;
-  const current = STEPS[step];
+  const last = step === steps.length - 1;
+  const current = steps[step];
   const ready = current.ready?.() ?? true;
   const skip = current.skip?.();
-  const needsAccount = step === 0 && !state.account;
+  const needsAccount = current.name === 'Account' && !state.account;
   $('obFoot').replaceChildren(
     step ? h('button', { type: 'button', class: 'btn btn-text', onclick: () => { step--; draw(); } }, 'Back') : h('span'),
     h('div', { class: 'row' },
       !ready && skip && h('button', { type: 'button', class: 'btn btn-text', onclick: next }, skip),
       needsAccount ? h('button', { type: 'button', class: 'btn btn-text', onclick: next }, skip)
-        : h('button', { type: 'button', class: 'btn btn-dark', disabled: !ready, onclick: last ? finish : next }, last ? 'Finish' : 'Continue')));
+        : h('button', { type: 'button', class: 'btn btn-dark', disabled: !ready, onclick: next }, last && !current.leave ? 'Finish' : 'Continue')));
 }
 
 function draw() {
@@ -117,25 +126,30 @@ function draw() {
   cleanup = () => {};
   $('onboarding').replaceChildren(
     h('div', { class: 'ob-main' },
-      h('div', { class: 'ob-steps' }, STEPS.map((s, i) => h('span', { class: i <= step ? 'done' : '' }, s.name))),
-      h('div', { class: 'ob-body' }, STEPS[step].body()),
+      h('div', { class: 'ob-steps' }, steps.map((s, i) => h('span', { class: i <= step ? 'done' : '' }, s.name))),
+      h('div', { class: 'ob-body' }, steps[step].body()),
       h('div', { class: 'ob-foot', id: 'obFoot' })),
-    h('div', { class: 'ob-side', id: 'obSide' }, STEPS[step].side()));
+    h('div', { class: 'ob-side', id: 'obSide' }, steps[step].side()));
   footer();
   $('obTry')?.focus();
 }
 
+let onlyConditions = false;
 let offState = () => {};
 async function finish() {
   cleanup();
   offState();
-  await voice.settings({ onboarded: true, launchAtLogin });
+  if (!onlyConditions) await voice.settings({ onboarded: true, launchAtLogin });
   $('onboarding').hidden = true;
   $('onboarding').replaceChildren();
 }
 
-export function startOnboarding(from) {
+/** `only` asks somebody who already uses the app for nothing but the conditions. */
+export function startOnboarding(from, { only = false } = {}) {
   state = from;
+  onlyConditions = only;
+  const conditions = { ...conditionsStep(footer), side: () => card(h('h2', {}, 'Why we store them'), h('p', { class: 'soft' }, 'Real recordings show us which words the recognition gets wrong. That is how it gets better.')) };
+  steps = only ? [conditions] : accepted(from.settings) ? STEPS : [conditions, ...STEPS];
   step = 0;
   if (from.settings.onboarded) launchAtLogin = from.settings.launchAtLogin;
   $('onboarding').hidden = false;
@@ -146,7 +160,7 @@ export function startOnboarding(from) {
     state = now;
     // The microphone and practice steps hold live input, so they only refresh their buttons.
     if (!changed) return;
-    if (['Microphone', 'Try it'].includes(STEPS[step].name)) footer(); else draw();
+    if (['Microphone', 'Try it'].includes(steps[step].name)) footer(); else draw();
   });
   draw();
 }

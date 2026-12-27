@@ -1,4 +1,5 @@
 /** Main window on computers: sidebar, shortcuts, permissions and help around the shared pages. */
+import { accepted } from '../voice/conditions.mjs';
 import { startOnboarding } from './onboarding.js';
 import { dashboard, dictionary, home, insights, notes, pageHead, setUpPages, snippets, style, updatePages } from './pages.js';
 import { desktopShortcuts, openSettings, updateSettings } from './settings.js';
@@ -76,7 +77,7 @@ const help = {
       faq('A dictation failed', 'The recording stays on this computer. Open Home and press Retry.'),
       faq('Can I turn a recording into text?', 'Yes. Open Notes and drop the file there, or choose “Transcribe a recording” in the menu next to “New note”. Long recordings are sent in parts.'),
       faq('How do I move to another computer?', 'Settings, Data and privacy, Backup. The file contains your notes, dictionary, snippets and history. Restore it on the other computer, then sign in there.'),
-      faq('Where does my voice go?', 'Recordings are sent encrypted to the J.A.R. Medical transcription service. It keeps neither the audio nor the text, unless you allow that in Settings, Data and privacy. No language model rewrites your words. Don’t dictate confidential information such as patient data.')].filter(Boolean));
+      faq('Where does my voice go?', 'Recordings are sent encrypted to the J.A.R. Medical transcription service. J.A.R. Medical stores recordings from the general model with their texts to improve it, as the conditions say. Nothing sent to JAR hypo or JAR hyper is stored. No language model rewrites your words. Don’t dictate confidential information such as patient data.')].filter(Boolean));
   },
 };
 
@@ -125,18 +126,25 @@ function syncAccess() {
   $('nav').append(open);
 }
 
+/** Whoever is signed in but hasn't accepted the conditions sees nothing else. */
+function askForConditions() {
+  if (!state.settings.onboarded || !state.account || accepted(state.settings) || !$('onboarding').hidden) return;
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  startOnboarding(state, { only: true });
+}
+
 function setState(next) {
   state = next;
   updatePages(state);
   syncAccess();
   updateSettings(state);
-  if (current) PAGES[current][1].update();
+  if (current) { PAGES[current][1].update(); askForConditions(); }
 }
 
 voice.on('state', setState);
 voice.on('history-changed', () => home.load());
 voice.on('open', ({ settings, page, note }) => {
-  if (!state?.settings.onboarded) return;
+  if (!state?.settings.onboarded || !$('onboarding').hidden) return;
   if (page) { $('settings')?.close(); go(page); }
   if (note) void notes.view.create();
   if (settings) openSettings(state, settings === 'microphone' ? 'general' : settings);
@@ -163,4 +171,4 @@ buildNav();
 $('app').hidden = false;
 go(window.location.hash.slice(1) || 'home');
 void voice.refresh();
-if (!state.settings.onboarded) startOnboarding(state);
+if (!state.settings.onboarded) startOnboarding(state); else askForConditions();

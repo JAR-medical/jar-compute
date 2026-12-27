@@ -31,6 +31,10 @@
     }
   };
 
+  // app/voice/conditions.mjs
+  var CONDITIONS = 1;
+  var accepted = (settings2) => settings2.conditions?.version === CONDITIONS;
+
   // app/voice/speech.mjs
   var MODELS = [
     { id: "general", name: "General model", text: "Your included minutes first, then your credits. Understands many languages." },
@@ -569,8 +573,8 @@ ${bullet ? "•" : "☐"} `;
           const step2 = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
           if (!step2) return;
           e.preventDefault();
-          const at = [...bars.children].indexOf(document.activeElement);
-          bars.children[at < 0 ? points.length - 1 : Math.max(0, Math.min(points.length - 1, at + step2))].focus();
+          const at2 = [...bars.children].indexOf(document.activeElement);
+          bars.children[at2 < 0 ? points.length - 1 : Math.max(0, Math.min(points.length - 1, at2 + step2))].focus();
         }
       },
       [0, 0.5, 1].map((f) => {
@@ -839,6 +843,32 @@ ${bullet ? "•" : "☐"} `;
       ...more
     ];
   }
+  var website = (page, label) => h("button", { type: "button", class: "btn btn-text", onclick: () => window.jarCompute.openPortal(page) }, label);
+  function conditionsStep(changed) {
+    let agreed = false;
+    const line = (name, title, text) => h("div", { class: "ob-check" }, icon(name, 22), h("div", {}, h("strong", {}, title), h("span", { class: "soft small" }, text)));
+    return {
+      name: "Conditions",
+      ready: () => agreed,
+      leave: () => save({ conditions: CONDITIONS }),
+      body: () => [
+        h("h1", {}, "Before you dictate"),
+        line("lock", "Your recordings are stored", "J.A.R. Medical keeps recordings from the general model with their texts, your dictionary words, your name and your email address to improve the recognition. The team can listen to them. Nothing sent to JAR hypo or JAR hyper is stored."),
+        line("alert", "Nothing confidential", "Don’t dictate patient data or anything else that is confidential. JAR Auris is not a medical device. Only record other people if they agree."),
+        h(
+          "label",
+          { class: "ob-agree" },
+          h("input", { type: "checkbox", id: "obAgree", checked: agreed, onchange: (e) => {
+            agreed = e.target.checked;
+            changed();
+          } }),
+          h("span", {}, "I accept the terms of use and these conditions, and I have read the privacy policy.")
+        ),
+        h("div", { class: "row" }, website("terms", "Terms of use"), website("privacy", "Privacy policy")),
+        h("p", { class: "soft small" }, "You can object to the storage at any time and have your recordings deleted: kontakt@jar-medical.tech")
+      ]
+    };
+  }
   async function changeRetention(from, select) {
     const value = select.value;
     if (value !== "forever" && !await confirmDialog({
@@ -895,8 +925,8 @@ ${bullet ? "•" : "☐"} `;
         } }, "Delete…"))
       ),
       h("h4", {}, "What is sent"),
-      group(switchFor(from, "shareRecordings", "Help improve the recognition", "Lets J.A.R. Medical store your recordings from the general model and their texts to improve it. Only switch this on if everybody you record agrees. Recordings sent while it is off are not stored.")),
-      h("p", { class: "soft" }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. It turns them into text and keeps neither, unless you switched that on.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ""}`),
+      group(setting("Conditions", accepted(from.settings) ? `Accepted on ${new Date(from.settings.conditions.at).toLocaleDateString("en-US", { dateStyle: "medium" })}` : "Not accepted yet", website("terms", "Terms of use"), website("privacy", "Privacy policy"))),
+      h("p", { class: "soft" }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. J.A.R. Medical stores the recordings from the general model with their texts to improve it. Nothing sent to JAR hypo or JAR hyper is stored. To object or to have recordings deleted, write to kontakt@jar-medical.tech.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ""}`),
       h("p", { class: "soft footnote" }, "Don’t dictate confidential information such as patient data.")
     ];
   }
@@ -917,7 +947,7 @@ ${bullet ? "•" : "☐"} `;
   };
   var longDay = (v) => new Date(v).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
   var shortDay = (v) => new Date(v).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-  var website = (page, label) => h("button", { type: "button", class: "btn btn-text", onclick: () => window.jarCompute.openPortal(page) }, label, icon("external", 14));
+  var website2 = (page, label) => h("button", { type: "button", class: "btn btn-text", onclick: () => window.jarCompute.openPortal(page) }, label, icon("external", 14));
   function createDashboard(root, shell2) {
     let tab = "overview";
     let days = 30;
@@ -1079,7 +1109,7 @@ ${bullet ? "•" : "☐"} `;
         ),
         bySource.size > 1 && block("Where they come from", "", ranked([...bySource], { format: (s) => `${minutes(s)} min`, most: 8 })),
         h("p", { class: "muted small footnote" }, local ? "The dictations are those of this device. " : "", "Only numbers are stored for this, no recordings and no texts. Days are counted in UTC."),
-        h("div", { class: "links" }, website("playground", "Playground"), website("docs", "API documentation"), website("support", "Help"))
+        h("div", { class: "links" }, website2("playground", "Playground"), website2("docs", "API documentation"), website2("support", "Help"))
       ];
     }
     function keys() {
@@ -1109,7 +1139,7 @@ ${bullet ? "•" : "☐"} `;
         active.length ? h("div", { class: "card keys-list" }, active.map(row)) : h("div", { class: "empty" }, h("strong", {}, "No API keys yet"), "Create one for your own application."),
         old.length > 0 && h("details", { class: "more" }, h("summary", {}, `Revoked keys (${old.length})`), h("div", { class: "card keys-list" }, old.slice(0, 50).map(row))),
         h("p", { class: "muted small footnote" }, "With a key, your own application can use the J.A.R. transcription service. Keep it secret, like a password."),
-        h("div", { class: "links" }, website("docs", "API documentation"))
+        h("div", { class: "links" }, website2("docs", "API documentation"))
       ];
     }
     function create() {
@@ -1203,9 +1233,9 @@ ${bullet ? "•" : "☐"} `;
           "section",
           { class: "block" },
           h("div", { class: "block-head" }, h("h2", {}, "More with this account")),
-          h("div", { class: "line" }, h("div", {}, h("strong", {}, "Courses and demos"), h("small", {}, data.courses ? `${plural(data.courses, "course")} unlocked` : "Training for partner organisations")), website("", "Open")),
-          h("div", { class: "line" }, h("div", {}, h("strong", {}, "Research"), h("small", {}, "Research projects and their material")), website("research", "Open")),
-          h("div", { class: "line" }, h("div", {}, h("strong", {}, "Password, sign-in methods, deleting the account"), h("small", {}, "You can change these on the website.")), website("dashboard", "Open"))
+          h("div", { class: "line" }, h("div", {}, h("strong", {}, "Courses and demos"), h("small", {}, data.courses ? `${plural(data.courses, "course")} unlocked` : "Training for partner organisations")), website2("", "Open")),
+          h("div", { class: "line" }, h("div", {}, h("strong", {}, "Research"), h("small", {}, "Research projects and their material")), website2("research", "Open")),
+          h("div", { class: "line" }, h("div", {}, h("strong", {}, "Password, sign-in methods, deleting the account"), h("small", {}, "You can change these on the website.")), website2("dashboard", "Open"))
         )
       ];
     }
@@ -1339,12 +1369,12 @@ ${bullet ? "•" : "☐"} `;
   var bare = (line) => line.replace(FENCE, "").trim();
   var oneLine = (text, max) => text.replace(/\s+/g, " ").trim().slice(0, max);
   function firstLine(text) {
-    for (let at = 0; at < text.length; ) {
-      const end = text.indexOf("\n", at);
-      const line = bare(text.slice(at, end < 0 ? text.length : Math.min(end, at + 2e3)));
+    for (let at2 = 0; at2 < text.length; ) {
+      const end = text.indexOf("\n", at2);
+      const line = bare(text.slice(at2, end < 0 ? text.length : Math.min(end, at2 + 2e3)));
       if (line) return { line, rest: end < 0 ? text.length : end + 1 };
       if (end < 0) break;
-      at = end + 1;
+      at2 = end + 1;
     }
     return { line: "", rest: text.length };
   }
@@ -1366,26 +1396,26 @@ ${text}`.toLowerCase();
     const order = by === "title" ? (a, b) => noteTitle(a).localeCompare(noteTitle(b), void 0, { numeric: true, sensitivity: "base" }) : by === "created" ? (a, b) => (b.created ?? b.at) - (a.created ?? a.at) : (a, b) => b.at - a.at;
     return [...notes2].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || order(a, b));
   }
-  var lineAt = (value, at) => {
-    const from = value.lastIndexOf("\n", at - 1) + 1;
-    const end = value.indexOf("\n", at);
+  var lineAt = (value, at2) => {
+    const from = value.lastIndexOf("\n", at2 - 1) + 1;
+    const end = value.indexOf("\n", at2);
     return { from, to: end < 0 ? value.length : end };
   };
   var edit = (from, to, insert, start2 = from + insert.length, end = start2) => ({ from, to, insert, start: start2, end });
-  function enterInList(value, at) {
-    const { from, to } = lineAt(value, at);
+  function enterInList(value, at2) {
+    const { from, to } = lineAt(value, at2);
     const line = value.slice(from, to);
     const m = MARK.exec(line) || MARK.exec(`${line} `);
-    if (!m || at < from + Math.min(m[0].length, line.length)) return null;
+    if (!m || at2 < from + Math.min(m[0].length, line.length)) return null;
     if (!line.slice(m[0].length).trim()) return edit(from, to, "");
     const next2 = m[3] ? `${Number(m[3]) + 1}.` : m[2] === DONE ? TODO : m[2];
-    return edit(at, at, `
+    return edit(at2, at2, `
 ${m[1]}${next2} `);
   }
-  function typedList(value, at) {
-    const { from } = lineAt(value, at);
-    const m = /^([ \t]*)(?:([-*])|\[ ?\]) $/.exec(value.slice(from, at));
-    return m && edit(from, at, `${m[1]}${m[2] ? BULLET : TODO} `);
+  function typedList(value, at2) {
+    const { from } = lineAt(value, at2);
+    const m = /^([ \t]*)(?:([-*])|\[ ?\]) $/.exec(value.slice(from, at2));
+    return m && edit(from, at2, `${m[1]}${m[2] ? BULLET : TODO} `);
   }
   function toggleList(value, start2, end, mark) {
     const from = lineAt(value, start2).from;
@@ -1407,12 +1437,12 @@ ${m[1]}${next2} `);
     if (start2 === end) return edit(from, to, next2, Math.max(from, start2 + next2.length - (to - from)));
     return edit(from, to, next2, from, from + next2.length);
   }
-  function toggleCheck(value, at) {
-    const { from, to } = lineAt(value, at);
+  function toggleCheck(value, at2) {
+    const { from, to } = lineAt(value, at2);
     const m = MARK.exec(`${value.slice(from, to)} `);
     if (!m || m[2] !== TODO && m[2] !== DONE) return null;
     const box = from + m[1].length;
-    if (at < box || at > box + 1) return null;
+    if (at2 < box || at2 > box + 1) return null;
     return edit(box, box + 1, m[2] === TODO ? DONE : TODO, Math.min(to, box + 2));
   }
   function countTodos(text) {
@@ -1466,8 +1496,8 @@ Notes
   function toWav(blocks) {
     const samples = blocks.reduce((n, b) => n + b.length, 0);
     const wav = new DataView(new ArrayBuffer(44 + samples * 2));
-    const ascii = (at2, s) => {
-      for (let i = 0; i < s.length; i++) wav.setUint8(at2 + i, s.charCodeAt(i));
+    const ascii = (at3, s) => {
+      for (let i = 0; i < s.length; i++) wav.setUint8(at3 + i, s.charCodeAt(i));
     };
     ascii(0, "RIFF");
     wav.setUint32(4, 36 + samples * 2, true);
@@ -1481,11 +1511,11 @@ Notes
     wav.setUint16(34, 16, true);
     ascii(36, "data");
     wav.setUint32(40, samples * 2, true);
-    let at = 44;
+    let at2 = 44;
     for (const block2 of blocks) {
-      for (let i = 0; i < block2.length; i++, at += 2) {
+      for (let i = 0; i < block2.length; i++, at2 += 2) {
         const v = Math.max(-1, Math.min(1, block2[i]));
-        wav.setInt16(at, v < 0 ? v * 32768 : v * 32767, true);
+        wav.setInt16(at2, v < 0 ? v * 32768 : v * 32767, true);
       }
     }
     return new Uint8Array(wav.buffer);
@@ -1528,9 +1558,9 @@ Notes
   var MAX_MINUTES = 180;
   var MAX_BYTES = 400 * 1024 * 1024;
   function cuts(samples, { piece = PIECE, search = SEARCH, window: window2 = WINDOW } = {}) {
-    const at = [0];
-    while (samples.length - at.at(-1) > piece) {
-      const end = at.at(-1) + piece;
+    const at2 = [0];
+    while (samples.length - at2.at(-1) > piece) {
+      const end = at2.at(-1) + piece;
       let best = end, least = Infinity;
       for (let from = end - search; from + window2 <= end; from += window2 / 2 | 0) {
         let sum = 0;
@@ -1540,9 +1570,9 @@ Notes
           best = from + (window2 >> 1);
         }
       }
-      at.push(best);
+      at2.push(best);
     }
-    return [...at, samples.length];
+    return [...at2, samples.length];
   }
   async function decode(file) {
     if (file.size > MAX_BYTES) throw new Error("This file is too large. Recordings of up to 400 MB work.");
@@ -1570,12 +1600,12 @@ Notes
       text: `The recording is ${plural(minutes2, "minute")} long, and you have ${plural(left, "included minute")} left. After that, your credits are used. Without credits, the text stops there.`,
       confirm: "Start anyway"
     })) return false;
-    const at = cuts(samples);
+    const at2 = cuts(samples);
     let found = false;
-    for (let i = 0; i < at.length - 1; i++) {
+    for (let i = 0; i < at2.length - 1; i++) {
       if (signal.aborted) throw new Error("Stopped.");
-      onProgress(i, at.length - 1);
-      const piece = samples.subarray(at[i], at[i + 1]);
+      onProgress(i, at2.length - 1);
+      const piece = samples.subarray(at2[i], at2[i + 1]);
       if (piece.length < RATE / 5) continue;
       const r = await voice.transcribe({ wav: toWav([piece]), ms: Math.round(piece.length / RATE * 1e3) });
       if (!r.ok) throw new Error(r.error);
@@ -1584,7 +1614,7 @@ Notes
         await onText(r.value);
       }
     }
-    onProgress(at.length - 1, at.length - 1);
+    onProgress(at2.length - 1, at2.length - 1);
     if (!found) throw new Error("No speech was found in this recording.");
     return true;
   }
@@ -1731,10 +1761,10 @@ Notes
       area.scrollTop = 0;
       if (!focus || area.readOnly) return;
       const word = q.trim().toLowerCase().split(/\s+/)[0];
-      const at = word ? area.value.toLowerCase().indexOf(word) : -1;
+      const at2 = word ? area.value.toLowerCase().indexOf(word) : -1;
       area.focus();
-      if (at >= 0) {
-        area.setSelectionRange(at, at + word.length);
+      if (at2 >= 0) {
+        area.setSelectionRange(at2, at2 + word.length);
         area.blur();
         area.focus();
       }
@@ -1743,8 +1773,8 @@ Notes
       if (!note) return;
       title.value = note.title;
       area.value = note.text;
-      const at = note.text.search(/(?<=[☐•] )(?=\n|$)/u);
-      area.setSelectionRange(at < 0 ? 0 : at, at < 0 ? 0 : at);
+      const at2 = note.text.search(/(?<=[☐•] )(?=\n|$)/u);
+      area.setSelectionRange(at2 < 0 ? 0 : at2, at2 < 0 ? 0 : at2);
       void save2();
       draw2();
     });
@@ -1753,8 +1783,8 @@ Notes
     }
     async function close() {
       const list2 = shown();
-      const at = list2.findIndex((n) => n.id === id);
-      const next2 = list2[at + 1] || list2[at - 1];
+      const at2 = list2.findIndex((n) => n.id === id);
+      const next2 = list2[at2 + 1] || list2[at2 - 1];
       if (phone) {
         fill(null);
         show("list");
@@ -1939,10 +1969,10 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
     const items2 = h("div", { class: "notes-list", onkeydown: (e) => {
       const step2 = { ArrowDown: 1, ArrowUp: -1 }[e.key];
       const rows = [...items2.querySelectorAll(".note")];
-      const at = rows.indexOf(document.activeElement);
-      if (step2 && at >= 0) {
+      const at2 = rows.indexOf(document.activeElement);
+      if (step2 && at2 >= 0) {
         e.preventDefault();
-        rows[at + step2]?.focus();
+        rows[at2 + step2]?.focus();
       }
     } });
     const tags = h("div", { class: "tags" });
@@ -2477,7 +2507,7 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
   };
 
   // mobile/ui/recorder.js
-  var ACTIONS = { undo: "Undo", retry: "Retry", account: "Sign in", microphone: "Microphone" };
+  var ACTIONS = { undo: "Undo", retry: "Retry", account: "Sign in", conditions: "Open", microphone: "Microphone" };
   var phase = "idle";
   var startedAt = 0;
   var clock = 0;
@@ -2517,7 +2547,7 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
     const label = ACTIONS[notice.action];
     const act = () => {
       hideNotice();
-      if (notice.action === "account" || notice.action === "microphone") open(notice.action);
+      if (notice.action === "account" || notice.action === "conditions" || notice.action === "microphone") open(notice.action);
       else void voice.dictate({ action: notice.action, id: notice.id });
     };
     $("notice").replaceChildren(
@@ -2579,10 +2609,14 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
   };
   var onEnd = () => {
   };
-  var next = () => {
+  var at = "account";
+  async function next() {
+    const { leave } = steps[step];
+    if (leave && !await leave()) return;
+    if (step === steps.length - 1) return void finish();
     step++;
     draw();
-  };
+  }
   var button = (label, onclick, dark = true) => h("button", { type: "button", class: `btn${dark ? " btn-dark" : ""}`, onclick }, label);
   var ask = (kind) => () => voice.permission({ kind });
   var check = (ok, title, text, end) => h(
@@ -2599,7 +2633,7 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
       h("h1", {}, "Write with your voice, in every app"),
       h("p", { class: "soft" }, "Tap, speak, done. JAR Auris types what you said wherever your cursor is."),
       state2.account ? check(true, "You are signed in", state2.account.email || "with an API key") : signInForm(next),
-      h("div", { class: "privacy" }, icon("lock", 18), h("span", {}, "Your recordings go to the J.A.R. Medical transcription service over an encrypted connection. They are not kept there unless you allow it in Settings, Data and privacy. Don’t dictate confidential information such as patient data."))
+      h("div", { class: "privacy" }, icon("lock", 18), h("span", {}, "Your recordings go to the J.A.R. Medical transcription service over an encrypted connection, under the conditions you accepted. Don’t dictate confidential information such as patient data."))
     ]
   };
   var microphone = {
@@ -2669,7 +2703,7 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
         step--;
         draw();
       } }, "Back") : h("span"),
-      ready ? button(last ? "Finish" : "Continue", last ? finish : next) : h("button", { type: "button", class: "btn btn-text", onclick: next }, "Later")
+      ready ? button(last && !steps[step].leave ? "Finish" : "Continue", next) : steps[step].leave ? h("button", { type: "button", class: "btn btn-dark", disabled: true }, "Continue") : h("button", { type: "button", class: "btn btn-text", onclick: next }, "Later")
     );
   }
   function draw() {
@@ -2687,23 +2721,25 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
   }
   async function finish() {
     offState();
-    await voice.settings({ onboarded: true });
+    if (at !== "conditions") await voice.settings({ onboarded: true });
     cover(false);
     $("setup").replaceChildren();
     onEnd();
   }
-  function startSetup(from, done, at = "account") {
-    state2 = from;
+  function startSetup(now, done, from = "account") {
+    state2 = now;
+    at = from;
     onEnd = done;
-    const system = from.platform === "ios" ? keyboard : service;
-    steps = [account, microphone, system, languages, tryIt];
-    step = at === "system" ? steps.indexOf(system) : 0;
+    const system = state2.platform === "ios" ? keyboard : service;
+    const conditions = conditionsStep(footer);
+    steps = at === "conditions" ? [conditions] : [...accepted(state2.settings) ? [] : [conditions], account, microphone, system, languages, tryIt];
+    step = at === "system" && accepted(state2.settings) ? steps.indexOf(system) : 0;
     cover(true);
     offState();
-    offState = voice.on("state", (now) => {
+    offState = voice.on("state", (now2) => {
       const relevant = (s) => JSON.stringify([s.account, s.permissions, s.settings.languages]);
-      const changed = relevant(now) !== relevant(state2);
-      state2 = now;
+      const changed = relevant(now2) !== relevant(state2);
+      state2 = now2;
       if (!changed) return;
       if (steps[step].live) footer();
       else draw();
@@ -2825,10 +2861,18 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
     showRecorder();
     if (changed) $("sheet").scrollTop = 0;
   }
+  function askForConditions() {
+    if (!state3.settings.onboarded || !state3.account || accepted(state3.settings) || !$("setup").hidden) return;
+    for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+    startSetup(state3, () => go("home"), "conditions");
+  }
   function setState(next2) {
     state3 = next2;
     updatePages(state3);
-    if (current) go(current);
+    if (current) {
+      go(current);
+      askForConditions();
+    }
   }
   window.JarPage.back = () => {
     const dialog = [...document.querySelectorAll("dialog")].pop();
@@ -2871,6 +2915,7 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
     go("home");
     draw2(state3.dictation);
     if (!state3.settings.onboarded) startSetup(state3, () => go("home"));
+    else askForConditions();
     voice.on("state", setState);
     voice.on("history-changed", () => home.load());
     let forKeyboard = 0;

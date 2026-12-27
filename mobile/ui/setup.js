@@ -1,5 +1,6 @@
-/** First start on a phone: account, microphone, keyboard (iPhone) or button (Android), languages, first dictation. */
-import { chooseLanguages, languageSummary, signInForm } from '../../app/renderer/settings-parts.js';
+/** First start on a phone: conditions, account, microphone, keyboard (iPhone) or button (Android), languages, first dictation. */
+import { accepted } from '../../app/voice/conditions.mjs';
+import { chooseLanguages, conditionsStep, languageSummary, signInForm } from '../../app/renderer/settings-parts.js';
 import { $, h, icon, voice } from '../../app/renderer/ui.js';
 
 let state = null;
@@ -7,8 +8,16 @@ let step = 0;
 let steps = [];
 let offState = () => {};
 let onEnd = () => {};
+let at = 'account';
 
-const next = () => { step++; draw(); };
+/** Moves on, after the last step to the app. A step can refuse with `leave`. */
+async function next() {
+  const { leave } = steps[step];
+  if (leave && !await leave()) return;
+  if (step === steps.length - 1) return void finish();
+  step++;
+  draw();
+}
 const button = (label, onclick, dark = true) => h('button', { type: 'button', class: `btn${dark ? ' btn-dark' : ''}`, onclick }, label);
 const ask = (kind) => () => voice.permission({ kind });
 /** A row that turns green once it is done. */
@@ -21,7 +30,7 @@ const account = {
   body: () => [h('h1', {}, 'Write with your voice, in every app'),
     h('p', { class: 'soft' }, 'Tap, speak, done. JAR Auris types what you said wherever your cursor is.'),
     state.account ? check(true, 'You are signed in', state.account.email || 'with an API key') : signInForm(next),
-    h('div', { class: 'privacy' }, icon('lock', 18), h('span', {}, 'Your recordings go to the J.A.R. Medical transcription service over an encrypted connection. They are not kept there unless you allow it in Settings, Data and privacy. Don’t dictate confidential information such as patient data.'))],
+    h('div', { class: 'privacy' }, icon('lock', 18), h('span', {}, 'Your recordings go to the J.A.R. Medical transcription service over an encrypted connection, under the conditions you accepted. Don’t dictate confidential information such as patient data.'))],
 };
 
 const microphone = {
@@ -75,7 +84,8 @@ function footer() {
   const ready = steps[step].ready?.() ?? true;
   $('setupFoot').replaceChildren(
     step ? h('button', { type: 'button', class: 'btn btn-text', onclick: () => { step--; draw(); } }, 'Back') : h('span'),
-    ready ? button(last ? 'Finish' : 'Continue', last ? finish : next)
+    ready ? button(last && !steps[step].leave ? 'Finish' : 'Continue', next)
+      : steps[step].leave ? h('button', { type: 'button', class: 'btn btn-dark', disabled: true }, 'Continue')
       : h('button', { type: 'button', class: 'btn btn-text', onclick: next }, 'Later'));
 }
 
@@ -96,19 +106,21 @@ function cover(on) {
 
 async function finish() {
   offState();
-  await voice.settings({ onboarded: true });
+  if (at !== 'conditions') await voice.settings({ onboarded: true });
   cover(false);
   $('setup').replaceChildren();
   onEnd();
 }
 
-/** `at` skips to a step: 'system' is the keyboard or the accessibility service. */
-export function startSetup(from, done, at = 'account') {
-  state = from;
+/** `from` skips to a step: 'system' is the keyboard or the accessibility service. 'conditions' asks for nothing else. */
+export function startSetup(now, done, from = 'account') {
+  state = now;
+  at = from;
   onEnd = done;
-  const system = from.platform === 'ios' ? keyboard : service;
-  steps = [account, microphone, system, languages, tryIt];
-  step = at === 'system' ? steps.indexOf(system) : 0;
+  const system = state.platform === 'ios' ? keyboard : service;
+  const conditions = conditionsStep(footer);
+  steps = at === 'conditions' ? [conditions] : [...(accepted(state.settings) ? [] : [conditions]), account, microphone, system, languages, tryIt];
+  step = at === 'system' && accepted(state.settings) ? steps.indexOf(system) : 0;
   cover(true);
   offState();
   offState = voice.on('state', (now) => {

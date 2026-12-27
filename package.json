@@ -74,6 +74,7 @@
       "app/voice/api.mjs",
       "app/voice/apps.mjs",
       "app/voice/calls.mjs",
+      "app/voice/conditions.mjs",
       "app/voice/controller.mjs",
       "app/voice/helper.mjs",
       "app/voice/index.mjs",

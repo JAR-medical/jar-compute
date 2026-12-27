@@ -1,4 +1,5 @@
 /** Settings that computers and phones have in common. */
+import { CONDITIONS, accepted } from '../voice/conditions.mjs';
 import { MODELS, MODEL_LANGUAGES, credits, isChosen, modelLanguage, modelOf, money } from '../voice/speech.mjs';
 import { attempt, confirmDialog, h, icon, openDialog, pickFile, plural, toast, toggle, voice } from './ui.js';
 
@@ -157,6 +158,28 @@ export function accountSettings(from, openDashboard, ...more) {
   ];
 }
 
+// ---- Conditions ----------------------------------------------------------------------------------------
+
+const website = (page, label) => h('button', { type: 'button', class: 'btn btn-text', onclick: () => window.jarCompute.openPortal(page) }, label);
+
+/** The step of the setup without which nobody can dictate. `changed` is called when the box was ticked or cleared. */
+export function conditionsStep(changed) {
+  let agreed = false;
+  const line = (name, title, text) => h('div', { class: 'ob-check' }, icon(name, 22), h('div', {}, h('strong', {}, title), h('span', { class: 'soft small' }, text)));
+  return {
+    name: 'Conditions',
+    ready: () => agreed,
+    leave: () => save({ conditions: CONDITIONS }),
+    body: () => [h('h1', {}, 'Before you dictate'),
+      line('lock', 'Your recordings are stored', 'J.A.R. Medical keeps recordings from the general model with their texts, your dictionary words, your name and your email address to improve the recognition. The team can listen to them. Nothing sent to JAR hypo or JAR hyper is stored.'),
+      line('alert', 'Nothing confidential', 'Don’t dictate patient data or anything else that is confidential. JAR Auris is not a medical device. Only record other people if they agree.'),
+      h('label', { class: 'ob-agree' }, h('input', { type: 'checkbox', id: 'obAgree', checked: agreed, onchange: (e) => { agreed = e.target.checked; changed(); } }),
+        h('span', {}, 'I accept the terms of use and these conditions, and I have read the privacy policy.')),
+      h('div', { class: 'row' }, website('terms', 'Terms of use'), website('privacy', 'Privacy policy')),
+      h('p', { class: 'soft small' }, 'You can object to the storage at any time and have your recordings deleted: kontakt@jar-medical.tech')],
+  };
+}
+
 // ---- Data and privacy --------------------------------------------------------------------------------
 
 async function changeRetention(from, select) {
@@ -200,8 +223,8 @@ export function privacySettings(from) {
         if (await confirmDialog({ title: 'Delete all dictations?', text: `This removes the whole history from this ${device(from)}. It can’t be undone.`, confirm: 'Delete all', danger: true })) { await voice.clearHistory(); toast('History deleted'); }
       } }, 'Delete…'))),
     h('h4', {}, 'What is sent'),
-    group(switchFor(from, 'shareRecordings', 'Help improve the recognition', 'Lets J.A.R. Medical store your recordings from the general model and their texts to improve it. Only switch this on if everybody you record agrees. Recordings sent while it is off are not stored.')),
-    h('p', { class: 'soft' }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. It turns them into text and keeps neither, unless you switched that on.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ''}`),
+    group(setting('Conditions', accepted(from.settings) ? `Accepted on ${new Date(from.settings.conditions.at).toLocaleDateString('en-US', { dateStyle: 'medium' })}` : 'Not accepted yet', website('terms', 'Terms of use'), website('privacy', 'Privacy policy'))),
+    h('p', { class: 'soft' }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. J.A.R. Medical stores the recordings from the general model with their texts to improve it. Nothing sent to JAR hypo or JAR hyper is stored. To object or to have recordings deleted, write to kontakt@jar-medical.tech.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ''}`),
     h('p', { class: 'soft footnote' }, 'Don’t dictate confidential information such as patient data.'),
   ];
 }
