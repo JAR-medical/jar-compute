@@ -112,7 +112,7 @@ test('a dictation is uploaded from its file, inserted, kept in the history and t
 
 test('phones can use the other models, too', async (t) => {
   const p = phone(t, { replies: [{ models: [{ id: 'jar-hyper', available: true }] }, { model: 'jar-hyper', language: 'de', segments: [{ text: 'Hallo.' }] }] });
-  assert.deepEqual((await p.page('models')).value, ['jar-hypo', 'general', 'jar-hyper']);
+  assert.deepEqual((await p.page('models')).value, ['jar-hypo', 'jar-hyper']);
   await p.page('settings', { model: 'jar-hyper', modelLanguage: 'de' });
   await p.dictate();
   const { url, parts, audio } = p.seen.http.at(-1);

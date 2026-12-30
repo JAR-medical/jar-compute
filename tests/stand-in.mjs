@@ -124,7 +124,7 @@ export async function startStandIn({ port = 0, demo = false } = {}) {
 
     if (url.pathname === '/reply') { Object.assign(state, body); return send(200, {}); } // what the tests change
     if (url.pathname === '/health') return send(200, { ok: true });
-    if (url.pathname === '/v1/models') return send(200, { models: ['jar-stt-v1', 'jar-hypo', 'jar-hyper'].map((id) => ({ id, available: id === 'jar-stt-v1' || state.models.includes(id) })) });
+    if (url.pathname === '/v1/models') return send(200, { models: ['jar-hypo', 'jar-hyper'].map((id) => ({ id, available: id === 'jar-hypo' || state.models.includes(id) })) });
     if (/^\/(auth|rest)\//.test(url.pathname)) {
       const out = account(req.method, url, body, token);
       return Number.isInteger(out?.status) && 'body' in out ? send(out.status, out.body) : send(out === null ? 204 : 200, out);

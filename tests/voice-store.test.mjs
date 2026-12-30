@@ -23,20 +23,20 @@ test('settings only accept known values and survive a restart', (t) => {
   assert.deepEqual([again.styles.work, again.styles.email, again.styles.nope], ['casual', 'formal', undefined]);
 });
 
-test('the speech model defaults to JAR hypo, migrates older defaults once, and only accepts known values', (t) => {
+test('the speech model defaults to JAR hypo, replaces the general model of older versions, and only accepts known values', (t) => {
   const s = new VoiceStore(folder(t));
   assert.deepEqual([s.settings.model, s.settings.modelLanguage], ['jar-hypo', 'de']);
   s.updateSettings({ model: 'jar-hyper', modelLanguage: 'de' });
   s.updateSettings({ model: 'whisper', modelLanguage: 'en' });
   assert.deepEqual([s.settings.model, s.settings.modelLanguage], ['jar-hyper', 'de']);
 
-  // Existing v1.10.0 installations on 'general' migrate once to 'jar-hypo', while explicit choices afterwards stick.
+  // Up to 1.10.1 there was a general model. Whoever still had it, also by choice, gets JAR hypo.
   const oldDir = folder(t);
-  fs.writeFileSync(path.join(oldDir, 'voice.json'), JSON.stringify({ settings: { model: 'general', modelLanguage: '' } }));
+  fs.writeFileSync(path.join(oldDir, 'voice.json'), JSON.stringify({ settings: { model: 'general', modelLanguage: '', defaultModelVersion: 2, languages: ['en'] } }));
   const migrated = new VoiceStore(oldDir);
   assert.deepEqual([migrated.settings.model, migrated.settings.modelLanguage], ['jar-hypo', 'de']);
   migrated.updateSettings({ model: 'general' });
-  assert.equal(new VoiceStore(oldDir).settings.model, 'general');
+  assert.equal(new VoiceStore(oldDir).settings.model, 'jar-hypo');
 
   // Existing installations that already chose 'jar-hyper' keep it.
   const hyperDir = folder(t);

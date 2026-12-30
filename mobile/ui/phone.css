@@ -122,8 +122,6 @@ h1 { font-size: 27px; }
 .dialog-body { width: auto; padding: 22px 18px calc(18px + env(safe-area-inset-bottom)); }
 .dialog-actions .btn { flex: 1; min-height: 46px; }
 .dialog--actions .nav-item { min-height: 52px; font-size: 17px; gap: 14px; }
-.langs { grid-template-columns: 1fr 1fr; max-height: 44vh; }
-.langs button { min-height: 42px; }
 
 /* ---- Tabs and the dictation button ---- */
 #tabs { display: flex; padding: 6px 4px calc(4px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line-strong); background: var(--paper); }

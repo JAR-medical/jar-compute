@@ -72,12 +72,12 @@ const help = {
           : 'Apps that run as administrator don’t accept text from normal apps. The text is on your clipboard, so you can paste it.'),
       mac && faq('The fn key opens emoji or switches the keyboard', 'Open System Settings, Keyboard, and set “Press 🌐 key to” to “Do Nothing”. Or choose another shortcut in Settings, General.'),
       state.wayland && faq('The shortcut does nothing', ['Desktops decide about shortcuts on Wayland. You can always create your own in the keyboard settings with this command, which starts and stops a dictation: ', h('code', {}, state.command)]),
-      faq('Words are recognised wrongly', 'Add them to the Dictionary, and choose your languages in Settings, General. A single language is recognised more reliably than automatic detection.'),
-      faq('Which speech model should I choose?', 'The general model uses your included minutes first and detects your language. If the service offers other models, Settings, General lists them with their languages and prices. A dictation is never sent to another model than the one you chose.'),
+      faq('Words are recognised wrongly', 'Add them to the Dictionary. Speak German: the speech models don’t understand other languages.'),
+      faq('Which speech model should I choose?', 'JAR hypo is set at first and uses your included minutes. JAR hyper is our largest model and is paid with your credits. Both understand German. You can switch in Settings, General. A dictation is never sent to another model than the one you chose.'),
       faq('A dictation failed', 'The recording stays on this computer. Open Home and press Retry.'),
       faq('Can I turn a recording into text?', 'Yes. Open Notes and drop the file there, or choose “Transcribe a recording” in the menu next to “New note”. Long recordings are sent in parts.'),
       faq('How do I move to another computer?', 'Settings, Data and privacy, Backup. The file contains your notes, dictionary, snippets and history. Restore it on the other computer, then sign in there.'),
-      faq('Where does my voice go?', 'Recordings are sent encrypted to the J.A.R. Medical transcription service. J.A.R. Medical stores recordings from the general model with their texts to improve it, as the conditions say. Nothing sent to JAR hypo or JAR hyper is stored. No language model rewrites your words. Don’t dictate confidential information such as patient data.')].filter(Boolean));
+      faq('Where does my voice go?', 'Recordings are sent encrypted to the J.A.R. Medical transcription service. J.A.R. Medical stores recordings from JAR hypo with their texts to improve the recognition, unless you turn that off in Settings, Data and privacy. Nothing sent to JAR hyper is stored. No language model rewrites your words. Don’t dictate confidential information such as patient data.')].filter(Boolean));
   },
 };
 

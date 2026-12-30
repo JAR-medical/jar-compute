@@ -38,23 +38,21 @@
   // app/voice/speech.mjs
   var MODELS = [
     { id: "jar-hypo", name: "JAR hypo", text: "Default model for German. Uses your included minutes first, then your credits." },
-    { id: "general", name: "General model", text: "Your included minutes first, then your credits. Understands many languages." },
     { id: "jar-hyper", name: "JAR hyper", centsPerHour: 39, text: "Our largest model, for German. Paid with your credits." }
   ];
   var MODEL_LANGUAGES = ["de"];
   var modelOf = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
   var isChosen = (id) => Boolean(modelOf(id).centsPerHour);
-  var isGermanOnly = (id) => ["jar-hypo", "jar-hyper"].includes(modelOf(id).id);
-  var modelLanguage = ({ modelLanguage: chosen, languages: languages2 }) => MODEL_LANGUAGES.find((l) => l === chosen) || languages2.find((l) => MODEL_LANGUAGES.includes(l)) || MODEL_LANGUAGES[0];
+  var modelLanguage = ({ modelLanguage: chosen, languages }) => MODEL_LANGUAGES.find((l) => l === chosen) || languages.find((l) => MODEL_LANGUAGES.includes(l)) || MODEL_LANGUAGES[0];
   var PLAN_CENTS_PER_HOUR = 19;
   var centsOf = (seconds) => (seconds || 0) * PLAN_CENTS_PER_HOUR / 3600;
   var credits = (cents) => (cents / 10).toLocaleString("en-US", { maximumFractionDigits: cents < 100 ? 2 : 1 });
   var money = (cents) => (cents / 100).toLocaleString("en-US", { style: "currency", currency: "EUR" });
   function creditUse(services) {
     if (!Array.isArray(services) || !services.length) return "";
-    const general = services.includes("compute") || services.includes("l4"), api = services.includes("eu");
-    if (general && api) return "";
-    return general ? "dictation with JAR hypo and the general model" : api ? "the paid speech models and your own applications" : "";
+    const hypo = services.includes("compute") || services.includes("l4"), api = services.includes("eu");
+    if (hypo && api) return "";
+    return hypo ? "dictation with JAR hypo" : api ? "the paid speech models and your own applications" : "";
   }
 
   // app/voice/text.mjs
@@ -635,61 +633,18 @@ ${bullet ? "•" : "☐"} `;
       from.sharedClipboard && switchFor(from, "restoreClipboard", "Keep my clipboard", "Puts back what you had copied after inserting text.")
     )
   ];
-  var CODES = "en de fr es it pt nl pl tr uk ru ar hr sr bs sl sk cs hu ro bg el sv da no fi et lv lt is cy ca gl eu he fa ur hi bn mr ne ta te kn ml pa gu th vi id ms tl zh ja ko hy ka az kk uz mn sw af mk be sq so am".split(" ");
   var names = new Intl.DisplayNames(["en"], { type: "language" });
   var languageName = (code) => names.of(code) || code;
-  function chooseLanguages(from, done = () => {
-  }) {
-    const chosen = new Set(from.settings.languages);
-    const list = h("div", { class: "langs" });
-    let q = "";
-    const draw2 = () => list.replaceChildren(...CODES.filter((c) => languageName(c).toLowerCase().includes(q)).map((c) => h("button", {
-      type: "button",
-      "aria-pressed": String(chosen.has(c)),
-      onclick: () => {
-        if (!chosen.delete(c)) chosen.add(c);
-        draw2();
-      }
-    }, languageName(c), chosen.has(c) && icon("check", 16))));
-    draw2();
-    openDialog((close) => h(
-      "div",
-      { class: "dialog-body" },
-      h("h2", {}, "Languages you speak"),
-      h("p", { class: "soft" }, "Choose only the ones you dictate in. With none selected, the language is detected each time."),
-      h("input", { type: "search", class: "input", placeholder: "Search", "aria-label": "Search languages", oninput: (e) => {
-        q = e.target.value.toLowerCase();
-        draw2();
-      } }),
-      list,
-      h(
-        "div",
-        { class: "dialog-actions" },
-        h("button", { type: "button", class: "btn", onclick: () => {
-          chosen.clear();
-          draw2();
-        } }, "Clear"),
-        h("button", { type: "button", class: "btn btn-dark", onclick: async () => {
-          await save({ languages: [...chosen] });
-          close();
-          done();
-        } }, "Save")
-      )
-    ));
-  }
-  var languageSummary = (codes) => codes.length ? codes.map(languageName).join(", ") : "Detected automatically";
   var price = (model) => `${money(model.centsPerHour)} (${credits(model.centsPerHour)} credits) per hour`;
   function modelSummary(settings2) {
     const model = modelOf(settings2.model);
     if (isChosen(model.id)) return `${model.name}, ${languageName(modelLanguage(settings2))}, ${price(model)}`;
-    if (isGermanOnly(model.id)) return `${model.name}, ${languageName(modelLanguage(settings2))}`;
-    return model.name;
+    return `${model.name}, ${languageName(modelLanguage(settings2))}`;
   }
   function chooseModel(from) {
     let chosen = modelOf(from.settings.model).id;
     let ready = null;
     const list = h("div", { class: "models", role: "group", "aria-label": "Speech model" });
-    const spoken = h("div");
     const error = h("p", { class: "error", role: "alert" });
     const state4 = (model) => !isChosen(model.id) || ready?.includes(model.id) ? "" : ready ? "Not available yet" : error.textContent ? "Not known" : "Checking…";
     function draw2() {
@@ -703,7 +658,6 @@ ${bullet ? "•" : "☐"} `;
           draw2();
         }
       }, h("span", {}, h("strong", {}, m.name), state4(m) && h("span", { class: "tag" }, state4(m)), h("small", {}, m.text), isChosen(m.id) && h("small", {}, price(m))), chosen === m.id && icon("check", 16))));
-      spoken.replaceChildren(...isGermanOnly(chosen) ? [h("p", { class: "soft" }, `${modelOf(chosen).name} only understands ${MODEL_LANGUAGES.map(languageName).join(" and ")}. For other languages, use the general model. Your dictionary still corrects words, but isn’t sent along.`)] : []);
     }
     draw2();
     openDialog((close) => h(
@@ -712,14 +666,14 @@ ${bullet ? "•" : "☐"} `;
       h("h2", {}, "Speech model"),
       h("p", { class: "soft" }, "It turns your voice into text, in dictations and in recordings you open."),
       list,
-      spoken,
+      h("p", { class: "soft" }, `The speech models only understand ${MODEL_LANGUAGES.map(languageName).join(" and ")}. Your dictionary corrects words afterwards, but isn’t sent along.`),
       error,
       h(
         "div",
         { class: "dialog-actions" },
         h("button", { type: "button", class: "btn", onclick: close }, "Cancel"),
         h("button", { type: "button", class: "btn btn-dark", onclick: async () => {
-          if (await save(isGermanOnly(chosen) ? { model: chosen, modelLanguage: modelLanguage(from.settings) } : { model: chosen })) close();
+          if (await save({ model: chosen, modelLanguage: modelLanguage(from.settings) })) close();
         } }, "Save")
       )
     ));
@@ -870,7 +824,7 @@ ${bullet ? "•" : "☐"} `;
           setting("Turn speech into text", "Needed for dictation.", h("span", { class: "soft small" }, "Always on")),
           setting(
             "Store my recordings",
-            "Recordings from JAR hypo and the general model with their texts, your dictionary words, your name and your email address. They help to improve the recognition, and the team can listen to them.",
+            "Recordings from JAR hypo with their texts, your name and your email address. They help to improve the recognition, and the team can listen to them.",
             toggle("Store my recordings", share, (on) => {
               share = on;
             })
@@ -880,7 +834,7 @@ ${bullet ? "•" : "☐"} `;
         terms("Save and accept")
       ] : [
         h("h1", {}, "Before you dictate"),
-        share ? line("lock", "Your recordings are stored", "J.A.R. Medical keeps recordings from JAR hypo and the general model with their texts, your dictionary words, your name and your email address to improve the recognition. The team can listen to them. You can turn this off under “Manage preferences”. Nothing sent to JAR hyper is stored.") : line("lock", "Your recordings are not stored", "You turned this off. You can change it under “Manage preferences”."),
+        share ? line("lock", "Your recordings are stored", "J.A.R. Medical keeps recordings from JAR hypo with their texts, your name and your email address to improve the recognition. The team can listen to them. You can turn this off under “Manage preferences”. Nothing sent to JAR hyper is stored.") : line("lock", "Your recordings are not stored", "You turned this off. You can change it under “Manage preferences”."),
         line("alert", "Nothing confidential", "Don’t dictate patient data or anything else that is confidential. JAR Auris is not a medical device. Only record other people if they agree."),
         terms("Yes, accept")
       ]
@@ -944,9 +898,9 @@ ${bullet ? "•" : "☐"} `;
       h("h4", {}, "What is sent"),
       group(
         setting("Conditions", accepted(from.settings) ? `Accepted on ${new Date(from.settings.conditions.at).toLocaleDateString("en-US", { dateStyle: "medium" })}` : "Not accepted yet", website("terms", "Terms of use"), website("privacy", "Privacy policy")),
-        accepted(from.settings) && switchFor(from, "shareRecordings", "Store my recordings", "Lets J.A.R. Medical store your recordings from JAR hypo and the general model and their texts to improve recognition. Recordings sent while it is off are not stored.")
+        accepted(from.settings) && switchFor(from, "shareRecordings", "Store my recordings", "Lets J.A.R. Medical store your recordings from JAR hypo and their texts to improve recognition. Recordings sent while it is off are not stored.")
       ),
-      h("p", { class: "soft" }, `Each recording and your dictionary words go over an encrypted connection to the J.A.R. Medical transcription service. Recordings from JAR hypo and the general model are stored only while “Store my recordings” is on. Nothing sent to JAR hyper is stored. To have stored recordings deleted, write to kontakt@jar-medical.tech.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ""}`),
+      h("p", { class: "soft" }, `Each recording goes over an encrypted connection to the J.A.R. Medical transcription service. Your dictionary is not sent along. Recordings from JAR hypo are stored only while “Store my recordings” is on. Nothing sent to JAR hyper is stored. To have stored recordings deleted, write to kontakt@jar-medical.tech.${seesApp ? ` The name of the app you dictate into stays on this ${device(from)}.` : ""}`),
       h("p", { class: "soft footnote" }, "Don’t dictate confidential information such as patient data.")
     ];
   }
@@ -1061,7 +1015,7 @@ ${bullet ? "•" : "☐"} `;
       const used = Math.min(b.used_seconds, b.included_seconds ?? Infinity), what = together() ? SHARED : "For your own applications and the paid speech models.";
       return allowance(title, used, b.included_seconds, b.included_seconds === null ? what : [
         what,
-        together() && `${plural(Math.floor((b.included_seconds - used) / 60), "minute")} of speech with the general model.`,
+        together() && `${plural(Math.floor((b.included_seconds - used) / 60), "minute")} of speech with JAR hypo.`,
         b.bonus_seconds > 0 && `Plus ${credits(centsOf(b.bonus_seconds))} gifted credits. Your code decides what they pay for.`,
         `Starts again on ${longDay(b.period_end)}.`
       ].filter(Boolean).join(" "));
@@ -1095,7 +1049,7 @@ ${bullet ? "•" : "☐"} `;
         together() ? data.billing ? planCredits(data.billing) : allowance("Your credits", limit.usedSeconds, limit.limitSeconds, usedUp(limit) ? "Your plan is used up. Gifted credits pay for the rest." : SHARED) : h(
           "div",
           { class: "two" },
-          limit && allowance("Dictation", limit.usedSeconds, limit.limitSeconds, usedUp(limit) ? "Your free minutes are used up. Dictation now uses your credits." : "Free minutes for the general model, all your devices together.", inMinutes),
+          limit && allowance("Dictation", limit.usedSeconds, limit.limitSeconds, usedUp(limit) ? "Your free minutes are used up. Dictation now uses your credits." : "Free minutes for JAR hypo, all your devices together.", inMinutes),
           data.billing && planCredits(data.billing, `API, ${planOf(data.billing.plan_id).name} plan`)
         ),
         h(
@@ -1214,11 +1168,11 @@ ${bullet ? "•" : "☐"} `;
           h("strong", {}, p.name),
           h("small", {}, p.summary),
           h("b", {}, p.id === "free" ? "Free of charge" : "Price on request"),
-          h("ul", {}, [p.minutes ? `${credits(centsOf(p.minutes * 60))} credits a month (${number(p.minutes)} minutes with the general model)` : "Credits by agreement", plural(p.keys, "API key"), `${p.rpm} requests a minute`].map((t) => h("li", {}, icon("check", 15), t))),
+          h("ul", {}, [p.minutes ? `${credits(centsOf(p.minutes * 60))} credits a month (${number(p.minutes)} minutes with JAR hypo)` : "Credits by agreement", plural(p.keys, "API key"), `${p.rpm} requests a minute`].map((t) => h("li", {}, icon("check", 15), t))),
           p === now ? h("button", { type: "button", class: "btn", disabled: true }, "Your plan") : p.id !== "free" && (asked.some((r) => r.plan_id === p.id && r.status === "open") ? h("button", { type: "button", class: "btn", disabled: true }, "Requested") : h("button", { type: "button", class: "btn btn-dark", onclick: () => ask2(p) }, "Request"))
         ))),
         asked.length > 0 && block("Your requests", "", dataTable(["Plan", "Sent", "Status"], asked.map((r) => [planOf(r.plan_id).name, longDay(r.created_at), REQUESTS[r.status] || r.status]))),
-        h("p", { class: "muted small footnote" }, together() ? `Beyond the free minutes, the general model costs ${money(PLAN_CENTS_PER_HOUR)} per hour. The plan pays for dictation and for your own applications together.` : "The plan pays for your own applications. The general model has its own free minutes, see Overview.")
+        h("p", { class: "muted small footnote" }, together() ? `Beyond the free minutes, JAR hypo costs ${money(PLAN_CENTS_PER_HOUR)} per hour. The plan pays for dictation and for your own applications together.` : "The plan pays for your own applications. JAR hypo has its own free minutes, see Overview.")
       ];
     }
     function ask2(p) {
@@ -1876,7 +1830,7 @@ Notes
         const done = await transcribeFile(file, {
           signal: stop.signal,
           allowance: isChosen(state4.settings?.model) ? null : state4.insights?.allowance,
-          // the note about the minutes is for the general model
+          // the note about the minutes is for JAR hypo
           onProgress: (done2, all) => {
             status.textContent = all > 1 ? `Transcribing, part ${Math.min(done2 + 1, all)} of ${all}` : "Transcribing…";
             bar.style.width = `${done2 / all * 100}%`;
@@ -2359,7 +2313,7 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
           "div",
           { class: "banner" },
           h("h2", { class: "serif" }, "Teach it the words you use"),
-          h("p", {}, "Names, abbreviations and technical terms. They are sent along with your recording so they are recognised, and corrected afterwards if needed."),
+          h("p", {}, "Names, abbreviations and technical terms. Words that were heard wrongly are corrected after each dictation."),
           h("div", { class: "row" }, ["J.A.R. Medical", "TriARge", "Suprarenin", "MANV"].map((w) => h("span", { class: "chip" }, w)))
         ),
         h("div", { class: "toolbar" }, searchBox("Search words", (q) => {
@@ -2694,13 +2648,6 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
       )
     ]
   };
-  var languages = {
-    body: () => [
-      h("h1", {}, "Which languages do you speak?"),
-      h("p", { class: "soft" }, "Naming them makes recognition more reliable than guessing each time."),
-      h("div", { class: "ob-check" }, icon("style", 22), h("div", {}, h("strong", {}, languageSummary(state2.settings.languages))), button("Choose", () => chooseLanguages(state2), false))
-    ]
-  };
   var tryIt = {
     live: true,
     // must not be drawn again while the user is typing
@@ -2753,12 +2700,12 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
     onEnd = done;
     const system = state2.platform === "ios" ? keyboard : service;
     const conditions = conditionsStep(state2, draw);
-    steps = at === "conditions" ? [conditions] : [...accepted(state2.settings) ? [] : [conditions], account, microphone, system, languages, tryIt];
+    steps = at === "conditions" ? [conditions] : [...accepted(state2.settings) ? [] : [conditions], account, microphone, system, tryIt];
     step = at === "system" && accepted(state2.settings) ? steps.indexOf(system) : 0;
     cover(true);
     offState();
     offState = voice.on("state", (now2) => {
-      const relevant = (s) => JSON.stringify([s.account, s.permissions, s.settings.languages]);
+      const relevant = (s) => JSON.stringify([s.account, s.permissions]);
       const changed = relevant(now2) !== relevant(state2);
       state2 = now2;
       if (!changed) return;
@@ -2818,7 +2765,6 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
         h("h4", {}, "Dictation"),
         group(
           modelSetting(state3),
-          setting("Languages", languageSummary(state3.settings.languages), button2("Change", () => chooseLanguages(state3))),
           ios() && setting("Keyboard", !state3.permissions.keyboard ? "Not added yet" : state3.permissions.keyboardSeen ? "Ready" : "Added. Allow Full Access, too.", button2("Open settings", () => voice.permission({ kind: "keyboard" }))),
           !ios() && switchFor(state3, "showBubble", "Dictation button", "Shown in other apps while you are in a text field. Drag it to another place, or down to the bottom to hide it for 10 minutes."),
           !ios() && state3.settings.showBubble && setting("Size of the button", "", size),
@@ -2845,7 +2791,7 @@ ${text}` : text, area.value.trimEnd().length, area.value.length, "preserve");
           question("The button disappears after a while", "Some phones stop apps to save battery. Open the app info, tap Battery and choose “Unrestricted”."),
           question("The text is copied but not inserted", "A few apps don’t accept text from others. Hold your finger in the text field and choose Paste.")
         ],
-        question("Words are recognised wrongly", "Add them to the Dictionary, and choose your languages above. A single language is recognised more reliably than automatic detection."),
+        question("Words are recognised wrongly", "Add them to the Dictionary. Speak German: the speech models don’t understand other languages."),
         question("A dictation failed", "The recording stays on this phone. Open Home and tap Retry."),
         question("How do I get my notes onto another device?", "Settings, On this device, Backup. The file contains your notes, dictionary, snippets and history. Restore it on the other phone or computer."),
         h("div", { class: "row foot" }, button2("Run setup again", () => startSetup(state3, () => go("home"))), h("span", { class: "muted small" }, versionName(state3)))

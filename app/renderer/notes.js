@@ -219,7 +219,7 @@ export function createNotes(root, { floating = false, phone = false } = {}) {
     try {
       const done = await transcribeFile(file, {
         signal: stop.signal,
-        allowance: isChosen(state.settings?.model) ? null : state.insights?.allowance, // the note about the minutes is for the general model
+        allowance: isChosen(state.settings?.model) ? null : state.insights?.allowance, // the note about the minutes is for JAR hypo
         onProgress: (done, all) => { status.textContent = all > 1 ? `Transcribing, part ${Math.min(done + 1, all)} of ${all}` : 'Transcribing…'; bar.style.width = `${(done / all) * 100}%`; bar.parentElement.classList.toggle('busy', done === 0); },
         onText: async (text) => {
           if (id !== note) { // the user is reading another note

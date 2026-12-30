@@ -17,11 +17,11 @@ test('transcription request and reply', async () => {
     seen = { url, auth: init.headers.Authorization, redirect: init.redirect, form: Object.fromEntries(init.body) };
     return reply(200, { text: ' Hallo.', language: 'german', duration: 1.5 }, { 'x-jar-backend': 'jar-compute' });
   });
-  const r = await api.transcribe({ wav: Buffer.from('RIFF'), language: 'de', prompt: 'TriARge' });
+  const r = await api.transcribe({ wav: Buffer.from('RIFF'), language: 'de' });
   assert.equal(seen.url, 'https://api.example.org/v1/audio/transcriptions');
   assert.equal(seen.auth, 'Bearer jar_sk_test');
   assert.equal(seen.redirect, 'error'); // a redirect must never carry the key elsewhere
-  assert.deepEqual([seen.form.language, seen.form.prompt, seen.form.response_format, seen.form.file.name], ['de', 'TriARge', 'verbose_json', 'dictation.wav']);
+  assert.deepEqual([seen.form.language, seen.form.model, seen.form.response_format, seen.form.file.name], ['de', 'jar-hypo', 'verbose_json', 'dictation.wav']);
   assert.deepEqual([r.text, r.language, r.durationMs, r.backend], [' Hallo.', 'de', 1500, 'jar-compute']);
 });
 
@@ -40,7 +40,7 @@ test('transcription errors have a code and a plain message', async () => {
   assert.equal(calls, 2); // one retry for a dropped connection
 });
 
-test('JAR hyper uses the public API, while JAR hypo and general use the coordinator', async () => {
+test('JAR hyper uses the public API, while JAR hypo uses the coordinator', async () => {
   let seen = null;
   const answer = { language: 'de', duration: 2.4, segments: [{ start: 0, end: 1, text: 'Guten Tag.' }, { start: 1, end: 2.4, text: 'Wie geht es?' }], model: 'jar-hyper' };
   const fetchImpl = async (url, init) => { seen = { url, auth: init.headers.Authorization, form: Object.fromEntries(init.body) }; return reply(200, answer); };
@@ -55,9 +55,9 @@ test('JAR hyper uses the public API, while JAR hypo and general use the coordina
   await api.transcribe({ wav: Buffer.from('RIFF'), model: 'jar-hypo', language: 'de', keep: true }).catch(() => {});
   assert.equal(seen.url, `${PRODUCTION_COORDINATOR}/v1/audio/transcriptions`);
   assert.deepEqual([seen.form.model, seen.form.language, seen.form.store], ['jar-hypo', 'de', 'true']);
-  await api.transcribe({ wav: Buffer.from('RIFF'), model: 'general' }).catch(() => {});
+  await api.transcribe({ wav: Buffer.from('RIFF') }).catch(() => {});
   assert.equal(seen.url, `${PRODUCTION_COORDINATOR}/v1/audio/transcriptions`);
-  assert.equal(seen.form.model, undefined);
+  assert.deepEqual([seen.form.model, seen.form.language, seen.form.store], ['jar-hypo', 'de', 'false'], 'without a choice');
 });
 
 test('errors of the public API are explained, and its limit per minute is waited for', async () => {
@@ -93,9 +93,9 @@ test('the service is told with every recording whether it may keep it', async ()
 });
 
 test('only models that are online can be chosen', async () => {
-  const list = (hyper) => make(async (url) => { assert.equal(url, 'https://api.example.org/v1/models'); return reply(200, { models: [{ id: 'jar-stt-v1', available: true }, { id: 'jar-hyper', available: hyper }, { id: 'new', available: true }] }); });
-  assert.deepEqual(await list(false).models(), ['jar-hypo', 'general']);
-  assert.deepEqual(await list(true).models(), ['jar-hypo', 'general', 'jar-hyper']);
+  const list = (hyper) => make(async (url) => { assert.equal(url, 'https://api.example.org/v1/models'); return reply(200, { models: [{ id: 'jar-hypo', available: true }, { id: 'jar-hyper', available: hyper }, { id: 'new', available: true }] }); });
+  assert.deepEqual(await list(false).models(), ['jar-hypo']);
+  assert.deepEqual(await list(true).models(), ['jar-hypo', 'jar-hyper']);
   await assert.rejects(make(async () => { throw new TypeError('offline'); }).models(), { code: 'offline' });
   await assert.rejects(make(async () => reply(500, {})).models(), { code: 'server' });
 });
@@ -103,7 +103,7 @@ test('only models that are online can be chosen', async () => {
 test('credits and prices', () => {
   assert.deepEqual([credits(centsOf(3600)), credits(centsOf(60000)), credits(1000), money(19), money(1000)], ['1.9', '31.7', '100', '€0.19', '€10.00']);
   assert.equal(creditUse(['compute', 'l4', 'eu']), '');
-  assert.match(creditUse(['compute']), /JAR hypo and the general model/);
+  assert.match(creditUse(['compute']), /^dictation with JAR hypo$/);
   assert.match(creditUse(['eu']), /paid speech models/);
   assert.equal(modelLanguage({ modelLanguage: '', languages: ['fr', 'en', 'de'] }), 'de');
   assert.equal(modelLanguage({ modelLanguage: 'en', languages: ['en'] }), 'de'); // chosen in an older version
@@ -113,33 +113,6 @@ test('credits and prices', () => {
 test('a key is checked without sending audio', async () => {
   assert.equal(await make(async () => reply(400, { error: 'Expected multipart/form-data' })).checkKey('k'), true);
   await assert.rejects(make(async () => reply(403, {})).checkKey('k'), /rejected/);
-});
-
-test('warm pings the server once per interval, skips without a key, and ignores errors', async () => {
-  const seen = [];
-  let t = 100000;
-  const api = new VoiceApi({
-    baseUrl: 'https://api.example.org',
-    getKey: () => 'jar_sk_test',
-    now: () => t,
-    fetchImpl: async (url, init) => {
-      seen.push({ url, method: init.method, auth: init.headers.Authorization, redirect: init.redirect });
-      return reply(202, { ok: true, status: 'warming' });
-    },
-  });
-  assert.equal(await api.warm(), true);
-  assert.equal(await api.warm(), false); // throttled
-  t += 16000;
-  assert.equal(await api.warm(), true);
-  assert.equal(seen.length, 2);
-  assert.deepEqual(seen[0], {
-    url: 'https://api.example.org/v1/audio/warmup',
-    method: 'POST',
-    auth: 'Bearer jar_sk_test',
-    redirect: 'error',
-  });
-  assert.equal(await make(async () => { throw new TypeError('offline'); }, '').warm(), false);
-  assert.equal(await make(async () => { throw new TypeError('offline'); }).warm(), false);
 });
 
 test('signing in creates one API key and ends the session', async () => {

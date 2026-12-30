@@ -135,7 +135,7 @@ export const dictionary = {
     this.list = h('div');
     root.append(pageHead('Dictionary', h('button', { type: 'button', class: 'btn', onclick: () => this.addSeveral() }, 'Add several'), h('button', { type: 'button', class: 'btn btn-dark', onclick: () => this.edit() }, 'Add word')),
       h('div', { class: 'banner' }, h('h2', { class: 'serif' }, 'Teach it the words you use'),
-        h('p', {}, 'Names, abbreviations and technical terms. They are sent along with your recording so they are recognised, and corrected afterwards if needed.'),
+        h('p', {}, 'Names, abbreviations and technical terms. Words that were heard wrongly are corrected after each dictation.'),
         h('div', { class: 'row' }, ['J.A.R. Medical', 'TriARge', 'Suprarenin', 'MANV'].map((w) => h('span', { class: 'chip' }, w)))),
       h('div', { class: 'toolbar' }, searchBox('Search words', (q) => { this.q = q.toLowerCase(); this.update(); })), this.list);
   },

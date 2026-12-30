@@ -488,11 +488,6 @@ form.block .input { max-width: 420px; }
 .mic-meter i { width: 3px; height: 3px; border-radius: 2px; background: #fff; }
 .capture { display: grid; place-items: center; min-height: 92px; margin-top: 16px; border: 1px dashed var(--line-strong); border-radius: 12px; color: var(--muted); }
 .capture kbd { font-size: 18px; padding: 3px 12px; }
-.langs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; max-height: 300px; overflow: auto; margin-top: 12px; }
-.langs button { text-align: left; border: 1px solid transparent; background: none; border-radius: 8px; padding: 6px 10px; display: flex; justify-content: space-between; align-items: center; }
-.langs button:hover { background: var(--hover); }
-.langs button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); font-weight: 550; }
-.langs button .icon { color: var(--accent); }
 .models { display: grid; gap: 8px; margin: 14px 0; }
 .models button { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 11px 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: none; text-align: left; }
 .models button:hover:not(:disabled) { background: var(--hover); }

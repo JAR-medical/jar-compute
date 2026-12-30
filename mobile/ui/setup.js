@@ -1,6 +1,6 @@
-/** First start on a phone: conditions, account, microphone, keyboard (iPhone) or button (Android), languages, first dictation. */
+/** First start on a phone: conditions, account, microphone, keyboard (iPhone) or button (Android), first dictation. */
 import { accepted } from '../../app/voice/conditions.mjs';
-import { chooseLanguages, conditionsStep, languageSummary, signInForm } from '../../app/renderer/settings-parts.js';
+import { conditionsStep, signInForm } from '../../app/renderer/settings-parts.js';
 import { $, h, icon, voice } from '../../app/renderer/ui.js';
 
 let state = null;
@@ -63,12 +63,6 @@ const service = {
       button('Open app info', ask('app-info'), false))],
 };
 
-const languages = {
-  body: () => [h('h1', {}, 'Which languages do you speak?'),
-    h('p', { class: 'soft' }, 'Naming them makes recognition more reliable than guessing each time.'),
-    h('div', { class: 'ob-check' }, icon('style', 22), h('div', {}, h('strong', {}, languageSummary(state.settings.languages))), button('Choose', () => chooseLanguages(state), false))],
-};
-
 const tryIt = {
   live: true, // must not be drawn again while the user is typing
   body: () => [h('h1', {}, 'Your first dictation'),
@@ -119,12 +113,12 @@ export function startSetup(now, done, from = 'account') {
   onEnd = done;
   const system = state.platform === 'ios' ? keyboard : service;
   const conditions = conditionsStep(state, draw);
-  steps = at === 'conditions' ? [conditions] : [...(accepted(state.settings) ? [] : [conditions]), account, microphone, system, languages, tryIt];
+  steps = at === 'conditions' ? [conditions] : [...(accepted(state.settings) ? [] : [conditions]), account, microphone, system, tryIt];
   step = at === 'system' && accepted(state.settings) ? steps.indexOf(system) : 0;
   cover(true);
   offState();
   offState = voice.on('state', (now) => {
-    const relevant = (s) => JSON.stringify([s.account, s.permissions, s.settings.languages]);
+    const relevant = (s) => JSON.stringify([s.account, s.permissions]);
     const changed = relevant(now) !== relevant(state);
     state = now;
     if (!changed) return;

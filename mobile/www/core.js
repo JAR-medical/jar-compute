@@ -307,13 +307,11 @@
   var DEFAULT_MODEL = "jar-hypo";
   var MODELS = [
     { id: "jar-hypo", name: "JAR hypo", text: "Default model for German. Uses your included minutes first, then your credits." },
-    { id: "general", name: "General model", text: "Your included minutes first, then your credits. Understands many languages." },
     { id: "jar-hyper", name: "JAR hyper", centsPerHour: 39, text: "Our largest model, for German. Paid with your credits." }
   ];
   var MODEL_LANGUAGES = ["de"];
   var modelOf = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
   var isChosen = (id) => Boolean(modelOf(id).centsPerHour);
-  var isGermanOnly = (id) => ["jar-hypo", "jar-hyper"].includes(modelOf(id).id);
   var modelLanguage = ({ modelLanguage: chosen, languages }) => MODEL_LANGUAGES.find((l) => l === chosen) || languages.find((l) => MODEL_LANGUAGES.includes(l)) || MODEL_LANGUAGES[0];
   var PLAN_CENTS_PER_HOUR = 19;
   var centsOf = (seconds) => (seconds || 0) * PLAN_CENTS_PER_HOUR / 3600;
@@ -770,7 +768,7 @@ ${bullet ? "•" : "☐"} `;
     }
   };
   var VoiceApi = class {
-    constructor({ baseUrl, getKey, fetchImpl = globalThis.fetch, userAgent = "JAR-Auris", timeoutMs = 24e4, retryDelayMs = 400, now = Date.now }) {
+    constructor({ baseUrl, getKey, fetchImpl = globalThis.fetch, userAgent = "JAR-Auris", timeoutMs = 24e4, retryDelayMs = 400 }) {
       this.baseUrl = parseCoordinatorUrl(baseUrl);
       this.publicUrl = this.baseUrl === PRODUCTION_COORDINATOR ? PUBLIC_API : this.baseUrl;
       this.getKey = getKey;
@@ -778,8 +776,6 @@ ${bullet ? "•" : "☐"} `;
       this.userAgent = userAgent;
       this.timeoutMs = timeoutMs;
       this.retryDelayMs = retryDelayMs;
-      this.now = now;
-      this._lastWarmAt = -Infinity;
     }
     async _post(body, { key, headers = {}, signal, timeoutMs = this.timeoutMs, url = `${this.baseUrl}/v1/audio/transcriptions` }) {
       const timeout = AbortSignal.timeout(timeoutMs);
@@ -819,7 +815,7 @@ ${bullet ? "•" : "☐"} `;
       const body = await res.json().catch(() => null);
       const code = body?.error?.code;
       if (res.status === 401) return new ApiError("bad-key", "Your API key was rejected. Sign in again in Settings.");
-      if (res.status === 402) return new ApiError("quota", `Your credits for ${name} are used up. Your recording is kept. You can switch to the general model in Settings.`);
+      if (res.status === 402) return new ApiError("quota", `Your credits for ${name} are used up. Your recording is kept. You can switch to JAR hypo in Settings.`);
       if (res.status === 404 && code === "model_unavailable") return new ApiError("no-model", `${name} isn’t available right now. Your recording is kept. Choose another model in Settings, then try again.`);
       if (res.status === 413) return new ApiError("too-large", "This recording is too long to send.");
       if (res.status === 429) return new ApiError("busy", "Too many requests in this minute. Wait a moment and try again.");
@@ -836,7 +832,7 @@ ${bullet ? "•" : "☐"} `;
         return this._post(form(), options);
       }
     }
-    /** JAR hypo or JAR hyper. Never falls back to another model, because each has its own price. */
+    /** JAR hyper. Never falls back to another model, because each has its own price. */
     async _transcribeChosen({ wav, model, language, signal, key }) {
       const { name } = modelOf(model);
       const form = () => {
@@ -887,27 +883,21 @@ ${bullet ? "•" : "☐"} `;
     }
     /**
      * keep: the user allows the service to store this recording and its text. Without that the service keeps neither.
-     * The models that can be chosen never store anything, so they are not told.
+     * JAR hyper never stores anything, so it is not told.
      * @returns {{text, language, durationMs, backend, latencyMs}}
      */
-    async transcribe({ wav, language = "", prompt = "", model = "", keep = false, signal = null }) {
+    async transcribe({ wav, language = "de", model = DEFAULT_MODEL, keep = false, signal = null }) {
       const key = await this.getKey();
       if (!key) throw new ApiError("no-key", "Sign in to start dictating.");
       if (isChosen(model)) return this._transcribeChosen({ wav, model, language, signal, key });
-      const useModel = model && model !== "general" ? model : "";
       const form = () => {
         const fd = new FormData();
         fd.append("file", new Blob([wav], { type: "audio/wav" }), "dictation.wav");
         fd.append("response_format", "verbose_json");
         fd.append("temperature", "0");
         fd.append("store", String(keep === true));
-        if (useModel) {
-          fd.append("model", useModel);
-          fd.append("language", language || "de");
-        } else {
-          if (language) fd.append("language", language);
-          if (prompt) fd.append("prompt", prompt);
-        }
+        fd.append("model", model);
+        fd.append("language", language);
         return fd;
       };
       const t0 = Date.now();
@@ -915,7 +905,6 @@ ${bullet ? "•" : "☐"} `;
       if (!res.ok) throw await this._fail(res);
       const data = await res.json().catch(() => null);
       if (typeof data?.text !== "string") throw new ApiError("server", "The transcription service sent an unreadable reply.");
-      this._lastWarmAt = this.now();
       const numHeader = (name) => {
         const v = res.headers.get(name);
         if (v == null || v === "") return null;
@@ -960,30 +949,6 @@ ${bullet ? "•" : "☐"} `;
         usage: Array.isArray(data.usage) ? rows(data.usage) : null
         // null = this server counts dictations apart, in `days`
       };
-    }
-    /** Best-effort hint when dictation begins so the server/GPU wakes before speech ends. */
-    async warm({ minIntervalMs = 15e3 } = {}) {
-      const t = this.now();
-      if (t - this._lastWarmAt < minIntervalMs) return false;
-      let key;
-      try {
-        key = await this.getKey();
-      } catch {
-        return false;
-      }
-      if (!key) return false;
-      this._lastWarmAt = t;
-      try {
-        const res = await this.fetch(`${this.baseUrl}/v1/audio/warmup`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${key}`, "User-Agent": this.userAgent },
-          redirect: "error",
-          signal: AbortSignal.timeout(5e3)
-        });
-        return res.ok;
-      } catch {
-        return false;
-      }
     }
     /** Checks a key without sending audio: the server authenticates before it looks at the upload. */
     async checkKey(key) {
@@ -1309,7 +1274,6 @@ Notes
   var MAX_RECORDING_MS = 10 * 60 * 1e3;
   var WARN_BEFORE_MS = 60 * 1e3;
   var UNDO_MS = 6e3;
-  var WARM_DELAY_MS = 180;
   var CONDITIONS_FIRST = "Open JAR Auris and accept the conditions first.";
   var SILENCE = 25e-4;
   var DictationController = class extends EventEmitter {
@@ -1403,14 +1367,6 @@ Notes
           if (this.rec === rec) this.finish();
         }, this.maxRecordingMs)
       );
-      if (this.api?.warm && !isGermanOnly(this.store.settings.model)) {
-        if (mode === "hands") Promise.resolve().then(() => this.api.warm()).catch(() => {
-        });
-        else rec.timers.push(setTimeout(() => {
-          if (this.rec === rec) Promise.resolve(this.api.warm()).catch(() => {
-          });
-        }, WARM_DELAY_MS));
-      }
       this._changed();
     }
     _ready() {
@@ -1508,25 +1464,20 @@ Notes
       for (const request of this.requests) request.abort();
     }
     /** Asks the service what was said. The user decides whether it may store the recording. */
-    async _request(wav, prompt, signal) {
+    async _request(wav, signal) {
       const { settings } = this.store;
       if (!accepted(settings)) throw new Error(CONDITIONS_FIRST);
-      if (isChosen(settings.model)) return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), signal });
-      if (isGermanOnly(settings.model)) return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), keep: settings.shareRecordings, signal });
-      const allowed = settings.languages;
-      const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : "", keep: settings.shareRecordings, signal });
-      if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], keep: settings.shareRecordings, signal });
-      return r;
+      return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), keep: settings.shareRecordings, signal });
     }
     _text(r, style, prompt, snippets) {
       const { settings, data } = this.store;
       const { removeFillers: removeFillers2, layoutCommands, pressEnterCommand } = settings;
-      return processTranscript(r.text, { language: r.language || settings.languages[0] || "", dictionary: data.dictionary, snippets, style, prompt, removeFillers: removeFillers2, layoutCommands, pressEnterCommand });
+      return processTranscript(r.text, { language: r.language || modelLanguage(settings), dictionary: data.dictionary, snippets, style, prompt, removeFillers: removeFillers2, layoutCommands, pressEnterCommand });
     }
     /** The text of one piece of a recording that the user opened. It is counted, but not kept in the history. */
     async transcribePiece(wav, ms, signal) {
       const prompt = buildPrompt(this.store.data.dictionary);
-      const r = await this._request(wav, prompt, signal);
+      const r = await this._request(wav, signal);
       this.store.countRequest({ backend: r.backend, audioMs: r.durationMs || ms, latencyMs: r.latencyMs, allowance: r.allowance });
       return this._text(r, "formal", prompt, []).text;
     }
@@ -1538,7 +1489,7 @@ Notes
       this.requests.add(request);
       let r;
       try {
-        r = await this._request(wav, prompt, signal);
+        r = await this._request(wav, signal);
       } catch (failure2) {
         const err = signal.aborted ? new Error("Stopped before the text was ready.") : failure2;
         if (err.allowance) this.store.setAllowance(err.allowance);
@@ -1649,12 +1600,10 @@ Notes
     microphone: null,
     // { id, label } or null for the system default
     languages: [],
-    // empty = detect automatically
+    // of versions before 1.10.2, which had a model for them
     model: DEFAULT_MODEL,
     modelLanguage: MODEL_LANGUAGES[0],
     // for the models that can't detect it, empty = decided by the languages
-    defaultModelVersion: 2,
-    // bumped when the standard default model changed to jar-hypo
     launchAtLogin: false,
     showBar: true,
     showInDock: true,
@@ -1706,12 +1655,9 @@ Notes
       const saved = readJson(this._file("voice"), {});
       const settings = { ...DEFAULT_SETTINGS, ...saved.settings, styles: { ...DEFAULT_SETTINGS.styles, ...saved.settings?.styles } };
       let migrated = false;
-      if (saved.settings && Number(saved.settings.defaultModelVersion || 0) < DEFAULT_SETTINGS.defaultModelVersion) {
-        if (!saved.settings.model || saved.settings.model === "general") {
-          settings.model = DEFAULT_MODEL;
-          settings.modelLanguage = MODEL_LANGUAGES[0];
-        }
-        settings.defaultModelVersion = DEFAULT_SETTINGS.defaultModelVersion;
+      if (!CHOICES.model.includes(settings.model)) {
+        settings.model = DEFAULT_MODEL;
+        settings.modelLanguage = MODEL_LANGUAGES[0];
         migrated = true;
       }
       this.data = {
@@ -1761,7 +1707,7 @@ Notes
     updateSettings(patch) {
       const s = this.data.settings;
       for (const [key, value] of Object.entries(patch || {})) {
-        if (!(key in DEFAULT_SETTINGS) || key === "defaultModelVersion") continue;
+        if (!(key in DEFAULT_SETTINGS)) continue;
         if (CHOICES[key]) {
           if (CHOICES[key].includes(value)) s[key] = value;
         } else if (key === "languages") {

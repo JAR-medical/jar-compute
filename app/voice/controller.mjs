@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import EventEmitter from 'node:events';
 import { categorizeApp } from './apps.mjs';
 import { accepted } from './conditions.mjs';
-import { isChosen, isGermanOnly, modelLanguage } from './speech.mjs';
+import { modelLanguage } from './speech.mjs';
 import { buildPrompt, isUnspaced, processTranscript } from './text.mjs';
 
 export const TAP_MS = 280; // shorter holds count as a tap
@@ -10,7 +10,6 @@ export const DOUBLE_TAP_MS = 420; // two taps within this time start hands-free 
 export const MAX_RECORDING_MS = 10 * 60 * 1000; // stays below the server's 32 MB upload limit
 const WARN_BEFORE_MS = 60 * 1000;
 const UNDO_MS = 6000;
-const WARM_DELAY_MS = 180; // skip short taps and other shortcuts (e.g. Fn+Arrow)
 const CONDITIONS_FIRST = 'Open JAR Auris and accept the conditions first.';
 const SILENCE = 0.0025; // loudest 32 ms window, full scale = 1
 
@@ -121,10 +120,6 @@ export class DictationController extends EventEmitter {
       setTimeout(() => this._notice({ kind: 'hint', text: 'One minute left in this recording.' }), Math.max(0, this.maxRecordingMs - WARN_BEFORE_MS)),
       setTimeout(() => { if (this.rec === rec) this.finish(); }, this.maxRecordingMs),
     );
-    if (this.api?.warm && !isGermanOnly(this.store.settings.model)) { // German-only models aren't warmed via Whisper warmup
-      if (mode === 'hands') Promise.resolve().then(() => this.api.warm()).catch(() => {});
-      else rec.timers.push(setTimeout(() => { if (this.rec === rec) Promise.resolve(this.api.warm()).catch(() => {}); }, WARM_DELAY_MS));
-    }
     this._changed();
   }
 
@@ -229,28 +224,22 @@ export class DictationController extends EventEmitter {
   giveUp() { for (const request of this.requests) request.abort(); }
 
   /** Asks the service what was said. The user decides whether it may store the recording. */
-  async _request(wav, prompt, signal) {
+  async _request(wav, signal) {
     const { settings } = this.store;
     if (!accepted(settings)) throw new Error(CONDITIONS_FIRST);
-    if (isChosen(settings.model)) return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), signal });
-    if (isGermanOnly(settings.model)) return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), keep: settings.shareRecordings, signal });
-    const allowed = settings.languages;
-    const r = await this.api.transcribe({ wav, prompt, language: allowed.length === 1 ? allowed[0] : '', keep: settings.shareRecordings, signal });
-    // The model guessed a language the user doesn't speak. Ask again with their first choice.
-    if (allowed.length > 1 && r.language && !allowed.includes(r.language)) return this.api.transcribe({ wav, prompt, language: allowed[0], keep: settings.shareRecordings, signal });
-    return r;
+    return this.api.transcribe({ wav, model: settings.model, language: modelLanguage(settings), keep: settings.shareRecordings, signal });
   }
 
   _text(r, style, prompt, snippets) {
     const { settings, data } = this.store;
     const { removeFillers, layoutCommands, pressEnterCommand } = settings;
-    return processTranscript(r.text, { language: r.language || settings.languages[0] || '', dictionary: data.dictionary, snippets, style, prompt, removeFillers, layoutCommands, pressEnterCommand });
+    return processTranscript(r.text, { language: r.language || modelLanguage(settings), dictionary: data.dictionary, snippets, style, prompt, removeFillers, layoutCommands, pressEnterCommand });
   }
 
   /** The text of one piece of a recording that the user opened. It is counted, but not kept in the history. */
   async transcribePiece(wav, ms, signal) {
     const prompt = buildPrompt(this.store.data.dictionary);
-    const r = await this._request(wav, prompt, signal);
+    const r = await this._request(wav, signal);
     this.store.countRequest({ backend: r.backend, audioMs: r.durationMs || ms, latencyMs: r.latencyMs, allowance: r.allowance });
     return this._text(r, 'formal', prompt, []).text;
   }
@@ -263,7 +252,7 @@ export class DictationController extends EventEmitter {
     this.requests.add(request);
     let r;
     try {
-      r = await this._request(wav, prompt, signal);
+      r = await this._request(wav, signal);
     } catch (failure) {
       const err = signal.aborted ? new Error('Stopped before the text was ready.') : failure;
       if (err.allowance) this.store.setAllowance(err.allowance);

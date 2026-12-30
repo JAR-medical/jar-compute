@@ -1,6 +1,6 @@
-/** First start: conditions, account, permissions, microphone, shortcut, languages, first dictation. */
+/** First start: conditions, account, permissions, microphone, shortcut, first dictation. */
 import { accepted } from '../voice/conditions.mjs';
-import { chooseLanguages, conditionsStep, languageSummary, signInForm } from './settings-parts.js';
+import { conditionsStep, signInForm } from './settings-parts.js';
 import { changeShortcut, desktopShortcuts, fnNotice, microphonePicker } from './settings.js';
 import { $, h, icon, keycaps, toggle, voice } from './ui.js';
 
@@ -88,13 +88,6 @@ const STEPS = [
     },
     side: () => (noKeys() ? card(h('h2', {}, 'Or click the bar'), h('p', { class: 'soft' }, 'It sits at the bottom of the screen. Click it, speak, then click it again.')) : card()) },
 
-  { name: 'Languages',
-    body: () => [h('h1', {}, 'Which languages do you speak?'),
-      h('p', { class: 'soft' }, 'Naming them makes recognition more reliable than guessing each time.'),
-      h('div', { class: 'ob-check' }, icon('style', 22), h('div', {}, h('strong', {}, languageSummary(state.settings.languages))),
-        h('button', { type: 'button', class: 'btn', onclick: () => chooseLanguages(state) }, 'Choose'))],
-    side: () => card(h('h2', {}, 'You can mix'), h('p', { class: 'soft' }, 'Choose several and switch between dictations. Each recording is written in the language you spoke.')) },
-
   { name: 'Try it',
     body: () => {
       cleanup = () => voice.practice({ on: false });
@@ -158,7 +151,7 @@ export function startOnboarding(from, { only = false } = {}) {
   $('onboarding').hidden = false;
   offState();
   offState = voice.on('state', (now) => {
-    const relevant = (s) => JSON.stringify([s.account, s.permissions, s.shortcuts, s.settings.languages]);
+    const relevant = (s) => JSON.stringify([s.account, s.permissions, s.shortcuts]);
     const changed = relevant(now) !== relevant(state);
     state = now;
     // The microphone and practice steps hold live input, so they only refresh their buttons.

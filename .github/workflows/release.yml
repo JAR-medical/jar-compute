@@ -11,7 +11,7 @@ on:
 # the complete signed set once Apple and Windows identities are available.
 # UNSIGNED_TAGS ship without publisher certificates and still require the signed update manifest.
 env:
-  UNSIGNED_TAGS: '["v1.7.1", "v1.8.1", "v1.9.0", "v1.9.1", "v1.9.2", "v1.10.0", "v1.10.1"]'
+  UNSIGNED_TAGS: '["v1.7.1", "v1.8.1", "v1.9.0", "v1.9.1", "v1.9.2", "v1.10.0", "v1.10.1", "v1.10.2"]'
   RELEASE_TARGETS: ${{ github.ref == 'refs/tags/v1.5.0' && github.event_name == 'push' && 'linux' || 'all' }}
 
 permissions:
@@ -322,6 +322,10 @@ jobs:
           make_latest: true
           body: |
             JAR Auris 1 turns speech into text in every app: hold a key, speak, let go. It needs a J.A.R. Medical account or an API key.
+
+            **New in 1.10.2**
+
+            - The speech models are now JAR hypo (included minutes first, then credits) and JAR hyper (credits). The general model is gone, and whoever still used it gets JAR hypo. Both models only understand German, so the choice of languages is gone, too.
 
             **New in 1.10.1**
 

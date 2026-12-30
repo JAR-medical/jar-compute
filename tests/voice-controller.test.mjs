@@ -14,7 +14,7 @@ function setup(t, { replies = [], audio = {}, settings = {}, signedIn = true, ap
   const store = new VoiceStore(dir);
   store.updateSettings({ conditions: CONDITIONS, ...settings });
   const clock = { t: Date.now() };
-  const calls = { api: [], warm: 0, inserted: [], recorder: [], notices: [] };
+  const calls = { api: [], inserted: [], recorder: [], notices: [] };
   const c = new DictationController({
     store,
     now: () => clock.t,
@@ -26,7 +26,6 @@ function setup(t, { replies = [], audio = {}, settings = {}, signedIn = true, ap
       discard: async () => { calls.recorder.push('discard'); },
     },
     api: {
-      warm: async () => { calls.warm++; return true; },
       transcribe: async (req) => {
         calls.api.push(req);
         const next = replies.length > 1 ? replies.shift() : replies[0];
@@ -247,20 +246,8 @@ test('paste last follows what happened to the text in History', async (t) => {
   assert.match(calls.notices.at(-1).text, /Nothing dictated/);
 });
 
-test('language choice: one is sent, several re-check a wrong guess', async (t) => {
-  const one = setup(t, { settings: { model: 'general', languages: ['de'] }, replies: [{ text: 'Gut.', language: 'de' }] });
-  one.press('ptt', 1000);
-  await one.c.queue;
-  assert.equal(one.calls.api[0].language, 'de');
-  const many = setup(t, { settings: { model: 'general', languages: ['de', 'en'] }, replies: [{ text: 'Goed.', language: 'nl' }, { text: 'Gut.', language: 'de' }] });
-  many.press('ptt', 1000);
-  await many.c.queue;
-  assert.deepEqual(many.calls.api.map((r) => r.language), ['', 'de']);
-  assert.equal(many.calls.inserted[0].text, 'Gut. ');
-});
-
 test('nothing is recorded or sent before the conditions are accepted, and only a yes to storage is passed on', async (t) => {
-  const { store, c, calls, press } = setup(t, { settings: { model: 'general', conditions: null, languages: ['de', 'en'] }, replies: [{ text: 'Eins.', language: 'de' }, { text: 'Zwei.', language: 'fr' }, { text: 'Zwei.', language: 'de' }] });
+  const { store, c, calls, press } = setup(t, { settings: { conditions: null }, replies: [{ text: 'Eins.', language: 'de' }, { text: 'Zwei.', language: 'de' }] });
   for (const wrong of [true, 'yes', CONDITIONS + 1, { version: CONDITIONS }]) store.updateSettings({ conditions: wrong });
   assert.equal(store.settings.conditions, null);
   c.toggleHands();
@@ -278,7 +265,7 @@ test('nothing is recorded or sent before the conditions are accepted, and only a
   press('ptt', 1000); await c.queue;
   store.updateSettings({ shareRecordings: true });
   press('ptt', 1000); await c.queue;
-  assert.deepEqual(calls.api.map((r) => r.keep), [false, true, true]);
+  assert.deepEqual(calls.api.map((r) => r.keep), [false, true]);
   assert.ok(!('shareRecordings' in (store.backup().settings || {})), 'nor the choice about storage');
   assert.ok(!('conditions' in (store.backup().settings || {})), 'a backup must not carry the acceptance to another device');
 });
@@ -298,22 +285,22 @@ test('the default JAR hypo model sends German with shareRecordings, and JAR hype
   const hypo = setup(t, { settings: { shareRecordings: true }, replies: [{ text: 'Hallo.', language: 'de', backend: 'jar-compute' }] });
   hypo.press('ptt', 1000);
   await hypo.c.queue;
-  assert.deepEqual([hypo.calls.api[0].model, hypo.calls.api[0].language, hypo.calls.api[0].keep, hypo.calls.warm], ['jar-hypo', 'de', true, 0]);
+  assert.deepEqual([hypo.calls.api[0].model, hypo.calls.api[0].language, hypo.calls.api[0].keep], ['jar-hypo', 'de', true]);
 
   const { store, c, calls, press } = setup(t, { settings: { model: 'jar-hyper', languages: ['fr', 'en'] }, replies: [{ text: 'Hello.', backend: 'private-eu' }, new ApiError('no-model', 'JAR hyper isn’t available right now.'), { text: 'Hello again.' }] });
   store.setAllowance({ limitSeconds: 1800, usedSeconds: 60, remainingSeconds: 1740 });
   press('ptt', 1000);
   await c.queue;
-  assert.deepEqual([calls.api[0].model, calls.api[0].language, calls.warm], ['jar-hyper', 'de', 0]);
+  assert.deepEqual([calls.api[0].model, calls.api[0].language], ['jar-hyper', 'de']);
   assert.equal(store.insights().allowance.remainingSeconds, 1740);
   // A model that went offline is never replaced by itself. The recording is kept, and is sent to what the user chooses next.
   press('ptt', 1000);
   await c.queue;
   assert.equal(calls.api.length, 2);
   const failed = store.history.find((e) => e.status === 'failed');
-  store.updateSettings({ model: 'general' });
+  store.updateSettings({ model: 'jar-hypo' });
   await c.retry(failed.id);
-  assert.equal(calls.api[2].model, undefined);
+  assert.equal(calls.api[2].model, 'jar-hypo');
   assert.equal(store.find(failed.id).text, 'Hello again.');
 });
 
@@ -324,26 +311,4 @@ test('recording stops by itself at the time limit', async (t) => {
   await new Promise((r) => setTimeout(r, 60));
   await c.queue;
   assert.equal(calls.inserted.length, 1);
-});
-
-test('server warmup runs on hands-free immediately and on hold only after the tap window', async (t) => {
-  const hands = setup(t, { settings: { model: 'general' }, replies: [{ text: 'Hi.' }] });
-  hands.c.toggleHands();
-  await new Promise((r) => setImmediate(r));
-  assert.equal(hands.calls.warm, 1);
-  hands.c.toggleHands();
-  await hands.c.queue;
-
-  const cancelled = setup(t, { settings: { model: 'general' }, replies: [{ text: 'x' }] });
-  cancelled.c.handle({ ev: 'down', id: 'ptt' });
-  cancelled.c.handle({ ev: 'other' });
-  await new Promise((r) => setTimeout(r, 240));
-  assert.equal(cancelled.calls.warm, 0);
-
-  const hold = setup(t, { settings: { model: 'general' }, replies: [{ text: 'Held.' }] });
-  hold.c.handle({ ev: 'down', id: 'ptt' });
-  await new Promise((r) => setTimeout(r, 240));
-  assert.equal(hold.calls.warm, 1);
-  hold.c.finish();
-  await hold.c.queue;
 });

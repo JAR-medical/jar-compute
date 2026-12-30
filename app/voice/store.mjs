@@ -20,10 +20,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   bubbleSize: 0.85, // Android, 1 = 56 dp
   haptics: true, // phones
   microphone: null, // { id, label } or null for the system default
-  languages: [], // empty = detect automatically
+  languages: [], // of versions before 1.10.2, which had a model for them
   model: DEFAULT_MODEL,
   modelLanguage: MODEL_LANGUAGES[0], // for the models that can't detect it, empty = decided by the languages
-  defaultModelVersion: 2, // bumped when the standard default model changed to jar-hypo
   launchAtLogin: false,
   showBar: true,
   showInDock: true,
@@ -76,12 +75,9 @@ export class VoiceStore {
     const saved = readJson(this._file('voice'), {});
     const settings = { ...DEFAULT_SETTINGS, ...saved.settings, styles: { ...DEFAULT_SETTINGS.styles, ...saved.settings?.styles } };
     let migrated = false;
-    if (saved.settings && Number(saved.settings.defaultModelVersion || 0) < DEFAULT_SETTINGS.defaultModelVersion) {
-      if (!saved.settings.model || saved.settings.model === 'general') {
-        settings.model = DEFAULT_MODEL;
-        settings.modelLanguage = MODEL_LANGUAGES[0];
-      }
-      settings.defaultModelVersion = DEFAULT_SETTINGS.defaultModelVersion;
+    if (!CHOICES.model.includes(settings.model)) { // the general model, up to 1.10.1
+      settings.model = DEFAULT_MODEL;
+      settings.modelLanguage = MODEL_LANGUAGES[0];
       migrated = true;
     }
     this.data = {
@@ -128,7 +124,7 @@ export class VoiceStore {
   updateSettings(patch) {
     const s = this.data.settings;
     for (const [key, value] of Object.entries(patch || {})) {
-      if (!(key in DEFAULT_SETTINGS) || key === 'defaultModelVersion') continue;
+      if (!(key in DEFAULT_SETTINGS)) continue;
       if (CHOICES[key]) { if (CHOICES[key].includes(value)) s[key] = value; }
       else if (key === 'languages') {
         if (Array.isArray(value)) s.languages = [...new Set(value.filter((v) => /^[a-z]{2,3}$/.test(v)))].slice(0, 12);

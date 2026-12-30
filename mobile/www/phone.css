@@ -1821,35 +1821,6 @@ form.block .input {
   font-size: 18px;
   padding: 3px 12px;
 }
-.langs {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  max-height: 300px;
-  overflow: auto;
-  margin-top: 12px;
-}
-.langs button {
-  text-align: left;
-  border: 1px solid transparent;
-  background: none;
-  border-radius: 8px;
-  padding: 6px 10px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.langs button:hover {
-  background: var(--hover);
-}
-.langs button[aria-pressed=true] {
-  background: var(--accent-soft);
-  border-color: var(--accent-line);
-  font-weight: 550;
-}
-.langs button .icon {
-  color: var(--accent);
-}
 .models {
   display: grid;
   gap: 8px;
@@ -2569,13 +2540,6 @@ h1 {
   min-height: 52px;
   font-size: 17px;
   gap: 14px;
-}
-.langs {
-  grid-template-columns: 1fr 1fr;
-  max-height: 44vh;
-}
-.langs button {
-  min-height: 42px;
 }
 #tabs {
   display: flex;
